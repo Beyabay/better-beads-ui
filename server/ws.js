@@ -172,10 +172,11 @@ function unfollowList({ workspace, subscriptions }, id) {
  */
 function followList(ws, connection, id, spec) {
   unfollowList(connection, id);
+  const key = keyOf(spec);
   /** @type {Subscription} */
   const subscription = {
     id,
-    key: keyOf(spec),
+    key,
     spec,
     loaded: false,
     push(type, fields) {
@@ -189,7 +190,7 @@ function followList(ws, connection, id, spec) {
           id: `evt-${Date.now()}`,
           ok: true,
           type,
-          payload: { type, id, revision, ...fields }
+          payload: { type, id, key, revision, ...fields }
         })
       );
     }
