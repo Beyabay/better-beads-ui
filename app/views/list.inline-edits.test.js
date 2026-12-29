@@ -294,4 +294,60 @@ describe('views/list inline edits', () => {
 
     expect(select.value).toBe('open');
   });
+
+  test('keeps a title that is being typed when its row moves', async () => {
+    document.body.innerHTML = '<aside id="mount"></aside>';
+    const mount = /** @type {HTMLElement} */ (document.getElementById('mount'));
+    const issue_stores = createTestIssueStores();
+    const issues = ['One', 'Two', 'Three'].map((title, i) => ({
+      id: `UI-${i + 1}`,
+      title,
+      status: 'open',
+      priority: i
+    }));
+    const store = issue_stores.storeOf('tab:issues');
+    store.applyPush({
+      type: 'snapshot',
+      id: 'tab:issues',
+      revision: 1,
+      issues
+    });
+    const send = vi.fn(async () => null);
+    createListView(mount, send, undefined, undefined, issue_stores);
+    const input = () =>
+      /** @type {HTMLInputElement} */ (mount.querySelector('.inline-edit'));
+    /** @type {HTMLElement} */ (
+      mount.querySelector('[aria-label="Rename UI-1"]')
+    ).click();
+    input().value = 'Half typ';
+
+    store.applyPush({
+      type: 'upsert',
+      id: 'tab:issues',
+      revision: 2,
+      issue: { ...issues[0], title: 'Changed elsewhere', priority: 4 }
+    });
+    // A browser takes the focus away from an element that moves.
+    const row = /** @type {HTMLElement} */ (input().closest('tr'));
+    const insertBefore = Node.prototype.insertBefore;
+    vi.spyOn(Node.prototype, 'insertBefore').mockImplementation(
+      function (node, before) {
+        if (node.contains(row) && document.activeElement === input()) {
+          input().blur();
+        }
+        return insertBefore.call(this, node, before);
+      }
+    );
+    await vi.waitFor(() =>
+      expect(
+        mount.querySelector('tbody tr')?.getAttribute('data-issue-id')
+      ).toBe('UI-2')
+    );
+    await Promise.resolve();
+    vi.restoreAllMocks();
+
+    expect(send).not.toHaveBeenCalled();
+    expect(input().value).toBe('Half typ');
+    expect(document.activeElement).toBe(input());
+  });
 });
