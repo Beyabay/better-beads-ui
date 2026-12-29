@@ -184,3 +184,78 @@ describe('text typed into an issue', () => {
     ]);
   });
 });
+
+/**
+ * @param {string} key
+ * @param {KeyboardEventInit} [options]
+ */
+function press(key, options) {
+  document.activeElement?.dispatchEvent(
+    new KeyboardEvent('keydown', {
+      key,
+      bubbles: true,
+      cancelable: true,
+      ...options
+    })
+  );
+}
+
+describe('the focus after an edit', () => {
+  /**
+   * The server saves what it is sent.
+   *
+   * @param {string} _type
+   * @param {any} payload
+   */
+  const saveAll = async (_type, payload) => ({
+    ...ISSUES[0],
+    ...('assignee' in payload
+      ? { assignee: payload.assignee }
+      : { [payload.field]: payload.value })
+  });
+
+  test('goes to the edit button when the edit is cancelled', async () => {
+    await openFirst();
+    named('Edit title').click();
+
+    press('Escape');
+
+    expect(document.activeElement).toBe(named('Edit title'));
+  });
+
+  test('goes to the edit button when the edit is saved', async () => {
+    await openFirst(saveAll);
+    named('Edit title').click();
+    named('Title').value = 'One, renamed';
+
+    press('Enter');
+    await settle();
+
+    expect(document.activeElement).toBe(named('Edit title'));
+  });
+
+  test('goes to the button that adds a text, and to the assignee', async () => {
+    await openFirst();
+    button('Notes').click();
+    press('Escape');
+
+    expect(document.activeElement).toBe(button('Notes'));
+
+    button('Assignee: Unassigned').click();
+    press('Escape');
+
+    expect(document.activeElement).toBe(button('Assignee: Unassigned'));
+  });
+
+  test('stays where somebody moved it while the edit was being saved', async () => {
+    await openFirst(saveAll);
+    named('Edit title').click();
+    named('Title').value = 'One, renamed';
+
+    press('Enter');
+    named('Write a comment').focus();
+    await settle();
+
+    expect(document.activeElement).toBe(named('Write a comment'));
+  });
+});
