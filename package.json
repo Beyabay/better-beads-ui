@@ -70,7 +70,7 @@
     "app/styles.css",
     "app/main.bundle.js",
     "app/main.bundle.js.map",
-    "app/fonts/*.woff2",
+    "app/fonts",
     "app/icon.svg",
     "app/icon-*.png",
     "app/manifest.webmanifest",
