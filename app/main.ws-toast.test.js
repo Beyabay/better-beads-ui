@@ -9,7 +9,7 @@ vi.mock('./ws.js', () => ({
 }));
 
 describe('main websocket toast notifications', () => {
-  test('shows toast on connection loss and on reconnect', async () => {
+  test('says so while there is no connection, and when it is back', async () => {
     vi.useFakeTimers();
     CLIENT = {
       // Minimal send used during bootstrap (push-only tests avoid read RPCs)
@@ -50,14 +50,13 @@ describe('main websocket toast notifications', () => {
     bootstrap(root);
     await Promise.resolve();
 
-    // Simulate reconnecting -> toast appears
     CLIENT.triggerConn('reconnecting');
     await Promise.resolve();
-    const lost = /** @type {HTMLElement} */ (document.querySelector('.toast'));
-    expect(lost).not.toBeNull();
-    expect((lost.textContent || '').toLowerCase()).toContain('connection lost');
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(
+      document.querySelector('.offline-sign:not([hidden])')?.textContent
+    ).toContain('Not connected');
 
-    // Simulate open after disconnect -> success toast
     CLIENT.triggerConn('open');
     await Promise.resolve();
     const toasts = Array.from(document.querySelectorAll('.toast'));

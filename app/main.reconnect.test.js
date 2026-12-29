@@ -55,6 +55,8 @@ async function start() {
   return client;
 }
 
+const offlineSign = () => document.querySelector('.offline-sign:not([hidden])');
+
 const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
 
 /**
@@ -73,6 +75,7 @@ test('goes back to its workspace and lists after the connection was lost', async
   client.enter('closed');
   client.enter('reconnecting');
   client.enter('closed');
+  expect(offlineSign()?.textContent).toContain('Not connected');
   client.enter('open');
   await settle();
 
@@ -82,7 +85,7 @@ test('goes back to its workspace and lists after the connection was lost', async
     'detail:UI-1',
     'tab:issues'
   ]);
-  expect(document.querySelectorAll('.toast--error')).toHaveLength(1);
+  expect(offlineSign()).toBeNull();
 });
 
 test('sends no edit until the new connection is in the workspace', async () => {

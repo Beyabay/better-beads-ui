@@ -3,6 +3,7 @@
  * @import { WorkspaceInfo } from './state.js'
  */
 import { html, render } from 'lit-html';
+import { CATALOG_ID, readCatalog } from './data/catalog.js';
 import { createLiveLists } from './data/live-lists.js';
 import {
   loadPreferences,
@@ -10,7 +11,10 @@ import {
   saveWorkspace,
   savedWorkspace
 } from './data/preferences.js';
-import { createSubscriptionIssueStores } from './data/subscription-issue-stores.js';
+import {
+  createSubscriptionIssueStores,
+  isLoading
+} from './data/subscription-issue-stores.js';
 import { listsFor } from './data/view-lists.js';
 import {
   createHashRouter,
@@ -37,6 +41,11 @@ import { createDetailView } from './views/detail.js';
 import { createEpicsView } from './views/epics.js';
 import { createFatalErrorDialog } from './views/fatal-error-dialog.js';
 import { connectFilterButton, openFilters } from './views/filters.js';
+import {
+  createFroggorStage,
+  makePokable,
+  momentFor
+} from './views/froggor-stage.js';
 import { createIssueDialog } from './views/issue-dialog.js';
 import { createListView } from './views/list.js';
 import { createTopNav } from './views/nav.js';
@@ -103,6 +112,11 @@ export function bootstrap(root_element) {
     const header_loading = document.getElementById('header-loading');
     const activity = createActivityIndicator(header_loading);
     const fatal_dialog = createFatalErrorDialog(root_element);
+    const stage = createFroggorStage(document.body);
+    const mark = document.querySelector('.app-mark');
+    if (mark instanceof HTMLImageElement) {
+      makePokable(mark);
+    }
 
     /**
      * Show a blocking dialog when a backend command fails.
@@ -341,7 +355,10 @@ export function bootstrap(root_element) {
         Object.fromEntries(
           Object.entries(wanted).map(([id, { spec }]) => [id, spec])
         ),
-        (err, id) => showFatalFromError(err, wanted[id].title)
+        (err, id) => {
+          sub_issue_stores.markFailed(id);
+          showFatalFromError(err, wanted[id].title);
+        }
       );
       if (state.view === 'epics') {
         epics_view.load();
@@ -432,7 +449,7 @@ export function bootstrap(root_element) {
         !is_away
       ) {
         is_away = true;
-        showToast('Connection lost. Reconnecting…', 'error', 4000);
+        stage.setOffline(true);
       }
     });
 
@@ -461,6 +478,7 @@ export function bootstrap(root_element) {
         }
       }
       is_away = false;
+      stage.setOffline(false);
       if (is_same) {
         lists.resume();
         showToast('Reconnected', 'success', 2200);
@@ -490,8 +508,25 @@ export function bootstrap(root_element) {
      * @param {string} type
      * @param {unknown} payload
      */
-    const transport = (type, payload) =>
-      tracked_send(/** @type {MessageType} */ (type), payload);
+    const transport = async (type, payload) => {
+      const open_before = isLoading(sub_issue_stores, CATALOG_ID)
+        ? null
+        : readCatalog(sub_issue_stores);
+      const result = await tracked_send(
+        /** @type {MessageType} */ (type),
+        payload
+      );
+      if (type === 'update-status' && open_before) {
+        const { id, status } = /** @type {{ id: string, status: string }} */ (
+          payload
+        );
+        const moment = momentFor(id, status, open_before);
+        if (moment) {
+          stage.play(moment);
+        }
+      }
+      return result;
+    };
     // Top navigation (optional mount)
     if (nav_mount) {
       createTopNav(nav_mount, store, router);
