@@ -2053,12 +2053,17 @@ dialog[open]::backdrop {
   cursor: pointer;
 }
 
-.due-field input:not(:focus) {
-  opacity: 0;
+/* It lies over its neighbour. A field that grows and shrinks moves the button
+   beside it away while it is pressed. */
+.due-field input:focus {
+  z-index: 1;
+  width: 126px;
+  background: var(--surface);
 }
 
-.due-field:focus-within {
-  min-width: 150px;
+.due-field input:not(:focus) {
+  max-width: 100%;
+  opacity: 0;
 }
 
 /* The whole field opens the calendar. */
