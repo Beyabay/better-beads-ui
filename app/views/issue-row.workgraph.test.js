@@ -14,7 +14,7 @@ function renderRow(it) {
   const rowTemplate = createIssueRowRenderer({
     hrefFor: (id) => `#/issues?issue=${id}`,
     navigate: () => {},
-    onUpdate: async () => {},
+    send: async () => null,
     requestRender: () => {}
   });
   render(html`${rowTemplate(it)}`, tbody);

@@ -1,5 +1,24 @@
-import { describe, expect, test, vi } from 'vitest';
-import { createWsClient } from './ws.js';
+import { afterEach, describe, expect, test, vi } from 'vitest';
+import { createWsClient, isDisconnected } from './ws.js';
+
+/** @type {ReturnType<typeof createWsClient>[]} */
+const clients = [];
+
+/**
+ * @param {Parameters<typeof createWsClient>[0]} [options]
+ */
+function connectClient(options) {
+  const client = createWsClient(options);
+  clients.push(client);
+  return client;
+}
+
+afterEach(() => {
+  for (const client of clients.splice(0)) {
+    client.close();
+  }
+  vi.useRealTimers();
+});
 
 /**
  * @returns {any[]}
@@ -76,13 +95,13 @@ function setupFakeWebSocket() {
 describe('app/ws client', () => {
   test('correlates replies for concurrent sends', async () => {
     const sockets = setupFakeWebSocket();
-    const client = createWsClient({
+    const client = connectClient({
       backoff: { initialMs: 5, maxMs: 5, jitterRatio: 0 }
     });
     // open connection
     sockets[0].openNow();
 
-    const p1 = client.send('list-issues', { filters: {} });
+    const p1 = client.send('get-comments', { id: 'UI-1' });
     const p2 = client.send('edit-text', {
       id: 'UI-1',
       field: 'title',
@@ -106,7 +125,7 @@ describe('app/ws client', () => {
     sockets[0].emitMessage({
       id: id1,
       ok: true,
-      type: 'list-issues',
+      type: 'get-comments',
       payload: [{ id: 'UI-1' }]
     });
 
@@ -117,7 +136,7 @@ describe('app/ws client', () => {
   test('reconnects after close', async () => {
     vi.useFakeTimers();
     const sockets = setupFakeWebSocket();
-    const client = createWsClient({
+    const client = connectClient({
       backoff: { initialMs: 10, maxMs: 10, jitterRatio: 0 }
     });
 
@@ -141,7 +160,7 @@ describe('app/ws client', () => {
 
   test('dispatches server events', async () => {
     const sockets = setupFakeWebSocket();
-    const client = createWsClient();
+    const client = connectClient();
     sockets[0].openNow();
 
     /** @type {any[]} */
@@ -170,5 +189,63 @@ describe('app/ws client', () => {
     client.close();
   });
 
-  // Removed: subscription ack frames; no warnings to test
+  test('fails a waiting request when the connection is lost, and never sends it later', async () => {
+    vi.useFakeTimers();
+    const sockets = setupFakeWebSocket();
+    const client = connectClient({
+      backoff: { initialMs: 10, maxMs: 10, jitterRatio: 0 }
+    });
+    const edit = client.send('update-status', { id: 'UI-1', status: 'closed' });
+    const failed = edit.catch((err) => err);
+
+    sockets[0].close();
+    await vi.advanceTimersByTimeAsync(10);
+    sockets[1].openNow();
+
+    expect(isDisconnected(await failed)).toBe(true);
+    expect(sockets[1].sent).toEqual([]);
+  });
+
+  test('replaces a connection that stays silent when the phone wakes up', async () => {
+    vi.useFakeTimers();
+    const sockets = setupFakeWebSocket();
+    connectClient({
+      backoff: { initialMs: 10, maxMs: 10, jitterRatio: 0 }
+    });
+    sockets[0].openNow();
+
+    document.dispatchEvent(new Event('visibilitychange'));
+    expect(JSON.parse(sockets[0].sent[0]).type).toBe('ping');
+    await vi.advanceTimersByTimeAsync(5000);
+
+    expect(sockets).toHaveLength(2);
+  });
+
+  test('keeps a connection that answers when the phone wakes up', async () => {
+    vi.useFakeTimers();
+    const sockets = setupFakeWebSocket();
+    connectClient();
+    sockets[0].openNow();
+
+    document.dispatchEvent(new Event('visibilitychange'));
+    const { id } = JSON.parse(sockets[0].sent[0]);
+    sockets[0].emitMessage({ id, ok: true, type: 'ping', payload: {} });
+    await vi.advanceTimersByTimeAsync(5000);
+
+    expect(sockets).toHaveLength(1);
+  });
+
+  test('connects at once when the phone wakes up between two attempts', async () => {
+    vi.useFakeTimers();
+    const sockets = setupFakeWebSocket();
+    connectClient({
+      backoff: { initialMs: 30_000, maxMs: 30_000, jitterRatio: 0 }
+    });
+    sockets[0].openNow();
+    sockets[0].close();
+
+    window.dispatchEvent(new Event('online'));
+
+    expect(sockets).toHaveLength(2);
+  });
 });

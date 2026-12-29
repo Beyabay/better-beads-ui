@@ -2,7 +2,7 @@ import { createServer } from 'node:http';
 import { beforeEach, describe, expect, test, vi } from 'vitest';
 import { runBdJson } from './bd.js';
 import { fetchListForSubscription } from './list-adapters.js';
-import { attachWsServer, handleMessage, scheduleListRefresh } from './ws.js';
+import { attachWsServer, handleMessage } from './ws.js';
 
 vi.mock('./bd.js', () => ({ runBdJson: vi.fn(), runBd: vi.fn() }));
 vi.mock('./list-adapters.js', () => ({
@@ -16,6 +16,20 @@ vi.mock('./list-adapters.js', () => ({
     };
   })
 }));
+
+/** Reports a change of the database to the server. */
+let reportChange = () => {};
+
+/** Start the server with a watcher that the test triggers by hand. */
+function startServer() {
+  attachWsServer(createServer(), {
+    refresh_debounce_ms: 50,
+    watchDb: (_root_dir, onChange) => {
+      reportChange = onChange;
+      return { close() {} };
+    }
+  });
+}
 
 beforeEach(() => {
   vi.useFakeTimers();
@@ -33,14 +47,9 @@ function makeSocket() {
   };
 }
 
-/**
- * @param {import('ws').WebSocketServer} wss
- */
-async function subscribeTwoLists(wss) {
+async function subscribeTwoLists() {
   const a = makeSocket();
   const b = makeSocket();
-  wss.clients.add(/** @type {any} */ (a));
-  wss.clients.add(/** @type {any} */ (b));
   await handleMessage(
     /** @type {any} */ (a),
     Buffer.from(
@@ -65,13 +74,9 @@ async function subscribeTwoLists(wss) {
 
 describe('mutation window gating', () => {
   test('watcher-first resolves gate and refreshes once', async () => {
-    const server = createServer();
-    const { wss } = attachWsServer(server, {
-      path: '/ws',
-      refresh_debounce_ms: 50
-    });
+    startServer();
 
-    await subscribeTwoLists(wss);
+    await subscribeTwoLists();
 
     // Clear any refresh calls from initial subscriptions
     const mFetch = /** @type {import('vitest').Mock} */ (
@@ -97,7 +102,7 @@ describe('mutation window gating', () => {
     );
 
     // Simulate watcher event arriving before timeout
-    scheduleListRefresh();
+    reportChange();
 
     // Allow pending promises and microtasks to flush
     await vi.advanceTimersByTimeAsync(0);
@@ -108,13 +113,9 @@ describe('mutation window gating', () => {
   });
 
   test('timeout-first triggers refresh after 500ms', async () => {
-    const server = createServer();
-    const { wss } = attachWsServer(server, {
-      path: '/ws',
-      refresh_debounce_ms: 50
-    });
+    startServer();
 
-    await subscribeTwoLists(wss);
+    await subscribeTwoLists();
 
     const mFetch = /** @type {import('vitest').Mock} */ (
       fetchListForSubscription

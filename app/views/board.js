@@ -4,9 +4,13 @@
 import { html, render } from 'lit-html';
 import { live } from 'lit-html/directives/live.js';
 import { repeat } from 'lit-html/directives/repeat.js';
-import { readCatalog } from '../data/catalog.js';
-import { createListSelectors } from '../data/list-selectors.js';
-import { cmpClosedDesc, cmpPriorityThenCreated } from '../data/sort.js';
+import { CATALOG_ID, readCatalog } from '../data/catalog.js';
+import { unionOf } from '../data/list-selectors.js';
+import {
+  cmpClosedDesc,
+  cmpPriorityThenCreated,
+  finishedAt
+} from '../data/sort.js';
 import { isLoading } from '../data/subscription-issue-stores.js';
 import { createStore, normalizeClosedFilter } from '../state.js';
 import {
@@ -17,6 +21,8 @@ import {
   statusBead,
   typeBadge
 } from '../utils/badges.js';
+import { daysAgo } from '../utils/dates.js';
+import { errorText } from '../utils/errors.js';
 import { icon } from '../utils/icons.js';
 import { applyFilters } from '../utils/issue-filters.js';
 import { issueId } from '../utils/issue-id.js';
@@ -53,22 +59,22 @@ import { filterBar } from './filters.js';
 
 /**
  * A column of the board. `status` is what an issue becomes when it is moved
- * there. The Blocked lane also holds issues blocked by a dependency, whose own
- * status is `open`: setting `blocked` is the only move that lands in it.
+ * there. A lane shows a list of the server, the open issues of its status, or
+ * both: Blocked also holds issues blocked by a dependency, whose own status is
+ * `open`.
  *
- * @typedef {{ id: string, title: string, status: string, sources: string[], empty: string }} Lane
+ * @typedef {{ id: string, title: string, status: string, list?: string, is_by_status?: boolean, empty: string }} Lane
  */
 
 const CARD_PAGE_SIZE = 60;
-
-const DAY_MS = 24 * 60 * 60 * 1000;
 
 /** @type {Lane} */
 const BLOCKED_LANE = {
   id: 'blocked-col',
   title: 'Blocked',
   status: 'blocked',
-  sources: ['tab:board:blocked', 'tab:board:status-blocked'],
+  list: 'tab:board:blocked',
+  is_by_status: true,
   empty: 'Nothing is stuck'
 };
 
@@ -77,7 +83,7 @@ const READY_LANE = {
   id: 'ready-col',
   title: 'Ready',
   status: 'open',
-  sources: ['tab:board:ready'],
+  list: 'tab:board:ready',
   empty: 'Nothing is ready to start'
 };
 
@@ -86,7 +92,7 @@ const PROGRESS_LANE = {
   id: 'in-progress-col',
   title: 'In progress',
   status: 'in_progress',
-  sources: ['tab:board:in-progress'],
+  is_by_status: true,
   empty: 'Nobody is working on anything'
 };
 
@@ -95,7 +101,7 @@ const CLOSED_LANE = {
   id: 'closed-col',
   title: 'Closed',
   status: 'closed',
-  sources: ['tab:board:closed'],
+  list: 'tab:board:closed',
   empty: 'Nothing was closed in this time'
 };
 
@@ -108,12 +114,10 @@ const CLOSED_OPTIONS = [
 ];
 
 const BOARD_CLIENT_IDS = [
-  ...BLOCKED_LANE.sources,
-  ...READY_LANE.sources,
-  ...PROGRESS_LANE.sources,
-  ...CLOSED_LANE.sources,
-  'tab:board:custom',
-  'catalog'
+  'tab:board:blocked',
+  'tab:board:ready',
+  'tab:board:closed',
+  CATALOG_ID
 ];
 
 /**
@@ -131,24 +135,11 @@ function boardLanes() {
       id: `status-col-${status}`,
       title: statusLabel(status),
       status,
-      sources: ['tab:board:custom'],
+      is_by_status: true,
       empty: 'Nothing here'
     })),
     CLOSED_LANE
   ];
-}
-
-/**
- * The earliest closing time a filter lets through.
- *
- * @param {string} filter
- * @param {Date} now
- */
-function closedSince(filter, now) {
-  if (filter === 'today') {
-    return new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
-  }
-  return now.getTime() - Number(filter) * DAY_MS;
 }
 
 /**
@@ -158,90 +149,82 @@ function closedSince(filter, now) {
  * Open lanes sort by priority, then by age. Closed sorts newest first.
  *
  * @param {HTMLElement} mount_element
- * @param {unknown} _data - Unused (legacy param retained for call-compat)
+ * @param {(type: string, payload?: unknown) => Promise<unknown>} send
  * @param {(id: string) => void} gotoIssue - Navigate to issue detail.
  * @param {ReturnType<typeof createStore>} [app_store]
  * @param {any} [issue_stores]
- * @param {(type: string, payload: unknown) => Promise<unknown>} [transport] - Transport function for sending updates
- * @returns {{ load: () => Promise<void>, clear: () => void }}
+ * @returns {{ load: () => Promise<void> }}
  */
 export function createBoardView(
   mount_element,
-  _data,
+  send,
   gotoIssue,
   app_store,
-  issue_stores = undefined,
-  transport = undefined
+  issue_stores = undefined
 ) {
   const log = debug('views:board');
   const store = app_store || createStore();
-  const selectors = issue_stores ? createListSelectors(issue_stores) : null;
   /** @type {Map<string, number>} */
   const card_limits = new Map();
   /** @type {Map<string, IssueLite>} */
   let shown_by_id = new Map();
 
   /**
-   * The issues of every lane, before the filters.
-   *
-   * @param {Lane[]} lanes
-   * @returns {Map<string, IssueLite[]>}
+   * @param {Lane} lane
    */
-  function issuesByLane(lanes) {
-    /** @type {Map<string, IssueLite[]>} */
-    const by_lane = new Map();
-    const custom_statuses = new Set(openCustomStatuses());
-    const in_progress = new Set(
-      selectors
-        ?.selectBoardColumn('tab:board:in-progress', 'in_progress')
-        .map((it) => it.id)
+  function isLaneLoading(lane) {
+    return (
+      (lane.list !== undefined && isLoading(issue_stores, lane.list)) ||
+      (lane.is_by_status === true && isLoading(issue_stores, CATALOG_ID))
     );
-    for (const lane of lanes) {
-      /** @type {IssueLite[]} */
-      let items =
-        selectors && !lane.sources.some((id) => isLoading(issue_stores, id))
-          ? selectors.selectBoardColumnUnion(lane.sources, 'ready')
-          : [];
-      if (custom_statuses.has(lane.status)) {
-        items = items.filter((it) => it.status === lane.status);
-      } else if (lane === READY_LANE) {
-        // bd's `ready` includes custom statuses of its `active` category.
-        items = items.filter(
-          (it) =>
-            !in_progress.has(it.id) &&
-            !custom_statuses.has(String(it.status || ''))
-        );
-      } else if (lane === CLOSED_LANE) {
-        const since = closedSince(
-          store.getState().board.closed_filter,
-          new Date()
-        );
-        items = items.filter((it) => (it.closed_at ?? -1) >= since);
-      }
-      by_lane.set(
-        lane.id,
-        items.sort(
-          lane === CLOSED_LANE ? cmpClosedDesc : cmpPriorityThenCreated
-        )
-      );
+  }
+
+  /**
+   * The issues of a lane, before the filters.
+   *
+   * @param {Lane} lane
+   * @param {Lane[]} lanes
+   * @returns {IssueLite[]}
+   */
+  function issuesOf(lane, lanes) {
+    if (!issue_stores || isLaneLoading(lane)) {
+      return [];
     }
-    return by_lane;
+    /** @type {IssueLite[]} */
+    const listed = lane.list ? issue_stores.snapshotFor(lane.list) : [];
+    if (lane === CLOSED_LANE) {
+      const since = daysAgo(Number(store.getState().board.closed_filter) || 0);
+      return listed.filter((it) => finishedAt(it) >= since).sort(cmpClosedDesc);
+    }
+    if (lane.is_by_status) {
+      /** @type {IssueLite[]} */
+      const open = issue_stores.snapshotFor(CATALOG_ID);
+      return unionOf([
+        listed,
+        open.filter((it) => it.status === lane.status)
+      ]).sort(cmpPriorityThenCreated);
+    }
+    // bd's `ready` includes work in progress and some custom statuses.
+    return listed.filter(
+      (it) => !lanes.some((l) => l.is_by_status && l.status === it.status)
+    );
   }
 
   function template() {
     const lanes = boardLanes();
     const catalog = readCatalog(issue_stores);
     const { filters } = store.getState();
-    const by_lane = issuesByLane(lanes);
+    /** @type {Map<string, IssueLite[]>} */
+    const by_lane = new Map();
     shown_by_id = new Map();
     let count = 0;
-    for (const [lane_id, issues] of by_lane) {
+    for (const lane of lanes) {
       const shown = applyFilters(
-        issues,
+        issuesOf(lane, lanes),
         filters,
         (id) => catalog.get(id)?.parent
       );
-      by_lane.set(lane_id, shown);
+      by_lane.set(lane.id, shown);
       count += shown.length;
       for (const it of shown) {
         shown_by_id.set(it.id, it);
@@ -286,7 +269,7 @@ export function createBoardView(
     const limit = card_limits.get(lane.id) || CARD_PAGE_SIZE;
     const count_label =
       items.length === 1 ? '1 issue' : `${items.length} issues`;
-    const is_loading = lane.sources.some((id) => isLoading(issue_stores, id));
+    const is_loading = isLaneLoading(lane);
     return html`
       <section class="board-column" id=${lane.id} data-status=${lane.status}>
         <header class="board-column__header">
@@ -294,7 +277,7 @@ export function createBoardView(
             ${statusBead(lane.status)}
             <span class="board-column__title-text">${lane.title}</span>
             <span class="board-column__count" aria-label=${count_label}
-              >${items.length}</span
+              >${is_loading ? '' : items.length}</span
             >
           </h2>
           ${lane === CLOSED_LANE ? closedFilterTemplate() : null}
@@ -407,7 +390,9 @@ export function createBoardView(
         <div class="board-card__meta">
           ${priorityBadge(it.priority)} ${phaseBadge(it)} ${leaseBadge(it)}
           ${display.due ? dueChip(it) : null}
-          ${display.labels ? (it.labels || []).map(labelChip) : null}
+          ${display.labels
+            ? (it.labels || []).map((label) => labelChip(label))
+            : null}
           ${avatar(it.assignee)}
         </div>
       </div>
@@ -483,18 +468,21 @@ export function createBoardView(
       doRender();
       return;
     }
-    if (!transport) {
-      log('no transport available, status update skipped');
-      showToast('Cannot update status: not connected', 'error');
+    /** @type {IssueLite[]} */
+    const blocked = issue_stores?.snapshotFor(BLOCKED_LANE.list) || [];
+    const waits_for = blocked.find((it) => it.id === id)?.blocked_by || [];
+    if (new_status === READY_LANE.status && waits_for.length > 0) {
+      showToast(`${id} stays in Blocked: it waits for ${waits_for.join(', ')}`);
+      doRender();
       return;
     }
     try {
       log('update-status %s → %s', id, new_status);
-      await transport('update-status', { id, status: new_status });
+      await send('update-status', { id, status: new_status });
       showToast('Status updated', 'success', 1500);
     } catch (err) {
       log('update-status failed: %o', err);
-      showToast('Failed to update status', 'error');
+      showToast(errorText(err, 'The issue was not moved'), 'error');
       doRender();
     }
   }
@@ -587,49 +575,26 @@ export function createBoardView(
     if (idx === -1) {
       return;
     }
-    if (key === 'ArrowDown' && idx < cards.length - 1) {
-      moveFocus(cards[idx], cards[idx + 1]);
-      return;
-    }
-    if (key === 'ArrowUp' && idx > 0) {
-      moveFocus(cards[idx], cards[idx - 1]);
-      return;
-    }
-    if (key === 'ArrowRight' || key === 'ArrowLeft') {
-      // Find adjacent column with at least one card
-      /** @type {HTMLElement[]} */
+    /** @type {HTMLElement | null | undefined} */
+    let next;
+    if (key === 'ArrowDown' || key === 'ArrowUp') {
+      next = cards[idx + (key === 'ArrowDown' ? 1 : -1)];
+    } else {
       const cols = Array.from(mount_element.querySelectorAll('.board-column'));
-      const col_idx = cols.indexOf(col);
-      if (col_idx === -1) {
-        return;
-      }
-      const dir = key === 'ArrowRight' ? 1 : -1;
-      let next_idx = col_idx + dir;
-      /** @type {HTMLElement|null} */
-      let target_col = null;
-      while (next_idx >= 0 && next_idx < cols.length) {
-        const candidate = cols[next_idx];
-        const c_body = /** @type {HTMLElement|null} */ (
-          candidate.querySelector('.board-column__body')
-        );
-        const c_cards = c_body
-          ? Array.from(c_body.querySelectorAll('.board-card'))
-          : [];
-        if (c_cards.length > 0) {
-          target_col = candidate;
-          break;
-        }
-        next_idx += dir;
-      }
-      if (target_col) {
-        const first = /** @type {HTMLElement|null} */ (
-          target_col.querySelector('.board-column__body .board-card')
-        );
-        if (first) {
-          moveFocus(/** @type {HTMLElement} */ (card), first);
-        }
-      }
-      return;
+      const at = cols.indexOf(col);
+      const beside =
+        key === 'ArrowRight' ? cols.slice(at + 1) : cols.slice(0, at).reverse();
+      next = beside
+        .map(
+          (column) =>
+            /** @type {HTMLElement | null} */ (
+              column.querySelector('.board-card')
+            )
+        )
+        .find(Boolean);
+    }
+    if (next) {
+      moveFocus(cards[idx], next);
     }
   });
 
@@ -709,15 +674,12 @@ export function createBoardView(
       doRender();
     }
   });
-  selectors?.subscribe(() => doRender(), BOARD_CLIENT_IDS);
+  issue_stores?.subscribeFor(BOARD_CLIENT_IDS, doRender);
 
   return {
     async load() {
       log('load');
       doRender();
-    },
-    clear() {
-      mount_element.replaceChildren();
     }
   };
 }

@@ -3,8 +3,8 @@
  */
 import { html, render } from 'lit-html';
 import { repeat } from 'lit-html/directives/repeat.js';
-import { readCatalog } from '../data/catalog.js';
-import { createListSelectors } from '../data/list-selectors.js';
+import { CATALOG_ID, readCatalog } from '../data/catalog.js';
+import { readSaved } from '../data/preferences.js';
 import { isLoading } from '../data/subscription-issue-stores.js';
 import { createStore } from '../state.js';
 import {
@@ -14,14 +14,12 @@ import {
   priorityBadge,
   statusBead
 } from '../utils/badges.js';
-import { errorText } from '../utils/errors.js';
 import { bead, icon } from '../utils/icons.js';
 import { applyFilters } from '../utils/issue-filters.js';
 import { issueId } from '../utils/issue-id.js';
 import { issueHashFor } from '../utils/issue-url.js';
-import { debug } from '../utils/logging.js';
+import { listenForRowKeys } from '../utils/row-keys.js';
 import { isDoneStatus } from '../utils/status.js';
-import { showToast } from '../utils/toast.js';
 import { emptyState, skeletonRows } from './empty-state.js';
 import { NO_FILTERS, filterBar } from './filters.js';
 import { createIssueRowRenderer, rowColumns } from './issue-row.js';
@@ -39,12 +37,8 @@ const MAX_BEADS = 24;
  * @returns {string[]}
  */
 function readExpanded() {
-  try {
-    const ids = JSON.parse(window.localStorage.getItem(EXPANDED_KEY) || '[]');
-    return Array.isArray(ids) ? ids.map(String) : [];
-  } catch {
-    return [];
-  }
+  const ids = readSaved(EXPANDED_KEY);
+  return Array.isArray(ids) ? ids.map(String) : [];
 }
 
 /**
@@ -93,31 +87,27 @@ function cmpEpics(a, b) {
  * first time it does, and it stays open on the next visit.
  *
  * @param {HTMLElement} mount_element
- * @param {{ updateIssue: (input: any) => Promise<any> }} data
+ * @param {(type: string, payload?: unknown) => Promise<unknown>} send
  * @param {(id: string) => void} goto_issue
- * @param {{ subscribeList: (client_id: string, spec: { type: string, params?: Record<string, string|number|boolean> }) => Promise<() => Promise<void>> }} [subscriptions]
+ * @param {Pick<ReturnType<typeof import('../data/live-lists.js').createLiveLists>, 'sync'>} [lists]
  * @param {any} [issue_stores]
  * @param {ReturnType<typeof createStore>} [app_store]
  */
 export function createEpicsView(
   mount_element,
-  data,
+  send,
   goto_issue,
-  subscriptions = undefined,
+  lists = undefined,
   issue_stores = undefined,
   app_store = undefined
 ) {
-  const log = debug('views:epics');
   const store = app_store || createStore({ view: 'epics' });
-  const selectors = issue_stores ? createListSelectors(issue_stores) : null;
   const expanded = new Set(readExpanded());
-  /** @type {Map<string, Promise<(() => Promise<void>) | null>>} */
-  const child_subscriptions = new Map();
 
   const renderRow = createIssueRowRenderer({
     hrefFor: (id) => issueHashFor('epics', id),
     navigate: (id) => goto_issue(id),
-    onUpdate: updateInline,
+    send,
     requestRender: doRender,
     getDisplay: () => store.getState().display,
     row_class: 'epic-row'
@@ -253,7 +243,9 @@ export function createEpicsView(
           <span class="epic-header__meta">
             ${issueId(epic.id)} ${priorityBadge(epic.priority)}
             ${display.due ? dueChip(epic) : null}
-            ${display.labels ? (epic.labels || []).map(labelChip) : null}
+            ${display.labels
+              ? (epic.labels || []).map((label) => labelChip(label))
+              : null}
             ${avatar(epic.assignee)}
           </span>
           ${threadTemplate(epic)}
@@ -274,7 +266,8 @@ export function createEpicsView(
     if (isLoading(issue_stores, `epic:${epic_id}`)) {
       return skeletonRows(3);
     }
-    const children = selectors ? selectors.selectEpicChildren(epic_id) : [];
+    /** @type {CatalogIssue[]} */
+    const children = issue_stores?.snapshotFor(`epic:${epic_id}`) || [];
     if (children.length === 0) {
       return html`<p class="muted epic-children__empty">No issues found</p>`;
     }
@@ -312,94 +305,52 @@ export function createEpicsView(
   }
 
   /**
-   * @param {string} id
-   * @param {{ [k: string]: any }} patch
-   */
-  async function updateInline(id, patch) {
-    try {
-      await data.updateIssue({ id, ...patch });
-    } catch (err) {
-      log('update failed: %o', err);
-      showToast(errorText(err, 'The change was not saved'), 'error');
-    }
-    doRender();
-  }
-
-  /**
    * @param {string} epic_id
    */
   function toggle(epic_id) {
     if (expanded.has(epic_id)) {
       expanded.delete(epic_id);
-      unsubscribeChildren(epic_id);
     } else {
       expanded.add(epic_id);
-      subscribeChildren(epic_id);
     }
     window.localStorage.setItem(EXPANDED_KEY, JSON.stringify([...expanded]));
+    syncChildren();
     doRender();
   }
 
-  /**
-   * An expanded epic is a list of its own. The store comes first, to catch the
-   * first snapshot.
-   *
-   * @param {string} epic_id
-   */
-  function subscribeChildren(epic_id) {
-    if (!subscriptions || child_subscriptions.has(epic_id)) {
-      return;
-    }
-    const client_id = `epic:${epic_id}`;
-    const spec = {
-      type: 'all-issues',
-      params: { closed: true, parent: epic_id }
-    };
-    issue_stores?.register?.(client_id, spec);
-    child_subscriptions.set(
-      epic_id,
-      subscriptions.subscribeList(client_id, spec).catch((err) => {
-        log('subscribe children of %s failed: %o', epic_id, err);
-        return null;
-      })
+  /** Follow the children of the epics that are listed and expanded. */
+  function syncChildren() {
+    /** @type {Epic[]} */
+    const epics = issue_stores?.snapshotFor('tab:epics') || [];
+    const open = epics.filter(({ id }) => expanded.has(id));
+    lists?.sync(
+      'epics',
+      Object.fromEntries(
+        open.map(({ id }) => [
+          `epic:${id}`,
+          { type: 'all-issues', params: { closed: true, parent: id } }
+        ])
+      )
     );
   }
 
-  /**
-   * @param {string} epic_id
-   */
-  function unsubscribeChildren(epic_id) {
-    const subscription = child_subscriptions.get(epic_id);
-    if (!subscription) {
-      return;
-    }
-    child_subscriptions.delete(epic_id);
-    void subscription.then((unsubscribe) => unsubscribe?.()).catch(() => {});
-    issue_stores?.unregister?.(`epic:${epic_id}`);
-  }
+  listenForRowKeys(
+    mount_element,
+    '.epic-header, .epic-children tbody tr',
+    goto_issue
+  );
 
-  /**
-   * Load the children of the epics that are listed and expanded.
-   */
-  function syncChildren() {
-    /** @type {Epic[]} */
-    const epics = issue_stores?.snapshotFor?.('tab:epics') || [];
-    for (const { id } of epics) {
-      if (expanded.has(id)) {
-        subscribeChildren(id);
-      }
-    }
-  }
-
-  selectors?.subscribe((client_id) => {
-    const is_child_list = client_id?.startsWith('epic:');
-    if (is_child_list && !expanded.has(client_id?.slice(5) || '')) {
-      return;
-    }
-    if (!client_id || client_id === 'tab:epics') {
+  issue_stores?.subscribe((/** @type {string} */ client_id) => {
+    if (client_id === 'tab:epics') {
       syncChildren();
     }
-    doRender();
+    if (
+      client_id === 'tab:epics' ||
+      client_id === CATALOG_ID ||
+      client_id.startsWith('epic:')
+    ) {
+      doRender();
+    }
   });
   store.subscribe((s) => {
     if (s.view === 'epics') {
@@ -408,15 +359,13 @@ export function createEpicsView(
   });
 
   return {
-    async load() {
+    load() {
       syncChildren();
       doRender();
     },
     /** Leave the view: stop following the children of expanded epics. */
     leave() {
-      for (const epic_id of [...child_subscriptions.keys()]) {
-        unsubscribeChildren(epic_id);
-      }
+      lists?.sync('epics', {});
     }
   };
 }

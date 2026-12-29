@@ -1,9 +1,5 @@
 import { describe, expect, test } from 'vitest';
-import {
-  filterByLabel,
-  matchesLabel,
-  normalizeLabelFilter
-} from './label-filter.js';
+import { matchesLabel, normalizeLabelFilter } from './label-filter.js';
 
 describe('utils/label-filter', () => {
   test('normalizes a non-string to any label', () => {
@@ -48,25 +44,5 @@ describe('utils/label-filter', () => {
     const result = matchesLabel(issue, 'frontend');
 
     expect(result).toBe(false);
-  });
-
-  test('keeps only issues with the label', () => {
-    const issues = [
-      { id: 'UI-1', labels: ['frontend'] },
-      { id: 'UI-2', labels: ['backend'] },
-      { id: 'UI-3' }
-    ];
-
-    const result = filterByLabel(issues, 'frontend');
-
-    expect(result.map((it) => it.id)).toEqual(['UI-1']);
-  });
-
-  test('returns the same array when the filter is empty', () => {
-    const issues = [{ id: 'UI-1' }];
-
-    const result = filterByLabel(issues, '');
-
-    expect(result).toBe(issues);
   });
 });

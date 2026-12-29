@@ -94,10 +94,11 @@ export function hueOf(name) {
 
 /**
  * @param {string} label
+ * @param {unknown} [action] - What can be done with the label, after its name.
  */
-export function labelChip(label) {
+export function labelChip(label, action = null) {
   return html`<span class="chip chip--label" style="--hue:${hueOf(label)}"
-    ><i class="chip__dot"></i>${label}</span
+    ><i class="chip__dot"></i>${label}${action}</span
   >`;
 }
 

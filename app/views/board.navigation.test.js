@@ -1,50 +1,6 @@
 import { describe, expect, test } from 'vitest';
-import { createSubscriptionIssueStore } from '../data/subscription-issue-store.js';
+import { createTestIssueStores } from '../test-stores.js';
 import { createBoardView } from './board.js';
-
-function createTestIssueStores() {
-  /** @type {Map<string, any>} */
-  const stores = new Map();
-  /** @type {Set<() => void>} */
-  const listeners = new Set();
-  /**
-   * @param {string} id
-   * @returns {any}
-   */
-  function storeOf(id) {
-    let s = stores.get(id);
-    if (!s) {
-      s = createSubscriptionIssueStore(id);
-      stores.set(id, s);
-      s.subscribe(() => {
-        for (const fn of Array.from(listeners)) {
-          try {
-            fn();
-          } catch {
-            /* ignore */
-          }
-        }
-      });
-    }
-    return s;
-  }
-  return {
-    storeOf,
-    /** @param {string} id */
-    getStore(id) {
-      return stores.get(id) || null;
-    },
-    /** @param {string} id */
-    snapshotFor(id) {
-      return stores.get(id)?.snapshot().slice() || [];
-    },
-    /** @param {() => void} fn */
-    subscribe(fn) {
-      listeners.add(fn);
-      return () => listeners.delete(fn);
-    }
-  };
-}
 
 describe('views/board keyboard navigation', () => {
   test('ArrowUp/ArrowDown move within column', async () => {
@@ -52,18 +8,34 @@ describe('views/board keyboard navigation', () => {
     const mount = /** @type {HTMLElement} */ (document.getElementById('m'));
 
     const issues = [
-      { id: 'P-1', title: 'p1', updated_at: '2025-10-23T10:00:00.000Z' },
-      { id: 'P-2', title: 'p2', updated_at: '2025-10-23T09:00:00.000Z' }
+      {
+        id: 'P-1',
+        title: 'p1',
+        status: 'in_progress',
+        updated_at: '2025-10-23T10:00:00.000Z'
+      },
+      {
+        id: 'P-2',
+        title: 'p2',
+        status: 'in_progress',
+        updated_at: '2025-10-23T09:00:00.000Z'
+      }
     ];
     const issueStores = createTestIssueStores();
-    issueStores.storeOf('tab:board:in-progress').applyPush({
+    issueStores.storeOf('catalog').applyPush({
       type: 'snapshot',
-      id: 'tab:board:in-progress',
+      id: 'catalog',
       revision: 1,
       issues
     });
 
-    const view = createBoardView(mount, null, () => {}, undefined, issueStores);
+    const view = createBoardView(
+      mount,
+      async () => null,
+      () => {},
+      undefined,
+      issueStores
+    );
     await view.load();
 
     const first = /** @type {HTMLElement} */ (
@@ -92,8 +64,18 @@ describe('views/board keyboard navigation', () => {
 
     const issues = [
       { id: 'B-1', title: 'b1', updated_at: '2025-10-23T10:00:00.000Z' },
-      { id: 'P-1', title: 'p1', updated_at: '2025-10-23T10:00:00.000Z' },
-      { id: 'P-2', title: 'p2', updated_at: '2025-10-23T09:00:00.000Z' }
+      {
+        id: 'P-1',
+        title: 'p1',
+        status: 'in_progress',
+        updated_at: '2025-10-23T10:00:00.000Z'
+      },
+      {
+        id: 'P-2',
+        title: 'p2',
+        status: 'in_progress',
+        updated_at: '2025-10-23T09:00:00.000Z'
+      }
     ];
     const issueStores = createTestIssueStores();
     issueStores.storeOf('tab:board:blocked').applyPush({
@@ -102,9 +84,9 @@ describe('views/board keyboard navigation', () => {
       revision: 1,
       issues: issues.filter((i) => i.id.startsWith('B-'))
     });
-    issueStores.storeOf('tab:board:in-progress').applyPush({
+    issueStores.storeOf('catalog').applyPush({
       type: 'snapshot',
-      id: 'tab:board:in-progress',
+      id: 'catalog',
       revision: 1,
       issues: issues.filter((i) => i.id.startsWith('P-'))
     });
@@ -113,7 +95,7 @@ describe('views/board keyboard navigation', () => {
     const opened = [];
     const view = createBoardView(
       mount,
-      null,
+      async () => null,
       (id) => {
         opened.push(id);
       },

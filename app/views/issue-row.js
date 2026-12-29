@@ -1,11 +1,11 @@
 /**
- * @import { SettableStatus } from '../protocol.js'
  * @import { DisplayOptions } from '../state.js'
  */
 import { html } from 'lit-html';
 import { DEFAULT_DISPLAY } from '../state.js';
 import { avatar, dueChip, labelChip } from '../utils/badges.js';
 import { formatDateValue, timeAgo } from '../utils/dates.js';
+import { errorText } from '../utils/errors.js';
 import { icon } from '../utils/icons.js';
 import {
   prioritySelect,
@@ -13,11 +13,25 @@ import {
   typeSelect
 } from '../utils/inline-selects.js';
 import { issueId } from '../utils/issue-id.js';
+import { showToast } from '../utils/toast.js';
 import { leaseBadge, phaseBadge } from '../utils/workgraph-badge.js';
 
 /**
  * @typedef {{ id: string, title?: string, status?: string, priority?: number, issue_type?: string, assignee?: string, labels?: string[], due_at?: string, created_at?: number, updated_at?: number, dependency_count?: number, dependent_count?: number, metadata?: Record<string, unknown> | null }} IssueRowData
  */
+
+/**
+ * The request that saves each field a row can change.
+ *
+ * @type {Record<'title' | 'assignee' | 'status' | 'priority' | 'issue_type', (value: string) => [string, Record<string, unknown>]>}
+ */
+const UPDATES = {
+  title: (value) => ['edit-text', { field: 'title', value }],
+  assignee: (assignee) => ['update-assignee', { assignee }],
+  status: (status) => ['update-status', { status }],
+  priority: (value) => ['update-priority', { priority: Number(value) }],
+  issue_type: (type) => ['update-type', { type }]
+};
 
 /**
  * Create the row renderer shared by the Issues list and the Epics view. Every
@@ -26,7 +40,7 @@ import { leaseBadge, phaseBadge } from '../utils/workgraph-badge.js';
  * @param {{
  *   hrefFor: (id: string) => string,
  *   navigate: (id: string) => void,
- *   onUpdate: (id: string, patch: { title?: string, assignee?: string, status?: SettableStatus, priority?: number, issue_type?: string }) => Promise<void>,
+ *   send: (type: string, payload?: unknown) => Promise<unknown>,
  *   requestRender: () => void,
  *   getSelectedId?: () => string | null,
  *   getDisplay?: () => DisplayOptions,
@@ -37,24 +51,43 @@ export function createIssueRowRenderer(options) {
   const {
     hrefFor,
     navigate,
-    onUpdate,
+    send,
     requestRender,
     getSelectedId = () => null,
     getDisplay = () => DEFAULT_DISPLAY,
     row_class = 'issue-row'
   } = options;
 
-  /** The cell being typed in, as `<id>:<field>`. */
+  /**
+   * @param {string} id
+   * @param {keyof typeof UPDATES} field
+   * @param {string} value
+   */
+  async function update(id, field, value) {
+    const [type, payload] = UPDATES[field](value);
+    try {
+      await send(type, { id, ...payload });
+    } catch (err) {
+      showToast(errorText(err, 'The change was not saved'), 'error');
+      requestRender();
+    }
+  }
+
+  /** The cell being typed in, as `<id>:<field>`, and its text at the start. */
   let editing = '';
+  let text_before = '';
+  let is_rendering = false;
 
   /**
    * @param {string} cell
    * @param {Event} [ev]
+   * @param {string} [text]
    */
-  function setEditing(cell, ev) {
+  function setEditing(cell, ev, text = '') {
     ev?.stopPropagation();
     ev?.preventDefault();
     editing = cell;
+    text_before = text;
     requestRender();
     if (cell) {
       /** @type {HTMLInputElement | null} */
@@ -67,9 +100,8 @@ export function createIssueRowRenderer(options) {
   /**
    * @param {string} id
    * @param {'title' | 'assignee'} field
-   * @param {string} value
    */
-  function textInput(id, field, value) {
+  function textInput(id, field) {
     const cell = `${id}:${field}`;
     /**
      * @param {HTMLInputElement} input
@@ -79,8 +111,8 @@ export function createIssueRowRenderer(options) {
         return;
       }
       const next = input.value.trim();
-      if (next !== value && (field === 'assignee' || next)) {
-        await onUpdate(id, { [field]: next });
+      if (next !== text_before && (field === 'assignee' || next)) {
+        await update(id, field, next);
       }
       if (editing === cell) {
         setEditing('');
@@ -91,18 +123,25 @@ export function createIssueRowRenderer(options) {
       class="inline-edit"
       aria-label="Edit ${field}"
       list=${field === 'assignee' ? 'known-assignees' : ''}
-      .value=${value}
+      .value=${text_before}
       @click=${(/** @type {Event} */ ev) => ev.stopPropagation()}
       @keydown=${(/** @type {KeyboardEvent} */ ev) => {
         ev.stopPropagation();
         if (ev.key === 'Escape') {
           setEditing('', ev);
-        } else if (ev.key === 'Enter') {
+        } else if (ev.key === 'Enter' && !ev.isComposing) {
           void save(/** @type {HTMLInputElement} */ (ev.currentTarget));
         }
       }}
-      @blur=${(/** @type {Event} */ ev) =>
-        void save(/** @type {HTMLInputElement} */ (ev.currentTarget))}
+      @blur=${(/** @type {Event} */ ev) => {
+        const input = /** @type {HTMLInputElement} */ (ev.currentTarget);
+        if (is_rendering) {
+          // Its row moved, which takes the focus away. Nobody left the field.
+          queueMicrotask(() => input.focus());
+        } else {
+          void save(input);
+        }
+      }}
     />`;
   }
 
@@ -112,10 +151,12 @@ export function createIssueRowRenderer(options) {
    * @returns {(ev: Event) => Promise<void>}
    */
   function onSelect(id, key) {
-    return async (ev) => {
-      const { value } = /** @type {HTMLSelectElement} */ (ev.currentTarget);
-      await onUpdate(id, { [key]: key === 'priority' ? Number(value) : value });
-    };
+    return (ev) =>
+      update(
+        id,
+        key,
+        /** @type {HTMLSelectElement} */ (ev.currentTarget).value
+      );
   }
 
   /**
@@ -154,7 +195,7 @@ export function createIssueRowRenderer(options) {
   function titleCell(it) {
     const title = it.title || '(no title)';
     if (editing === `${it.id}:title`) {
-      return textInput(it.id, 'title', it.title || '');
+      return textInput(it.id, 'title');
     }
     const display = getDisplay();
     return html`<div class="row-title">
@@ -169,13 +210,16 @@ export function createIssueRowRenderer(options) {
         class="icon-button row-title__edit"
         title="Rename"
         aria-label="Rename ${it.id}"
-        @click=${(/** @type {Event} */ ev) => setEditing(`${it.id}:title`, ev)}
+        @click=${(/** @type {Event} */ ev) =>
+          setEditing(`${it.id}:title`, ev, it.title)}
       >
         ${icon('edit')}
       </button>
       <span class="chips">
         ${phaseBadge(it)} ${leaseBadge(it)} ${display.due ? dueChip(it) : null}
-        ${display.labels ? (it.labels || []).map(labelChip) : null}
+        ${display.labels
+          ? (it.labels || []).map((label) => labelChip(label))
+          : null}
       </span>
     </div>`;
   }
@@ -185,12 +229,13 @@ export function createIssueRowRenderer(options) {
    */
   function assigneeCell(it) {
     if (editing === `${it.id}:assignee`) {
-      return textInput(it.id, 'assignee', it.assignee || '');
+      return textInput(it.id, 'assignee');
     }
     return html`<button
       type="button"
       class="editable text-truncate ${it.assignee ? '' : 'muted'}"
-      @click=${(/** @type {Event} */ ev) => setEditing(`${it.id}:assignee`, ev)}
+      @click=${(/** @type {Event} */ ev) =>
+        setEditing(`${it.id}:assignee`, ev, it.assignee)}
     >
       ${avatar(it.assignee, true)}<span class="visually-hidden">Assignee: </span
       ><span class="cell-assignee__name text-truncate"
@@ -240,6 +285,10 @@ export function createIssueRowRenderer(options) {
    * @param {IssueRowData} it
    */
   return function rowTemplate(it) {
+    is_rendering = true;
+    queueMicrotask(() => {
+      is_rendering = false;
+    });
     const display = getDisplay();
     return html`<tr
       role="row"

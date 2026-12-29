@@ -1,4 +1,5 @@
 import { html, render } from 'lit-html';
+import { repeat } from 'lit-html/directives/repeat.js';
 import { CATALOG_ID, readCatalog } from '../data/catalog.js';
 
 /**
@@ -14,7 +15,9 @@ export function createSuggestions(mount_element, issue_stores) {
     render(
       html`
         <datalist id="known-issues">
-          ${issues.map(
+          ${repeat(
+            issues,
+            (it) => it.id,
             (it) => html`<option value=${it.id}>${it.title}</option>`
           )}
         </datalist>

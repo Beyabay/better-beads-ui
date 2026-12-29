@@ -37,22 +37,14 @@ if (!registerStartWorkspace()) {
   register_timer.unref();
 }
 
-// Watch the active beads DB and schedule subscription refresh for active lists
-const db_watcher = watchDb(config.root_dir, () => {
-  // Schedule subscription list refresh run for active subscriptions
-  log('db change detected → schedule refresh');
-  scheduleListRefresh();
-  // v2: all updates flow via subscription push envelopes only
-});
-
-const { wss, scheduleListRefresh } = attachWsServer(server, {
+const { wss } = attachWsServer(server, {
   path: '/ws',
   heartbeat_ms: 30000,
   // Coalesce DB change bursts into one refresh run
   refresh_debounce_ms: 75,
   root_dir: config.root_dir,
   host: config.host,
-  watcher: db_watcher
+  watchDb
 });
 
 // Watch the global registry for workspace changes (e.g., when user starts
@@ -83,10 +75,10 @@ process.once('SIGINT', stop);
 process.once('SIGTERM', stop);
 
 /**
- * Close everything that keeps the process alive.
+ * Close everything that keeps the process alive. The database watchers close
+ * with the last client.
  */
 function stop() {
-  db_watcher.close();
   registry_watcher.close();
   for (const client of wss.clients) {
     client.terminate();

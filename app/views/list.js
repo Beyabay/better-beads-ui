@@ -5,24 +5,23 @@
  */
 import { html, render } from 'lit-html';
 import { repeat } from 'lit-html/directives/repeat.js';
-import { readCatalog } from '../data/catalog.js';
-import { createListSelectors } from '../data/list-selectors.js';
-import { createDataLayer } from '../data/providers.js';
+import { CATALOG_ID, readCatalog } from '../data/catalog.js';
+import { readSaved } from '../data/preferences.js';
 import { SORT_COLUMNS, cmpByColumn, cmpClosedDesc } from '../data/sort.js';
 import { isLoading } from '../data/subscription-issue-stores.js';
 import { createStore } from '../state.js';
-import { errorText } from '../utils/errors.js';
 import { icon } from '../utils/icons.js';
 import { applyFilters } from '../utils/issue-filters.js';
 import { ISSUE_TYPES, typeLabel } from '../utils/issue-type.js';
 import { issueHashFor } from '../utils/issue-url.js';
 import { debug } from '../utils/logging.js';
+import { listenForRowKeys } from '../utils/row-keys.js';
 import {
   filterableStatuses,
   isDoneStatus,
-  statusLabel
+  statusLabel,
+  storedStatuses
 } from '../utils/status.js';
-import { showToast } from '../utils/toast.js';
 import { emptyState, skeletonRows } from './empty-state.js';
 import { NO_FILTERS, filterBar, filterSelect, hasFilters } from './filters.js';
 import { createIssueRowRenderer, rowColumns } from './issue-row.js';
@@ -32,35 +31,17 @@ const SORT_STORAGE_KEY = 'beads-ui.list-sort';
 /** Rows drawn at first, and added each time the end of the list is reached. */
 const PAGE_SIZE = 200;
 
-/** Keys that move between rows, and by how much. */
-const ROW_KEYS = new Map([
-  ['ArrowDown', 1],
-  ['j', 1],
-  ['ArrowUp', -1],
-  ['k', -1]
-]);
-
 /**
  * Read the remembered column sort. Anything unreadable means no sort.
  *
  * @returns {SortSpec | null}
  */
 function readStoredSort() {
-  try {
-    const raw = window.localStorage.getItem(SORT_STORAGE_KEY);
-    if (!raw) return null;
-    const parsed = JSON.parse(raw);
-    if (
-      parsed &&
-      SORT_COLUMNS.includes(parsed.column) &&
-      (parsed.direction === 'asc' || parsed.direction === 'desc')
-    ) {
-      return { column: parsed.column, direction: parsed.direction };
-    }
-  } catch {
-    // no storage, or a value written by something else
-  }
-  return null;
+  const { column, direction } = readSaved(SORT_STORAGE_KEY) || {};
+  return SORT_COLUMNS.includes(column) &&
+    (direction === 'asc' || direction === 'desc')
+    ? { column, direction }
+    : null;
 }
 
 /**
@@ -69,15 +50,7 @@ function readStoredSort() {
  * @param {SortSpec | null} spec
  */
 function writeStoredSort(spec) {
-  try {
-    if (spec) {
-      window.localStorage.setItem(SORT_STORAGE_KEY, JSON.stringify(spec));
-    } else {
-      window.localStorage.removeItem(SORT_STORAGE_KEY);
-    }
-  } catch {
-    // storage unavailable: the sort lasts until the page reloads
-  }
+  window.localStorage.setItem(SORT_STORAGE_KEY, JSON.stringify(spec));
 }
 
 /**
@@ -109,9 +82,7 @@ export function createListView(
   issue_stores = undefined
 ) {
   const log = debug('views:list');
-  const data = createDataLayer(sendFn);
   const store = app_store || createStore();
-  const selectors = issue_stores ? createListSelectors(issue_stores) : null;
   /** @type {SortSpec | null} */
   let sort_spec = readStoredSort();
   let row_limit = PAGE_SIZE;
@@ -124,7 +95,7 @@ export function createListView(
   const row_renderer = createIssueRowRenderer({
     hrefFor,
     navigate: (id) => navigateFn(hrefFor(id)),
-    onUpdate: updateInline,
+    send: sendFn,
     requestRender: doRender,
     getSelectedId: () => store.getState().selected_id,
     getDisplay: () => store.getState().display
@@ -146,17 +117,8 @@ export function createListView(
    * @param {string} status - A built-in or custom status.
    */
   function toggleStatus(status) {
-    setFilters({ status: toggled(storedStatuses(), status) });
-  }
-
-  /**
-   * The picked statuses, without the scopes `ready` and `all`.
-   *
-   * @returns {StatusFilter[]}
-   */
-  function storedStatuses() {
-    const { status } = store.getState().filters;
-    return status.filter((s) => s !== 'ready' && s !== 'all');
+    const picked = storedStatuses(store.getState().filters.status);
+    setFilters({ status: toggled(picked, status) });
   }
 
   /**
@@ -203,12 +165,10 @@ export function createListView(
    */
   function visibleIssues() {
     /** @type {Issue[]} */
-    let rows = selectors
-      ? /** @type {any} */ (selectors.selectIssuesFor('tab:issues'))
-      : [];
+    let rows = issue_stores?.snapshotFor('tab:issues') || [];
     const { filters } = store.getState();
     // Scopes are whole lists from the server, never a test of a single row.
-    const statuses = storedStatuses();
+    const statuses = storedStatuses(filters.status);
     if (statuses.length > 0) {
       rows = rows.filter((it) => statuses.includes(String(it.status || '')));
     }
@@ -452,69 +412,14 @@ export function createListView(
 
   doRender();
 
-  /**
-   * @param {string} id
-   * @param {{ [k: string]: any }} patch
-   */
-  async function updateInline(id, patch) {
-    try {
-      await data.updateIssue({ id, ...patch });
-    } catch (err) {
-      log('update failed: %o', err);
-      showToast(errorText(err, 'The change was not saved'), 'error');
-      doRender();
-    }
-  }
-
-  /**
-   * Move the keyboard focus by rows. From a control inside a cell it goes to
-   * the same control of the other row.
-   *
-   * @param {HTMLElement} from
-   * @param {number} step
-   */
-  function moveFocus(from, step) {
-    const rows = Array.from(
-      /** @type {NodeListOf<HTMLTableRowElement>} */ (
-        mount_element.querySelectorAll('#list-root tbody tr')
-      )
-    );
-    const row = /** @type {HTMLTableRowElement | null} */ (
-      from.closest('#list-root tbody tr')
-    );
-    const next =
-      rows[row ? rows.indexOf(row) + step : step > 0 ? 0 : rows.length - 1];
-    if (!next) {
-      return;
-    }
-    const cell = from.closest('td');
-    const control = cell
-      ? /** @type {HTMLElement | null} */ (
-          next.cells[cell.cellIndex]?.querySelector('a, button, select')
-        )
-      : null;
-    (control || next).focus();
-  }
-
-  mount_element.addEventListener('keydown', (ev) => {
-    const target = /** @type {HTMLElement} */ (ev.target);
-    const step = ROW_KEYS.get(ev.key);
-    if (target.closest('input, select, textarea, thead, .filters')) {
-      return;
-    }
-    if (step && !ev.ctrlKey && !ev.metaKey && !ev.altKey) {
-      ev.preventDefault();
-      moveFocus(target, step);
-    } else if (ev.key === 'Enter' && target.matches('tr[data-issue-id]')) {
-      ev.preventDefault();
-      navigateFn(hrefFor(target.dataset.issueId || ''));
-    }
-  });
+  listenForRowKeys(mount_element, '#list-root tbody tr', (id) =>
+    navigateFn(hrefFor(id))
+  );
 
   const unsubscribe_store = store.subscribe(() => doRender());
-  const unsubscribe_lists = selectors?.subscribe(
-    () => doRender(),
-    ['tab:issues', 'catalog']
+  const unsubscribe_lists = issue_stores?.subscribeFor(
+    ['tab:issues', CATALOG_ID],
+    doRender
   );
 
   return {

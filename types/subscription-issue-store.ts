@@ -4,15 +4,6 @@
  */
 import type { Issue } from './subscriptions.js';
 
-/** Stable comparator used by stores for deterministic ordering. */
-export type IssueComparator = (a: Issue, b: Issue) => number;
-
-/** Options for creating a subscription-scoped issue store. */
-export interface SubscriptionIssueStoreOptions {
-  /** Deterministic sort for snapshot(). Defaults to Issues view order. */
-  sort?: IssueComparator;
-}
-
 /**
  * One subscription == one store.
  * Stores own normalized items for a single subscription id and expose
@@ -35,6 +26,9 @@ export interface SubscriptionIssueStore {
    */
   applyPush(msg: SnapshotMsg | UpsertMsg | DeleteMsg): void;
 
+  /** Take the next snapshot whatever its revision: the connection is new. */
+  expectSnapshot(): void;
+
   /** Whether the first snapshot has arrived. Until then the list is unknown. */
   hasSnapshot(): boolean;
 
@@ -51,7 +45,7 @@ export interface SubscriptionIssueStore {
 
 /** Factory signature for creating subscription stores. */
 export interface CreateSubscriptionIssueStore {
-  (id: string, options?: SubscriptionIssueStoreOptions): SubscriptionIssueStore;
+  (id: string): SubscriptionIssueStore;
 }
 
 export type SnapshotMsg = {

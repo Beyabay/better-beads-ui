@@ -1,3 +1,5 @@
+import { closeDialog, openDialog } from '../utils/dialog.js';
+
 /**
  * Create and manage a fatal error dialog that surfaces stderr output from
  * backend failures (e.g., bd command errors).
@@ -28,16 +30,7 @@ export function createFatalErrorDialog(mount_element) {
   const reload_btn = dialog.querySelector('#fatal-error-reload');
   const close_btn = dialog.querySelector('#fatal-error-close');
 
-  const close = () => {
-    if (typeof dialog.close === 'function') {
-      try {
-        dialog.close();
-      } catch {
-        // ignore close errors
-      }
-    }
-    dialog.removeAttribute('open');
-  };
+  const close = () => closeDialog(dialog);
 
   /**
    * @param {string} title
@@ -63,16 +56,7 @@ export function createFatalErrorDialog(mount_element) {
       }
     }
 
-    if (typeof dialog.showModal === 'function') {
-      try {
-        dialog.showModal();
-        dialog.setAttribute('open', '');
-      } catch {
-        dialog.setAttribute('open', '');
-      }
-    } else {
-      dialog.setAttribute('open', '');
-    }
+    openDialog(dialog);
   };
 
   if (reload_btn) {

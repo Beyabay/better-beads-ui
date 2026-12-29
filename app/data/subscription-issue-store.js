@@ -1,5 +1,5 @@
 /**
- * @import { SubscriptionIssueStore, SubscriptionIssueStoreOptions } from '../../types/subscription-issue-store.js'
+ * @import { SubscriptionIssueStore } from '../../types/subscription-issue-store.js'
  */
 import { debug } from '../utils/logging.js';
 import { cmpPriorityThenCreated } from './sort.js';
@@ -36,10 +36,9 @@ function scheduleStoreFlush(callback) {
  * Create a SubscriptionIssueStore for a given subscription id.
  *
  * @param {string} id
- * @param {SubscriptionIssueStoreOptions} [options]
  * @returns {SubscriptionIssueStore}
  */
-export function createSubscriptionIssueStore(id, options = {}) {
+export function createSubscriptionIssueStore(id) {
   const log = debug(`issue-store:${id}`);
   /** @type {Map<string, any>} */
   const items_by_id = new Map();
@@ -56,8 +55,6 @@ export function createSubscriptionIssueStore(id, options = {}) {
   let emit_scheduled = false;
   /** @type {boolean} */
   let ordered_dirty = false;
-  /** @type {(a:any,b:any)=>number} */
-  const sort = options.sort || cmpPriorityThenCreated;
 
   function flushEmit() {
     emit_scheduled = false;
@@ -83,7 +80,7 @@ export function createSubscriptionIssueStore(id, options = {}) {
   }
 
   function rebuildOrdered() {
-    ordered = Array.from(items_by_id.values()).sort(sort);
+    ordered = Array.from(items_by_id.values()).sort(cmpPriorityThenCreated);
     ordered_dirty = false;
   }
 
@@ -204,6 +201,9 @@ export function createSubscriptionIssueStore(id, options = {}) {
     },
     size() {
       return items_by_id.size;
+    },
+    expectSnapshot() {
+      last_revision = 0;
     },
     hasSnapshot() {
       return has_snapshot;

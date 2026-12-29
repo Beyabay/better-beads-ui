@@ -1,46 +1,6 @@
 import { describe, expect, test } from 'vitest';
-import { createSubscriptionIssueStore } from '../data/subscription-issue-store.js';
+import { createTestIssueStores } from '../test-stores.js';
 import { createBoardView } from './board.js';
-
-function createTestIssueStores() {
-  /** @type {Map<string, any>} */
-  const stores = new Map();
-  /** @type {Set<() => void>} */
-  const listeners = new Set();
-  /**
-   * @param {string} id
-   * @returns {any}
-   */
-  function getStore(id) {
-    let s = stores.get(id);
-    if (!s) {
-      s = createSubscriptionIssueStore(id);
-      stores.set(id, s);
-      s.subscribe(() => {
-        for (const fn of Array.from(listeners)) {
-          try {
-            fn();
-          } catch {
-            /* ignore */
-          }
-        }
-      });
-    }
-    return s;
-  }
-  return {
-    getStore,
-    /** @param {string} id */
-    snapshotFor(id) {
-      return getStore(id).snapshot().slice();
-    },
-    /** @param {() => void} fn */
-    subscribe(fn) {
-      listeners.add(fn);
-      return () => listeners.delete(fn);
-    }
-  };
-}
 
 describe('views/board closed filter', () => {
   test('filters closed issues by timeframe and sorts by closed_at', async () => {
@@ -64,14 +24,20 @@ describe('views/board closed filter', () => {
       { id: 'C-3', title: 'today', closed_at: new Date(now).getTime() }
     ];
     const issueStores = createTestIssueStores();
-    issueStores.getStore('tab:board:closed').applyPush({
+    issueStores.storeOf('tab:board:closed').applyPush({
       type: 'snapshot',
       id: 'tab:board:closed',
       revision: 1,
       issues
     });
 
-    const view = createBoardView(mount, null, () => {}, undefined, issueStores);
+    const view = createBoardView(
+      mount,
+      async () => null,
+      () => {},
+      undefined,
+      issueStores
+    );
     await view.load();
 
     // Default filter: Today → only C-3 visible
@@ -99,5 +65,35 @@ describe('views/board closed filter', () => {
       mount.querySelectorAll('#closed-col .board-card .mono')
     ).map((el) => el.textContent?.trim());
     expect(closed_ids).toEqual(['C-3', 'C-2', 'C-1']);
+  });
+
+  test('shows an issue with a custom done status, which has no closing date', async () => {
+    document.body.innerHTML = '<div id="m"></div>';
+    const mount = /** @type {HTMLElement} */ (document.getElementById('m'));
+    const issue_stores = createTestIssueStores();
+    issue_stores.storeOf('tab:board:closed').applyPush({
+      type: 'snapshot',
+      id: 'tab:board:closed',
+      revision: 1,
+      issues: [
+        { id: 'C-1', status: 'closed', closed_at: Date.now() - 1000 },
+        { id: 'C-2', status: 'released', updated_at: Date.now() }
+      ]
+    });
+
+    const view = createBoardView(
+      mount,
+      async () => null,
+      () => {},
+      undefined,
+      issue_stores
+    );
+    await view.load();
+
+    expect(
+      Array.from(mount.querySelectorAll('#closed-col .board-card'), (card) =>
+        card.getAttribute('data-issue-id')
+      )
+    ).toEqual(['C-2', 'C-1']);
   });
 });

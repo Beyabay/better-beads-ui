@@ -169,18 +169,26 @@ export function normalizeStatusFilters(value) {
     }
   }
 
-  const stored = selected.filter((s) => s !== 'ready' && s !== 'all');
+  const stored = storedStatuses(selected);
   return stored.length > 0 ? stored : selected.slice(0, 1);
 }
 
 /**
- * Whether two status filter selections are equal.
+ * The picked statuses of a filter, without the scopes `ready` and `all`.
  *
- * @param {readonly StatusFilter[]} a
- * @param {readonly StatusFilter[]} b
+ * @param {readonly StatusFilter[]} selected
  */
-export function sameStatusFilters(a, b) {
-  return a.length === b.length && a.every((s, i) => s === b[i]);
+export function storedStatuses(selected) {
+  return selected.filter((s) => s !== 'ready' && s !== 'all');
+}
+
+/**
+ * A status filter without the custom statuses, which belong to one workspace.
+ *
+ * @param {readonly StatusFilter[]} selected
+ */
+export function builtInStatusFilters(selected) {
+  return selected.filter((s) => STATUS_FILTER_VALUES.includes(s));
 }
 
 /**

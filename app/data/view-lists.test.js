@@ -46,15 +46,21 @@ describe('data/view-lists: listsFor', () => {
     expect(Object.keys(epics)).toEqual(['tab:epics', 'catalog']);
   });
 
-  test('adds the custom status list to the board only when there are open ones', () => {
-    setCustomStatuses([{ name: 'resolved', category: 'done' }]);
-    const without = listsFor({ view: 'board', filters: {} });
-    setCustomStatuses([{ name: 'paused', category: 'active' }]);
-    const with_custom = listsFor({ view: 'board', filters: {} });
+  test('asks the board only for the closed issues it can show', () => {
+    const now = new Date();
+    const { spec } = listsFor({ view: 'board', filters: {} })[
+      'tab:board:closed'
+    ];
 
-    expect(without).not.toHaveProperty('tab:board:custom');
-    expect(with_custom['tab:board:custom'].spec).toEqual({
-      type: 'custom-status-issues'
+    expect(spec).toEqual({
+      type: 'closed-issues',
+      params: {
+        since: new Date(
+          now.getFullYear(),
+          now.getMonth(),
+          now.getDate() - 30
+        ).getTime()
+      }
     });
   });
 });

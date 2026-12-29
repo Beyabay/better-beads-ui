@@ -3,9 +3,8 @@ import { createNewIssueDialog } from './new-issue-dialog.js';
 
 /**
  * @param {(type: string, payload?: unknown) => Promise<unknown>} send
- * @param {string} [parent_id]
  */
-function setup(send, parent_id) {
+function setup(send) {
   document.body.innerHTML = '<main></main>';
   const gotoIssue = vi.fn();
   const issue_stores = {
@@ -19,8 +18,8 @@ function setup(send, parent_id) {
     { gotoIssue },
     issue_stores
   );
-  dialog.open(parent_id);
-  return { gotoIssue };
+  dialog.open();
+  return { dialog, gotoIssue };
 }
 
 const EPICS = [{ id: 'UI-1', title: 'Launch', issue_type: 'epic' }];
@@ -113,13 +112,22 @@ describe('views/new-issue-dialog', () => {
     ).toBe('Login');
   });
 
-  test('starts with the epic it was opened for', () => {
-    setup(async () => null, 'UI-1');
+  test('keeps what was typed when it closes, unless it is cancelled', () => {
+    const { dialog } = setup(vi.fn());
+    const title = () =>
+      /** @type {HTMLInputElement} */ (document.querySelector('#new-title'))
+        .value;
+    fill('title', 'Fix the kettle');
 
-    expect(
-      /** @type {HTMLSelectElement} */ (
-        document.querySelector('[name="parent"]')
-      ).value
-    ).toBe('UI-1');
+    document
+      .querySelector('dialog')
+      ?.dispatchEvent(new MouseEvent('mousedown'));
+    expect(isOpen()).toBe(false);
+    dialog.open();
+    expect(title()).toBe('Fix the kettle');
+
+    document.getElementById('btn-cancel')?.click();
+    dialog.open();
+    expect(title()).toBe('');
   });
 });

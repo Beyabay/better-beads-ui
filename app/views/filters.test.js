@@ -1,5 +1,5 @@
 import { render } from 'lit-html';
-import { describe, expect, test } from 'vitest';
+import { describe, expect, test, vi } from 'vitest';
 import { createSubscriptionIssueStores } from '../data/subscription-issue-stores.js';
 import { createStore } from '../state.js';
 import { UNASSIGNED } from '../utils/issue-filters.js';
@@ -204,5 +204,39 @@ describe('views/filters', () => {
     toggle.click();
 
     expect(toggle.getAttribute('aria-expanded')).toBe('true');
+  });
+
+  test('scrolls a menu that is higher than the room below it', () => {
+    const { mount } = setup();
+    mount.id = 'app';
+    mount.style.paddingBottom = '56px';
+    const menu = /** @type {HTMLDetailsElement} */ (
+      mount.querySelector('details.menu')
+    );
+    const panel = /** @type {HTMLElement} */ (
+      menu.querySelector('.menu__panel')
+    );
+    /**
+     * @param {HTMLElement} element
+     * @param {Partial<DOMRect>} rect
+     */
+    const place = (element, rect) =>
+      vi
+        .spyOn(element, 'getBoundingClientRect')
+        .mockReturnValue(/** @type {DOMRect} */ (rect));
+    place(mount, { bottom: 553 });
+    place(panel, { top: 200 });
+    menu.open = true;
+
+    menu.dispatchEvent(new Event('toggle'));
+
+    expect(panel.style.overflowY).toBe('auto');
+    expect(parseInt(panel.style.maxHeight)).toBeLessThanOrEqual(297);
+    expect(parseInt(panel.style.maxHeight)).toBeGreaterThan(280);
+
+    place(panel, { top: 480 });
+    menu.dispatchEvent(new Event('toggle'));
+
+    expect(panel.style.maxHeight).toBe('160px');
   });
 });

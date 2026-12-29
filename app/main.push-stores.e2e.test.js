@@ -110,9 +110,16 @@ describe('push stores integration (board view)', () => {
     });
     client._trigger('snapshot', {
       type: 'snapshot',
-      id: 'tab:board:in-progress',
+      id: 'catalog',
       revision: 1,
-      issues: [{ id: 'P-1', title: 'prog 1', updated_at: 20_000 }]
+      issues: [
+        {
+          id: 'P-1',
+          status: 'in_progress',
+          title: 'prog 1',
+          updated_at: 20_000
+        }
+      ]
     });
     await flushStoreNotifications();
 
@@ -140,7 +147,7 @@ describe('push stores integration (board view)', () => {
     // Delete from In-progress only
     client._trigger('delete', {
       type: 'delete',
-      id: 'tab:board:in-progress',
+      id: 'catalog',
       revision: 2,
       issue_id: 'P-1'
     });
@@ -221,10 +228,8 @@ describe('push stores integration (board view)', () => {
         ?.type
     ).toBe('blocked-issues');
     expect(
-      requested.find(
-        (/** @type {any} */ p) => p.id === 'tab:board:status-blocked'
-      )?.type
-    ).toBe('status-blocked-issues');
+      requested.find((/** @type {any} */ p) => p.id === 'catalog')?.type
+    ).toBe('all-issues');
   });
 
   test('renders both blocked sources into the Blocked column, deduped', async () => {
@@ -249,10 +254,16 @@ describe('push stores integration (board view)', () => {
     // Stored-status blocked (from `bd list --status blocked`)
     client._trigger('snapshot', {
       type: 'snapshot',
-      id: 'tab:board:status-blocked',
+      id: 'catalog',
       revision: 1,
       issues: [
-        { id: 'S-1', title: 'status blocked', priority: 1, updated_at: 10_200 },
+        {
+          id: 'S-1',
+          status: 'blocked',
+          title: 'status blocked',
+          priority: 1,
+          updated_at: 10_200
+        },
         { id: 'X-1', title: 'both', priority: 1, updated_at: 10_100 }
       ]
     });

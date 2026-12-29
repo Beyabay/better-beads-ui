@@ -3,7 +3,6 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, test, vi } from 'vitest';
 import { fetchListForSubscription } from './list-adapters.js';
-import { registry } from './subscriptions.js';
 import { handleMessage } from './ws.js';
 
 vi.mock('./list-adapters.js', () => ({
@@ -73,7 +72,6 @@ function snapshotsFor(sock, client_id) {
 }
 
 afterEach(() => {
-  registry.clear();
   mockedFetch.mockReset();
   for (const dir of temp_dirs.splice(0)) {
     fs.rmSync(dir, { recursive: true, force: true });

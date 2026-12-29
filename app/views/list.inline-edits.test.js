@@ -1,46 +1,6 @@
 import { describe, expect, test, vi } from 'vitest';
-import { createSubscriptionIssueStore } from '../data/subscription-issue-store.js';
+import { createTestIssueStores } from '../test-stores.js';
 import { createListView } from './list.js';
-
-function createTestIssueStores() {
-  /** @type {Map<string, any>} */
-  const stores = new Map();
-  /** @type {Set<() => void>} */
-  const listeners = new Set();
-  /**
-   * @param {string} id
-   * @returns {any}
-   */
-  function getStore(id) {
-    let s = stores.get(id);
-    if (!s) {
-      s = createSubscriptionIssueStore(id);
-      stores.set(id, s);
-      s.subscribe(() => {
-        for (const fn of Array.from(listeners)) {
-          try {
-            fn();
-          } catch {
-            /* ignore */
-          }
-        }
-      });
-    }
-    return s;
-  }
-  return {
-    getStore,
-    /** @param {string} id */
-    snapshotFor(id) {
-      return getStore(id).snapshot().slice();
-    },
-    /** @param {() => void} fn */
-    subscribe(fn) {
-      listeners.add(fn);
-      return () => listeners.delete(fn);
-    }
-  };
-}
 
 describe('views/list inline edits', () => {
   test('priority select dispatches update and refreshes row', async () => {
@@ -79,7 +39,7 @@ describe('views/list inline edits', () => {
           // simulate server-side update, then push an upsert to the store
           const updated = { ...current[idx], priority: 4 };
           current[idx] = updated;
-          issueStores.getStore('tab:issues').applyPush({
+          issueStores.storeOf('tab:issues').applyPush({
             type: 'upsert',
             id: 'tab:issues',
             revision: 2,
@@ -91,7 +51,7 @@ describe('views/list inline edits', () => {
       throw new Error('Unexpected');
     });
     const issueStores = createTestIssueStores();
-    issueStores.getStore('tab:issues').applyPush({
+    issueStores.storeOf('tab:issues').applyPush({
       type: 'snapshot',
       id: 'tab:issues',
       revision: 1,
@@ -154,7 +114,7 @@ describe('views/list inline edits', () => {
         if (idx >= 0) {
           const updated = { ...current[idx], issue_type: payload.type };
           current[idx] = updated;
-          issueStores.getStore('tab:issues').applyPush({
+          issueStores.storeOf('tab:issues').applyPush({
             type: 'upsert',
             id: 'tab:issues',
             revision: 2,
@@ -166,7 +126,7 @@ describe('views/list inline edits', () => {
       throw new Error('Unexpected');
     });
     const issueStores = createTestIssueStores();
-    issueStores.getStore('tab:issues').applyPush({
+    issueStores.storeOf('tab:issues').applyPush({
       type: 'snapshot',
       id: 'tab:issues',
       revision: 1,
@@ -214,7 +174,7 @@ describe('views/list inline edits', () => {
     document.body.innerHTML = '<aside id="mount" class="panel"></aside>';
     const mount = /** @type {HTMLElement} */ (document.getElementById('mount'));
     const issueStores = createTestIssueStores();
-    issueStores.getStore('tab:issues').applyPush({
+    issueStores.storeOf('tab:issues').applyPush({
       type: 'snapshot',
       id: 'tab:issues',
       revision: 1,
@@ -255,7 +215,7 @@ describe('views/list inline edits', () => {
     document.body.innerHTML = '<aside id="mount" class="panel"></aside>';
     const mount = /** @type {HTMLElement} */ (document.getElementById('mount'));
     const issueStores = createTestIssueStores();
-    issueStores.getStore('tab:issues').applyPush({
+    issueStores.storeOf('tab:issues').applyPush({
       type: 'snapshot',
       id: 'tab:issues',
       revision: 1,
@@ -313,7 +273,7 @@ describe('views/list inline edits', () => {
     document.body.innerHTML = '<aside id="mount" class="panel"></aside>';
     const mount = /** @type {HTMLElement} */ (document.getElementById('mount'));
     const issue_stores = createTestIssueStores();
-    issue_stores.getStore('tab:issues').applyPush({
+    issue_stores.storeOf('tab:issues').applyPush({
       type: 'snapshot',
       id: 'tab:issues',
       revision: 1,
@@ -333,5 +293,61 @@ describe('views/list inline edits', () => {
     await new Promise((resolve) => setTimeout(resolve, 0));
 
     expect(select.value).toBe('open');
+  });
+
+  test('keeps a title that is being typed when its row moves', async () => {
+    document.body.innerHTML = '<aside id="mount"></aside>';
+    const mount = /** @type {HTMLElement} */ (document.getElementById('mount'));
+    const issue_stores = createTestIssueStores();
+    const issues = ['One', 'Two', 'Three'].map((title, i) => ({
+      id: `UI-${i + 1}`,
+      title,
+      status: 'open',
+      priority: i
+    }));
+    const store = issue_stores.storeOf('tab:issues');
+    store.applyPush({
+      type: 'snapshot',
+      id: 'tab:issues',
+      revision: 1,
+      issues
+    });
+    const send = vi.fn(async () => null);
+    createListView(mount, send, undefined, undefined, issue_stores);
+    const input = () =>
+      /** @type {HTMLInputElement} */ (mount.querySelector('.inline-edit'));
+    /** @type {HTMLElement} */ (
+      mount.querySelector('[aria-label="Rename UI-1"]')
+    ).click();
+    input().value = 'Half typ';
+
+    store.applyPush({
+      type: 'upsert',
+      id: 'tab:issues',
+      revision: 2,
+      issue: { ...issues[0], title: 'Changed elsewhere', priority: 4 }
+    });
+    // A browser takes the focus away from an element that moves.
+    const row = /** @type {HTMLElement} */ (input().closest('tr'));
+    const insertBefore = Node.prototype.insertBefore;
+    vi.spyOn(Node.prototype, 'insertBefore').mockImplementation(
+      /** @this {Node} */ function (node, before) {
+        if (node.contains(row) && document.activeElement === input()) {
+          input().blur();
+        }
+        return insertBefore.call(this, node, before);
+      }
+    );
+    await vi.waitFor(() =>
+      expect(
+        mount.querySelector('tbody tr')?.getAttribute('data-issue-id')
+      ).toBe('UI-2')
+    );
+    await Promise.resolve();
+    vi.restoreAllMocks();
+
+    expect(send).not.toHaveBeenCalled();
+    expect(input().value).toBe('Half typ');
+    expect(document.activeElement).toBe(input());
   });
 });

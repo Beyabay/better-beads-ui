@@ -1,8 +1,7 @@
 import { createServer } from 'node:http';
-import { describe, expect, test, vi } from 'vitest';
+import { beforeEach, describe, expect, test, vi } from 'vitest';
 import { fetchListForSubscription } from './list-adapters.js';
-import { keyOf, registry } from './subscriptions.js';
-import { attachWsServer, handleMessage, scheduleListRefresh } from './ws.js';
+import { attachWsServer, handleMessage } from './ws.js';
 
 // Mock adapters BEFORE importing ws.js to ensure the mock is applied
 vi.mock('./list-adapters.js', () => ({
@@ -18,15 +17,25 @@ vi.mock('./list-adapters.js', () => ({
   })
 }));
 
+/** Reports a change of the database to the server. */
+let reportChange = () => {};
+
+/** Start the server with a watcher that the test triggers by hand. */
+function startServer() {
+  attachWsServer(createServer(), {
+    refresh_debounce_ms: 50,
+    watchDb: (_root_dir, onChange) => {
+      reportChange = onChange;
+      return { close() {} };
+    }
+  });
+}
+
+beforeEach(startServer);
+
 describe('ws list subscriptions', () => {
   test('refresh emits upsert/delete after subscribe', async () => {
     vi.useFakeTimers();
-    const server = createServer();
-    const { wss } = attachWsServer(server, {
-      path: '/ws',
-      heartbeat_ms: 10000,
-      refresh_debounce_ms: 50
-    });
     const sock = {
       sent: /** @type {string[]} */ ([]),
       readyState: 1,
@@ -36,7 +45,6 @@ describe('ws list subscriptions', () => {
         this.sent.push(String(msg));
       }
     };
-    wss.clients.add(/** @type {any} */ (sock));
 
     // Initial subscribe
     await handleMessage(
@@ -66,7 +74,7 @@ describe('ws list subscriptions', () => {
     });
 
     // Trigger refresh
-    scheduleListRefresh();
+    reportChange();
     await vi.advanceTimersByTimeAsync(60);
 
     const events = sock.sent
@@ -127,11 +135,6 @@ describe('ws list subscriptions', () => {
     );
     expect(Array.isArray(snapshot_envelope.payload.issues)).toBe(true);
     expect(snapshot_envelope.payload.issues.length).toBeGreaterThan(0);
-
-    const key = keyOf({ type: 'in-progress-issues' });
-    const entry = registry.get(key);
-    const before_size = entry ? entry.subscribers.size : 0;
-    expect(before_size).toBeGreaterThanOrEqual(1);
   });
 
   test('subscribe-list returns bd_error payload when adapter fails', async () => {
@@ -178,56 +181,37 @@ describe('ws list subscriptions', () => {
     expect(reply && reply.error && reply.error.details.exit_code).toBe(1);
   });
 
-  test('unsubscribe-list detaches and disconnect sweep evicts entry', async () => {
-    const sock = {
-      sent: /** @type {string[]} */ ([]),
-      readyState: 1,
-      OPEN: 1,
-      /** @param {string} msg */
-      send(msg) {
-        this.sent.push(String(msg));
-      }
-    };
+  test('a list is not refreshed after unsubscribe-list', async () => {
+    vi.useFakeTimers();
+    const send = vi.fn();
+    const sock = /** @type {any} */ ({ send, readyState: 1, OPEN: 1 });
+    /**
+     * @param {string} type
+     * @param {unknown} payload
+     */
+    const request = (type, payload) =>
+      handleMessage(
+        sock,
+        Buffer.from(JSON.stringify({ id: type, type, payload }))
+      );
+    await request('subscribe-list', { id: 'c1', type: 'all-issues' });
+    await request('unsubscribe-list', { id: 'c1' });
+    const fetchList = vi.mocked(fetchListForSubscription);
+    fetchList.mockClear();
 
-    // Subscribe first
-    await handleMessage(
-      /** @type {any} */ (sock),
-      Buffer.from(
-        JSON.stringify({
-          id: 'sub-1',
-          type: /** @type {any} */ ('subscribe-list'),
-          payload: { id: 'c1', type: 'all-issues' }
-        })
-      )
-    );
+    reportChange();
+    await vi.advanceTimersByTimeAsync(60);
+    vi.useRealTimers();
 
-    const key = keyOf({ type: 'all-issues' });
-    const entry = registry.get(key);
-    const before = entry ? entry.subscribers.size : 0;
-    expect(before).toBeGreaterThanOrEqual(1);
-
-    // Now unsubscribe
-    await handleMessage(
-      /** @type {any} */ (sock),
-      Buffer.from(
-        JSON.stringify({
-          id: 'unsub-1',
-          type: /** @type {any} */ ('unsubscribe-list'),
-          payload: { id: 'c1' }
-        })
-      )
-    );
-
-    const entry2 = registry.get(key);
-    const after_size = entry2 ? entry2.subscribers.size : 0;
-    expect(after_size).toBeLessThan(before);
-
-    // Do not assert full eviction here due to global registry used across tests
+    expect(JSON.parse(send.mock.calls.at(-1)?.[0]).payload).toEqual({
+      id: 'c1',
+      unsubscribed: true
+    });
+    expect(fetchList).not.toHaveBeenCalled();
   });
 
   test('sends the error of bd to subscribers when a refresh fails', async () => {
     vi.useFakeTimers();
-    const { wss } = attachWsServer(createServer(), { refresh_debounce_ms: 50 });
     const sock = {
       sent: /** @type {string[]} */ ([]),
       readyState: 1,
@@ -237,7 +221,6 @@ describe('ws list subscriptions', () => {
         this.sent.push(String(msg));
       }
     };
-    wss.clients.add(/** @type {any} */ (sock));
     await handleMessage(
       /** @type {any} */ (sock),
       Buffer.from(
@@ -254,7 +237,7 @@ describe('ws list subscriptions', () => {
       fetchListForSubscription
     ).mockResolvedValueOnce({ ok: false, error });
 
-    scheduleListRefresh();
+    reportChange();
     await vi.advanceTimersByTimeAsync(50);
     vi.useRealTimers();
 
@@ -303,10 +286,12 @@ describe('ws list subscriptions', () => {
       )
     );
 
-    const key = keyOf({ type: 'closed-issues', params: { since } });
-    const entry = registry.get(key);
-    const ids = entry ? Array.from(entry.itemsById.keys()).sort() : [];
-    expect(ids).toEqual(['recent']);
+    const snapshot = sock.sent
+      .map((msg) => JSON.parse(msg))
+      .find((msg) => msg.type === 'snapshot');
+    expect(
+      snapshot.payload.issues.map((/** @type {any} */ issue) => issue.id)
+    ).toEqual(['recent']);
   });
 
   test('subscribe-list accepts status-blocked-issues', async () => {

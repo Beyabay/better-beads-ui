@@ -6,6 +6,17 @@ import { debug } from './utils/logging.js';
  */
 
 /**
+ * @param {string} text - May hold a percent sign that encodes nothing.
+ */
+function decode(text) {
+  try {
+    return decodeURIComponent(text);
+  } catch {
+    return text;
+  }
+}
+
+/**
  * Parse an application hash and extract the selected issue id.
  * Supports canonical form "#/(issues|epics|board)?issue=<id>" and legacy
  * "#/issue/<id>" which we will rewrite to the canonical form.
@@ -23,12 +34,12 @@ export function parseHash(hash) {
     const params = new URLSearchParams(query);
     const id = params.get('issue');
     if (id) {
-      return decodeURIComponent(id);
+      return id;
     }
   }
   // Legacy pattern: #/issue/<id>
   const m = /^\/issue\/([^\s?#]+)/.exec(frag);
-  return m && m[1] ? decodeURIComponent(m[1]) : null;
+  return m && m[1] ? decode(m[1]) : null;
 }
 
 /**
@@ -81,7 +92,7 @@ export function createHashRouter(store) {
     // Rewrite legacy #/issue/<id> to canonical #/issues?issue=<id>
     const legacyMatch = /^#\/issue\/([^\s?#]+)/.exec(hash);
     if (legacyMatch && legacyMatch[1]) {
-      const id = decodeURIComponent(legacyMatch[1]);
+      const id = decode(legacyMatch[1]);
       // Update state immediately for consumers expecting sync selection
       store.setState({ selected_id: id, view: 'issues' });
       // Carry a workspace over, so the link still opens on its own project
@@ -100,6 +111,9 @@ export function createHashRouter(store) {
     store.setState({ selected_id: id, view });
   };
 
+  /** How many entries of the history the open issue panel added. */
+  const panelDepth = () => Number(window.history.state?.panel_depth) || 0;
+
   return {
     start() {
       window.addEventListener('hashchange', onHashChange);
@@ -110,19 +124,48 @@ export function createHashRouter(store) {
     },
     /**
      * @param {string} id
+     * @param {{ is_step?: boolean }} [options] - A step to the next issue takes
+     *   the place of this one in the history. Any other way there adds to it.
      */
-    gotoIssue(id) {
+    gotoIssue(id, { is_step = false } = {}) {
       // Keep current view in hash and append issue param via helper
       const s = store.getState ? store.getState() : { view: 'issues' };
       const view = s.view || 'issues';
       const next = issueHashFor(view, id);
       log('goto issue %s (view=%s)', id, view);
+      const depth = panelDepth();
       if (window.location.hash !== next) {
-        window.location.hash = next;
+        if (is_step) {
+          window.history.replaceState({ panel_depth: depth }, '', next);
+          onHashChange();
+        } else {
+          // Behind a panel that a link opened there is no page of this app.
+          const is_from_link = s.selected_id && depth === 0;
+          window.location.hash = next;
+          window.history.replaceState(
+            { panel_depth: is_from_link ? 0 : depth + 1 },
+            ''
+          );
+        }
       } else {
         // Force state update even if hash is the same
         store.setState({ selected_id: id, view });
       }
+    },
+    /**
+     * Close the open issue. Back must not open it again, so this leaves the
+     * history as it was before the first issue.
+     *
+     * @param {'issues'|'epics'|'board'} view
+     */
+    closeIssue(view) {
+      const depth = panelDepth();
+      if (depth > 0) {
+        window.history.go(-depth);
+      } else {
+        window.history.replaceState(null, '', `#/${view}`);
+      }
+      store.setState({ selected_id: null, view });
     },
     /**
      * Navigate to a top-level view.

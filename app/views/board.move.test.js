@@ -10,8 +10,9 @@ const ISSUE = { id: 'UI-1', title: 'Login', status: 'open', priority: 1 };
  *
  * @param {(type: string, payload: unknown) => Promise<unknown>} transport
  * @param {Record<string, unknown>} [fields]
+ * @param {string} [list] - The list the issue is in.
  */
-async function setup(transport, fields = {}) {
+async function setup(transport, fields = {}, list = 'tab:board:ready') {
   document.body.innerHTML = '<div id="m"></div>';
   const mount = /** @type {HTMLElement} */ (document.getElementById('m'));
   const issue_stores = createSubscriptionIssueStores();
@@ -21,17 +22,16 @@ async function setup(transport, fields = {}) {
       type: 'snapshot',
       id,
       revision: 1,
-      issues: id === 'tab:board:ready' ? [{ ...ISSUE, ...fields }] : []
+      issues: id === list ? [{ ...ISSUE, ...fields }] : []
     });
   }
   const goto_issue = vi.fn();
   const view = createBoardView(
     mount,
-    null,
+    transport,
     goto_issue,
     undefined,
-    issue_stores,
-    transport
+    issue_stores
   );
   await view.load();
   return { mount, goto_issue };
@@ -102,7 +102,7 @@ describe('views/board: move an issue without dragging', () => {
 
     moveTo('Closed');
 
-    await vi.waitFor(() => expect(toastText()).toContain('Failed'));
+    await vi.waitFor(() => expect(toastText()).toContain('boom'));
     expect(moveSelect().selectedOptions[0].textContent?.trim()).toBe('Ready');
   });
 });
@@ -138,5 +138,18 @@ describe('views/board: lane tabs', () => {
     tab?.click();
 
     expect(scrolled).toHaveBeenCalledWith('in-progress-col');
+  });
+
+  test('says what still blocks an issue that is moved to Ready', async () => {
+    const transport = vi.fn(async () => null);
+    await setup(transport, { blocked_by: ['UI-7'] }, 'tab:board:blocked');
+
+    moveTo('Ready');
+
+    await vi.waitFor(() =>
+      expect(toastText()).toBe('UI-1 stays in Blocked: it waits for UI-7')
+    );
+    expect(transport).not.toHaveBeenCalled();
+    expect(moveSelect().selectedOptions[0].textContent?.trim()).toBe('Blocked');
   });
 });

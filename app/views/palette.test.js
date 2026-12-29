@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, test, vi } from 'vitest';
+import { createLiveLists } from '../data/live-lists.js';
 import { createSubscriptionIssueStores } from '../data/subscription-issue-stores.js';
 import { createPalette, scoreIssue } from './palette.js';
 
@@ -29,19 +30,15 @@ function setup() {
     revision: 1,
     issues: OPEN_ISSUES
   });
-  const unsubscribe = vi.fn(async () => {});
-  const subscribeList = vi.fn(
-    /** @type {(id: string, spec: unknown) => Promise<() => Promise<void>>} */ (
-      async () => unsubscribe
-    )
-  );
+  const send = vi.fn(async () => null);
+  const lists = createLiveLists({ send, stores: issue_stores });
   const gotoIssue = vi.fn();
   const create = vi.fn();
   const palette = createPalette(
     /** @type {HTMLElement} */ (document.querySelector('main')),
     {
       issue_stores,
-      subscribeList,
+      lists,
       gotoIssue,
       getCommands: () => [
         { title: 'New issue', glyph: 'plus', run: create },
@@ -50,7 +47,7 @@ function setup() {
     }
   );
   palette.open();
-  return { issue_stores, subscribeList, unsubscribe, gotoIssue, create };
+  return { issue_stores, send, gotoIssue, create };
 }
 
 function input() {
@@ -67,9 +64,11 @@ function type(text) {
 
 /**
  * @param {string} key
+ * @param {KeyboardEventInit} [options]
  */
-function press(key) {
+function press(key, options) {
   const ev = new KeyboardEvent('keydown', {
+    ...options,
     key,
     bubbles: true,
     cancelable: true
@@ -133,20 +132,23 @@ describe('views/palette', () => {
   });
 
   test('offers the commands before anything is typed', () => {
-    setup();
+    const { send } = setup();
 
     expect(document.activeElement).toBe(input());
     expect(titles()).toEqual(['New issue', 'Go to Board']);
+    // Every closed issue can be megabytes. A command does not need them.
+    expect(send).not.toHaveBeenCalled();
   });
 
   test('finds open issues at once, and closed ones when the full list arrives', async () => {
-    const { issue_stores, subscribeList } = setup();
+    const { issue_stores, send } = setup();
     type('login');
     expect(titles()).toEqual(['Fix login', 'Login page']);
 
-    expect(subscribeList).toHaveBeenCalledWith('palette-issues', {
+    expect(send).toHaveBeenCalledWith('subscribe-list', {
+      id: 'palette-issues',
       type: 'all-issues',
-      params: { closed: true }
+      params: { closed: true, full: true }
     });
     issue_stores.getStore('palette-issues')?.applyPush({
       type: 'snapshot',
@@ -194,6 +196,16 @@ describe('views/palette', () => {
     expect(isOpen()).toBe(false);
   });
 
+  test('stays open when Enter accepts a word of the keyboard', () => {
+    const { gotoIssue } = setup();
+    type('login');
+
+    press('Enter', { isComposing: true });
+
+    expect(gotoIssue).not.toHaveBeenCalled();
+    expect(isOpen()).toBe(true);
+  });
+
   test('says so when nothing fits', () => {
     setup();
 
@@ -206,13 +218,15 @@ describe('views/palette', () => {
   });
 
   test('closes on the first Escape, also with text in the field', async () => {
-    const { unsubscribe } = setup();
+    const { send } = setup();
     type('login');
 
     const ev = press('Escape');
 
     expect(isOpen()).toBe(false);
     expect(ev.defaultPrevented).toBe(true);
-    await vi.waitFor(() => expect(unsubscribe).toHaveBeenCalledTimes(1));
+    expect(send).toHaveBeenLastCalledWith('unsubscribe-list', {
+      id: 'palette-issues'
+    });
   });
 });

@@ -2,10 +2,11 @@
  * @import { DateValue } from '../utils/dates.js'
  */
 import { html, render } from 'lit-html';
+import { guard } from 'lit-html/directives/guard.js';
 import { parseView } from '../router.js';
 import {
   avatar,
-  hueOf,
+  labelChip,
   statusBadge,
   statusBead,
   typeBadge
@@ -87,6 +88,42 @@ import { emptyState, skeletonRows } from './empty-state.js';
  * @typedef {'description' | 'acceptance' | 'design' | 'notes'} TextField
  */
 
+/**
+ * What somebody typed into an issue and did not save yet. `before` is the text
+ * the edit started with.
+ *
+ * @typedef {Object} TypedText
+ * @property {{ field: TextField | 'title' | 'assignee', text: string, before: string, is_saving?: boolean } | null} draft
+ * @property {string} label_text
+ * @property {string} comment_text
+ * @property {boolean} is_commenting
+ */
+
+/**
+ * @returns {TypedText}
+ */
+function nothingTyped() {
+  return {
+    draft: null,
+    label_text: '',
+    comment_text: '',
+    is_commenting: false
+  };
+}
+
+/**
+ * Whether there is text that is neither saved nor on its way.
+ *
+ * @param {TypedText} typed
+ */
+function hasUnsavedText({ draft, label_text, comment_text, is_commenting }) {
+  return Boolean(
+    (draft && !draft.is_saving) ||
+    label_text.trim() ||
+    (comment_text.trim() && !is_commenting)
+  );
+}
+
 /** @type {readonly { field: TextField, title: string }[]} */
 const TEXT_SECTIONS = [
   { field: 'description', title: 'Description' },
@@ -112,13 +149,15 @@ function textOf(issue, field) {
  * @param {(type: string, payload?: unknown) => Promise<unknown>} sendFn - RPC transport.
  * @param {(hash: string) => void} [navigateFn] - Navigation function; defaults to setting location.hash.
  * @param {any} [issue_stores] - Issue stores for live updates.
+ * @param {() => string} [getWorkspace] - Two workspaces can use the same ids.
  * @returns {{ load: (id: string) => Promise<void>, setJira: (is_configured: boolean) => void, showError: (id: string, err: unknown) => void, clear: () => void, destroy: () => void }} View API.
  */
 export function createDetailView(
   mount_element,
   sendFn,
   navigateFn = (hash) => (window.location.hash = hash),
-  issue_stores = undefined
+  issue_stores = undefined,
+  getWorkspace = () => ''
 ) {
   const log = debug('views:detail');
   /** @type {IssueDetail | null} */
@@ -133,18 +172,15 @@ export function createDetailView(
    */
   let saves = { count: 0, last: Promise.resolve(), saved: {} };
   /**
-   * The field being edited, with the text typed so far. A push from the server
-   * renders the view again, and must not replace what is being typed.
-   *
-   * @type {{ field: TextField | 'title' | 'assignee', text: string, is_saving?: boolean } | null}
+   * The text typed into this issue. A push from the server renders the view
+   * again, and must not replace what is being typed.
    */
-  let draft = null;
+  let typed = nothingTyped();
+  /** The same for the issues that were open before. @type {Map<string, TypedText>} */
+  const typed_by_issue = new Map();
   let load_error = '';
   let has_jira = false;
   let is_pushing = false;
-  let label_text = '';
-  let comment_text = '';
-  let is_commenting = false;
   /** @type {Set<string>} */
   const comments_loading = new Set();
   /** @type {Map<string, number>} */
@@ -152,20 +188,26 @@ export function createDetailView(
   /** @type {Map<string, string>} */
   const comments_load_errors = new Map();
 
+  /** The issues this page is deleting: they close when the server answers. @type {Set<string>} */
+  const deleting = new Set();
+
   const delete_dialog = createDeleteDialog(performDelete);
 
   /**
    * @param {string} id
    */
   async function performDelete(id) {
+    deleting.add(id);
     try {
       await sendFn('delete-issue', { id });
     } catch (err) {
       log('delete failed: %o', err);
       showToast(errorText(err, 'Failed to delete issue'), 'error');
       return;
+    } finally {
+      deleting.delete(id);
     }
-    if (current?.id === id) {
+    if (current_id === id) {
       current = null;
       current_id = null;
       doRender();
@@ -258,6 +300,10 @@ export function createDetailView(
       return false;
     } finally {
       queue.count--;
+      // Pushes wait during a save. An issue that is gone gets no later one.
+      if (queue === saves && queue.count === 0 && isGone()) {
+        refreshFromStore();
+      }
       doRender();
     }
   }
@@ -269,7 +315,7 @@ export function createDetailView(
    * @param {string} text
    */
   function startEdit(field, text) {
-    draft = { field, text };
+    typed.draft = { field, text, before: text };
     doRender();
     const input = /** @type {HTMLTextAreaElement | HTMLInputElement | null} */ (
       mount_element.querySelector('[data-draft]')
@@ -281,24 +327,40 @@ export function createDetailView(
   }
 
   function cancelEdit() {
-    draft = null;
+    const field = typed.draft?.field;
+    typed.draft = null;
     doRender();
+    if (field) {
+      focusEditButton(field);
+    }
+  }
+
+  /**
+   * The focus falls to the page when its field goes away, and there the keys of
+   * the panel do not work.
+   *
+   * @param {TextField | 'title' | 'assignee'} field
+   */
+  function focusEditButton(field) {
+    if (document.activeElement === document.body) {
+      /** @type {HTMLElement | null} */ (
+        mount_element.querySelector(`[data-edit="${field}"]`)
+      )?.focus();
+    }
   }
 
   async function saveEdit() {
     const input = /** @type {HTMLTextAreaElement | HTMLInputElement | null} */ (
       mount_element.querySelector('[data-draft]')
     );
+    const edited = typed;
+    const { draft } = edited;
     if (!current || !draft || !input || draft.is_saving) {
       return;
     }
-    const { field } = draft;
+    const { field, before } = draft;
     const text = input.value;
     draft.text = text;
-    const before =
-      field === 'title' || field === 'assignee'
-        ? current[field] || ''
-        : textOf(current, field);
     if (text === before) {
       cancelEdit();
       return;
@@ -318,12 +380,13 @@ export function createDetailView(
             `Failed to save ${field}`
           );
     // A failed save keeps the text, so it can be tried again.
-    if (draft?.field === field) {
-      draft.is_saving = false;
-      if (is_saved) {
-        cancelEdit();
-      }
-      doRender();
+    draft.is_saving = false;
+    if (is_saved && edited.draft === draft) {
+      edited.draft = null;
+    }
+    doRender();
+    if (is_saved && edited === typed) {
+      focusEditButton(field);
     }
   }
 
@@ -333,6 +396,9 @@ export function createDetailView(
    */
   function onDraftKeydown(is_multiline) {
     return (ev) => {
+      if (ev.isComposing) {
+        return;
+      }
       if (ev.key === 'Escape') {
         ev.preventDefault();
         ev.stopPropagation();
@@ -351,8 +417,10 @@ export function createDetailView(
    * @param {Event} ev
    */
   function onDraftInput(ev) {
-    if (draft) {
-      draft.text = /** @type {HTMLInputElement} */ (ev.currentTarget).value;
+    if (typed.draft) {
+      typed.draft.text = /** @type {HTMLInputElement} */ (
+        ev.currentTarget
+      ).value;
     }
   }
 
@@ -361,7 +429,7 @@ export function createDetailView(
       <button
         type="button"
         class="btn primary"
-        ?disabled=${draft?.is_saving}
+        ?disabled=${typed.draft?.is_saving}
         @click=${() => void saveEdit()}
       >
         Save
@@ -389,6 +457,7 @@ export function createDetailView(
    */
   function textSection(issue, { field, title }) {
     const text = textOf(issue, field);
+    const { draft } = typed;
     if (draft?.field === field) {
       return html`<section class="text-section ${field}">
         <h3 class="props-card__title">${title}</h3>
@@ -415,6 +484,7 @@ export function createDetailView(
           class="icon-button"
           title="Edit"
           aria-label="Edit ${title.toLowerCase()}"
+          data-edit=${field}
           @click=${edit}
         >
           ${icon('edit')}
@@ -424,7 +494,7 @@ export function createDetailView(
         class="md editable"
         @click=${(/** @type {MouseEvent} */ ev) => onTextClick(ev, edit)}
       >
-        ${renderMarkdown(text)}
+        ${guard([text], () => renderMarkdown(text))}
       </div>
     </section>`;
   }
@@ -437,7 +507,7 @@ export function createDetailView(
   function addTextButtons(issue) {
     const missing = TEXT_SECTIONS.filter(
       ({ field }) =>
-        draft?.field !== field && textOf(issue, field).trim() === ''
+        typed.draft?.field !== field && textOf(issue, field).trim() === ''
     );
     if (missing.length === 0) {
       return null;
@@ -448,7 +518,7 @@ export function createDetailView(
           html`<button
             type="button"
             class="btn btn--quiet"
-            data-add=${field}
+            data-edit=${field}
             @click=${() => startEdit(field, '')}
           >
             ${icon('plus')}${title}
@@ -461,6 +531,7 @@ export function createDetailView(
    * @param {IssueDetail} issue
    */
   function titleTemplate(issue) {
+    const { draft } = typed;
     if (draft?.field === 'title') {
       return html`<div class="detail-title">
         <h2>
@@ -487,6 +558,7 @@ export function createDetailView(
           class="icon-button"
           title="Rename"
           aria-label="Edit title"
+          data-edit="title"
           @click=${edit}
         >
           ${icon('edit')}
@@ -676,6 +748,7 @@ export function createDetailView(
    * @param {IssueDetail} issue
    */
   function assigneeTemplate(issue) {
+    const { draft } = typed;
     if (draft?.field === 'assignee') {
       return html`<input
           type="text"
@@ -693,11 +766,34 @@ export function createDetailView(
     return html`<button
       type="button"
       class="editable ${assignee ? '' : 'muted'}"
+      data-edit="assignee"
       @click=${() => startEdit('assignee', issue.assignee || '')}
     >
       ${avatar(assignee, true)}
       <span class="visually-hidden">Assignee: </span>${assignee || 'Unassigned'}
     </button>`;
+  }
+
+  /**
+   * @param {Event} ev
+   * @param {string} id
+   */
+  async function onDueChange(ev, id) {
+    const input = /** @type {HTMLInputElement} */ (ev.currentTarget);
+    const { value } = input;
+    // While a year is typed, the field passes through years like 0202.
+    if (value && value < '1900') {
+      return;
+    }
+    const is_saved = await save(
+      'update-due',
+      { id, due: value },
+      'Failed to update the due date'
+    );
+    // Another date can be in the field by now.
+    if (!is_saved && current?.id === id && input.value === value) {
+      input.value = toDateInput(current.due_at);
+    }
   }
 
   /**
@@ -710,18 +806,7 @@ export function createDetailView(
         type="date"
         aria-label="Due date"
         .value=${toDateInput(issue.due_at)}
-        @change=${(/** @type {Event} */ ev) => {
-          const { value } = /** @type {HTMLInputElement} */ (ev.currentTarget);
-          // While a year is typed, the field passes through years like 0202.
-          if (value && value < '1900') {
-            return;
-          }
-          void save(
-            'update-due',
-            { id: issue.id, due: value },
-            'Failed to update the due date'
-          );
-        }}
+        @change=${(/** @type {Event} */ ev) => void onDueChange(ev, issue.id)}
       />
     </span>`;
   }
@@ -784,25 +869,24 @@ export function createDetailView(
     return html`<ul>
         ${(issue.labels || []).map(
           (label) =>
-            html`<li
-              class="chip chip--label badge"
-              style="--hue:${hueOf(label)}"
-            >
-              <i class="chip__dot"></i>${label}
-              <button
-                type="button"
-                class="icon-button"
-                title="Remove label"
-                aria-label="Remove label ${label}"
-                @click=${() =>
-                  void save(
-                    'label-remove',
-                    { id: issue.id, label },
-                    'Failed to remove label'
-                  )}
-              >
-                ${icon('close')}
-              </button>
+            html`<li class="badge">
+              ${labelChip(
+                label,
+                html`<button
+                  type="button"
+                  class="icon-button"
+                  title="Remove label"
+                  aria-label="Remove label ${label}"
+                  @click=${() =>
+                    void save(
+                      'label-remove',
+                      { id: issue.id, label },
+                      'Failed to remove label'
+                    )}
+                >
+                  ${icon('close')}
+                </button>`
+              )}
             </li>`
         )}
       </ul>
@@ -813,10 +897,11 @@ export function createDetailView(
           autocomplete="off"
           placeholder="Add label"
           aria-label="Add label"
-          .value=${label_text}
+          .value=${typed.label_text}
           @input=${(/** @type {Event} */ ev) => {
-            label_text = /** @type {HTMLInputElement} */ (ev.currentTarget)
-              .value;
+            typed.label_text = /** @type {HTMLInputElement} */ (
+              ev.currentTarget
+            ).value;
           }}
         />
         <button type="submit" class="icon-button" aria-label="Add" title="Add">
@@ -830,14 +915,15 @@ export function createDetailView(
    */
   async function onAddLabel(ev) {
     ev.preventDefault();
-    const label = label_text.trim();
+    const edited = typed;
+    const label = edited.label_text.trim();
     if (!current || !label) {
       return;
     }
     if (
       await save('label-add', { id: current.id, label }, 'Failed to add label')
     ) {
-      label_text = '';
+      edited.label_text = '';
       doRender();
     }
   }
@@ -960,26 +1046,29 @@ export function createDetailView(
   }
 
   async function onCommentSubmit() {
-    const text = comment_text.trim();
-    if (!current || is_commenting || !text) {
+    const edited = typed;
+    const text = edited.comment_text.trim();
+    if (!current || edited.is_commenting || !text) {
       return;
     }
     const { id } = current;
-    is_commenting = true;
+    edited.is_commenting = true;
     doRender();
     try {
       const comments = await sendFn('add-comment', { id, text });
-      if (Array.isArray(comments) && current?.id === id) {
-        current.comments = comments;
-        comments_loaded_counts.set(id, comments.length);
-        comments_load_errors.delete(id);
-        comment_text = '';
+      if (Array.isArray(comments)) {
+        edited.comment_text = '';
+        if (current?.id === id) {
+          current.comments = comments;
+          comments_loaded_counts.set(id, comments.length);
+          comments_load_errors.delete(id);
+        }
       }
     } catch (err) {
       log('add comment failed %s %o', id, err);
       showToast(errorText(err, 'Failed to add comment'), 'error');
     } finally {
-      is_commenting = false;
+      edited.is_commenting = false;
       doRender();
     }
   }
@@ -988,6 +1077,7 @@ export function createDetailView(
    * @param {IssueDetail} issue
    */
   function commentsTemplate(issue) {
+    const { comment_text, is_commenting } = typed;
     const comments = issue.comments || [];
     const error = comments_load_errors.get(issue.id);
     return html`<section class="comments">
@@ -1023,7 +1113,9 @@ export function createDetailView(
                     >${timeAgo(c.created_at)}</time
                   >
                 </div>
-                <div class="comment-text md">${renderMarkdown(c.text)}</div>
+                <div class="comment-text md">
+                  ${guard([c.text], () => renderMarkdown(c.text))}
+                </div>
               </article>`
           )}
       <div class="comment-input">
@@ -1034,8 +1126,9 @@ export function createDetailView(
           .value=${comment_text}
           ?disabled=${is_commenting}
           @input=${(/** @type {Event} */ ev) => {
-            comment_text = /** @type {HTMLTextAreaElement} */ (ev.currentTarget)
-              .value;
+            typed.comment_text = /** @type {HTMLTextAreaElement} */ (
+              ev.currentTarget
+            ).value;
             doRender();
           }}
           @keydown=${(/** @type {KeyboardEvent} */ ev) => {
@@ -1164,11 +1257,27 @@ export function createDetailView(
       : emptyState({ title: 'The issue could not be loaded', text: message });
   }
 
-  /** Take the current issue from the store, when it is there. */
+  /** Whether the server says that there is no such issue. */
+  function isGone() {
+    const store = issue_stores?.getStore?.(`detail:${current_id}`);
+    return Boolean(store?.hasSnapshot?.()) && store.snapshot().length === 0;
+  }
+
+  /**
+   * Take the current issue from the store. A list that arrived without it means
+   * that the issue was deleted.
+   */
   function refreshFromStore() {
+    const list_id = `detail:${current_id}`;
     /** @type {IssueDetail[]} */
-    const issues = issue_stores?.snapshotFor?.(`detail:${current_id}`) || [];
-    current = issues.find((it) => it.id === current_id) || issues[0] || current;
+    const issues = issue_stores?.snapshotFor?.(list_id) || [];
+    const issue = issues.find((it) => it.id === current_id) || issues[0];
+    if (issue) {
+      current = issue;
+    } else if (isGone()) {
+      current = null;
+      load_error = 'Issue not found';
+    }
   }
 
   const unsubscribe = issue_stores?.subscribe?.(
@@ -1176,6 +1285,7 @@ export function createDetailView(
       if (
         !current_id ||
         saves.count > 0 ||
+        deleting.has(current_id) ||
         (client_id && client_id !== `detail:${current_id}`)
       ) {
         return;
@@ -1186,16 +1296,35 @@ export function createDetailView(
     }
   );
 
+  /**
+   * @param {string} id
+   */
+  const typedKey = (id) => `${getWorkspace()}\n${id}`;
+
+  /** Put the typed text of this issue away until it opens again. */
+  function leaveIssue() {
+    if (!current_id) {
+      return;
+    }
+    if (typed.draft?.text === typed.draft?.before) {
+      typed.draft = null;
+    }
+    typed_by_issue.set(typedKey(current_id), typed);
+    if (current && hasUnsavedText(typed)) {
+      showToast(`Your text in ${current_id} is kept until you reload the page`);
+    }
+  }
+
   return {
     async load(id) {
+      leaveIssue();
       current_id = id ? String(id) : null;
       current = null;
       saves = { count: 0, last: Promise.resolve(), saved: {} };
       load_error = '';
-      draft = null;
-      label_text = '';
-      comment_text = '';
-      is_commenting = false;
+      typed =
+        (current_id && typed_by_issue.get(typedKey(current_id))) ||
+        nothingTyped();
       if (current_id) {
         comments_load_errors.delete(current_id);
         refreshFromStore();
@@ -1221,9 +1350,9 @@ export function createDetailView(
       }
     },
     clear() {
+      leaveIssue();
       current_id = null;
       current = null;
-      draft = null;
       comments_load_errors.clear();
       doRender();
     },

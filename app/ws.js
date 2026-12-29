@@ -7,7 +7,7 @@
  *
  * Usage:
  *   const ws = createWsClient();
- *   const data = await ws.send('list-issues', { filters: {} });
+ *   const issue = await ws.send('update-status', { id: 'UI-1', status: 'open' });
  *   const off = ws.on('snapshot', (payload) => { <push event> });
  */
 import { MESSAGE_TYPES, makeRequest, nextId } from './protocol.js';
@@ -24,6 +24,19 @@ import { debug } from './utils/logging.js';
 /**
  * @typedef {{ url?: string, backoff?: BackoffOptions }} ClientOptions
  */
+
+/** How long a sleeping connection gets to answer, before it counts as lost. */
+const WAKE_TIMEOUT_MS = 4000;
+
+/**
+ * Whether a request failed because the connection went away. Nobody knows then
+ * whether the server got it.
+ *
+ * @param {any} err
+ */
+export function isDisconnected(err) {
+  return err?.code === 'disconnected';
+}
 
 /**
  * Create a WebSocket client with auto-reconnect and message correlation.
@@ -73,6 +86,7 @@ export function createWsClient(options = {}) {
   let reconnect_timer = null;
   /** @type {boolean} */
   let should_reconnect = true;
+  let heard_at = 0;
 
   /** @type {Map<string, { resolve: (v: any) => void, reject: (e: any) => void, type: string }>} */
   const pending = new Map();
@@ -144,6 +158,7 @@ export function createWsClient(options = {}) {
 
   /** @param {MessageEvent} ev */
   function onMessage(ev) {
+    heard_at = Date.now();
     /** @type {any} */
     let msg;
     try {
@@ -187,11 +202,13 @@ export function createWsClient(options = {}) {
     state = 'closed';
     log('ws closed');
     notifyConnection(state);
-    // fail all pending
-    for (const [id, p] of pending.entries()) {
-      p.reject(new Error('ws disconnected'));
-      pending.delete(id);
+    // A request that waited fails too. It must not be sent later, after the
+    // page said that it failed.
+    queue.length = 0;
+    for (const { reject } of pending.values()) {
+      reject({ code: 'disconnected', message: 'The connection was lost' });
     }
+    pending.clear();
     attempts += 1;
     scheduleReconnect();
   }
@@ -202,49 +219,85 @@ export function createWsClient(options = {}) {
     }
     const url = resolveUrl();
     try {
-      ws = new WebSocket(url);
+      const socket = new WebSocket(url);
+      ws = socket;
       log('ws connecting %s', url);
       state = 'connecting';
       notifyConnection(state);
-      ws.addEventListener('open', onOpen);
-      ws.addEventListener('message', onMessage);
-      ws.addEventListener('error', () => {
-        // let close handler handle reconnect
+      socket.addEventListener('open', onOpen);
+      socket.addEventListener('message', onMessage);
+      socket.addEventListener('close', () => {
+        if (ws === socket) {
+          ws = null;
+          onClose();
+        }
       });
-      ws.addEventListener('close', onClose);
     } catch (err) {
       log('ws connect failed %o', err);
       scheduleReconnect();
     }
   }
 
+  /**
+   * A phone that slept can hold a connection that is long gone, without a close
+   * event. Ask the server, and connect again when it stays silent.
+   */
+  function onWake() {
+    if (document.visibilityState === 'hidden') {
+      return;
+    }
+    if (reconnect_timer) {
+      clearTimeout(reconnect_timer);
+      reconnect_timer = null;
+      connect();
+      return;
+    }
+    const socket = ws;
+    if (!socket || socket.readyState !== socket.OPEN) {
+      return;
+    }
+    const asked_at = Date.now();
+    send('ping').catch(() => {});
+    setTimeout(() => {
+      if (ws === socket && heard_at < asked_at) {
+        ws = null;
+        socket.close();
+        onClose();
+      }
+    }, WAKE_TIMEOUT_MS);
+  }
+
+  /**
+   * Send a request and await its correlated reply payload.
+   *
+   * @param {MessageType} type
+   * @param {unknown} [payload]
+   * @returns {Promise<any>}
+   */
+  function send(type, payload) {
+    if (!MESSAGE_TYPES.includes(type)) {
+      return Promise.reject(new Error(`unknown message type: ${type}`));
+    }
+    const id = nextId();
+    const req = makeRequest(type, payload, id);
+    log('send %s id=%s', type, id);
+    return new Promise((resolve, reject) => {
+      pending.set(id, { resolve, reject, type });
+      if (ws && ws.readyState === ws.OPEN) {
+        sendRaw(req);
+      } else {
+        log('queue %s id=%s (state=%s)', type, id, state);
+        queue.push(req);
+      }
+    });
+  }
+
   connect();
+  document.addEventListener('visibilitychange', onWake);
+  window.addEventListener('online', onWake);
 
   return {
-    /**
-     * Send a request and await its correlated reply payload.
-     *
-     * @param {MessageType} type
-     * @param {unknown} [payload]
-     * @returns {Promise<any>}
-     */
-    send(type, payload) {
-      if (!MESSAGE_TYPES.includes(type)) {
-        return Promise.reject(new Error(`unknown message type: ${type}`));
-      }
-      const id = nextId();
-      const req = makeRequest(type, payload, id);
-      log('send %s id=%s', type, id);
-      return new Promise((resolve, reject) => {
-        pending.set(id, { resolve, reject, type });
-        if (ws && ws.readyState === ws.OPEN) {
-          sendRaw(req);
-        } else {
-          log('queue %s id=%s (state=%s)', type, id, state);
-          queue.push(req);
-        }
-      });
-    },
+    send,
     /**
      * Register a handler for a server-initiated event type.
      * Returns an unsubscribe function.
@@ -278,6 +331,8 @@ export function createWsClient(options = {}) {
     /** Close and stop reconnecting. */
     close() {
       should_reconnect = false;
+      document.removeEventListener('visibilitychange', onWake);
+      window.removeEventListener('online', onWake);
       if (reconnect_timer) {
         clearTimeout(reconnect_timer);
         reconnect_timer = null;

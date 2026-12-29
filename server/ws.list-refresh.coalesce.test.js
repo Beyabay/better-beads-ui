@@ -1,7 +1,7 @@
 import { createServer } from 'node:http';
 import { beforeEach, describe, expect, test, vi } from 'vitest';
 import { fetchListForSubscription } from './list-adapters.js';
-import { attachWsServer, handleMessage, scheduleListRefresh } from './ws.js';
+import { attachWsServer, handleMessage } from './ws.js';
 
 vi.mock('./list-adapters.js', () => ({
   fetchListForSubscription: vi.fn(async () => {
@@ -15,18 +15,27 @@ vi.mock('./list-adapters.js', () => ({
   })
 }));
 
+/** Reports a change of the database to the server. */
+let reportChange = () => {};
+
+/** Start the server with a watcher that the test triggers by hand. */
+function startServer() {
+  attachWsServer(createServer(), {
+    refresh_debounce_ms: 50,
+    watchDb: (_root_dir, onChange) => {
+      reportChange = onChange;
+      return { close() {} };
+    }
+  });
+}
+
 beforeEach(() => {
   vi.useFakeTimers();
 });
 
 describe('ws list refresh coalescing', () => {
   test('schedules one refresh per burst for active specs', async () => {
-    const server = createServer();
-    const { wss } = attachWsServer(server, {
-      path: '/ws',
-      heartbeat_ms: 10000,
-      refresh_debounce_ms: 50
-    });
+    startServer();
 
     // Two connected clients
     const a = {
@@ -47,8 +56,6 @@ describe('ws list refresh coalescing', () => {
         this.sent.push(String(msg));
       }
     };
-    wss.clients.add(/** @type {any} */ (a));
-    wss.clients.add(/** @type {any} */ (b));
 
     // Subscribe to two different lists
     await handleMessage(
@@ -79,9 +86,9 @@ describe('ws list refresh coalescing', () => {
     mock.mockClear();
 
     // Simulate a burst of DB change events
-    scheduleListRefresh();
-    scheduleListRefresh();
-    scheduleListRefresh();
+    reportChange();
+    reportChange();
+    reportChange();
 
     // Before debounce, nothing ran
     expect(mock.mock.calls.length).toBe(0);
@@ -97,12 +104,7 @@ describe('ws list refresh coalescing', () => {
   });
 
   test('keeps visible detail refreshes interactive', async () => {
-    const server = createServer();
-    const { wss } = attachWsServer(server, {
-      path: '/ws',
-      heartbeat_ms: 10000,
-      refresh_debounce_ms: 50
-    });
+    startServer();
     const sock = {
       sent: /** @type {string[]} */ ([]),
       readyState: 1,
@@ -112,7 +114,6 @@ describe('ws list refresh coalescing', () => {
         this.sent.push(String(message));
       }
     };
-    wss.clients.add(/** @type {any} */ (sock));
     await handleMessage(
       /** @type {any} */ (sock),
       Buffer.from(
@@ -132,7 +133,7 @@ describe('ws list refresh coalescing', () => {
     );
     mock.mockClear();
 
-    scheduleListRefresh();
+    reportChange();
     await vi.advanceTimersByTimeAsync(50);
 
     expect(mock).toHaveBeenCalledWith(

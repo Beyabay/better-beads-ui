@@ -351,54 +351,27 @@ describe('subscription issue store', () => {
     }
   });
 
-  test('sorts once for a synchronous push burst', async () => {
-    const sort = vi.fn((a, b) => a.id.localeCompare(b.id));
-    const store = createSubscriptionIssueStore('s1', { sort });
+  test('takes the first snapshot of a new connection', () => {
+    const store = createSubscriptionIssueStore('s1');
+    const issue = { id: 'A', created_at: 1, updated_at: 1, closed_at: null };
+    store.applyPush({ type: 'snapshot', id: 's1', revision: 9, issues: [] });
+
     store.applyPush({
       type: 'snapshot',
       id: 's1',
       revision: 1,
-      issues: [
-        { id: 'B', created_at: 10_000, updated_at: 10_000, closed_at: null },
-        { id: 'A', created_at: 10_000, updated_at: 10_000, closed_at: null }
-      ]
+      issues: [issue]
     });
-    store.applyPush({
-      type: 'upsert',
-      id: 's1',
-      revision: 2,
-      issue: {
-        id: 'A',
-        title: 'A2',
-        created_at: 10_000,
-        updated_at: 10_060,
-        closed_at: null
-      }
-    });
+    expect(store.size()).toBe(0);
 
-    await flushStoreNotifications();
-
-    expect(sort).toHaveBeenCalledTimes(1);
-    expect(store.snapshot().map((issue) => issue.id)).toEqual(['A', 'B']);
-  });
-
-  test('sorts immediately for a synchronous snapshot read', async () => {
-    const sort = vi.fn((a, b) => a.id.localeCompare(b.id));
-    const store = createSubscriptionIssueStore('s1', { sort });
+    store.expectSnapshot();
     store.applyPush({
       type: 'snapshot',
       id: 's1',
       revision: 1,
-      issues: [
-        { id: 'B', created_at: 10_000, updated_at: 10_000, closed_at: null },
-        { id: 'A', created_at: 10_000, updated_at: 10_000, closed_at: null }
-      ]
+      issues: [issue]
     });
-
-    expect(store.snapshot().map((issue) => issue.id)).toEqual(['A', 'B']);
-    expect(sort).toHaveBeenCalledTimes(1);
-    await flushStoreNotifications();
-    expect(sort).toHaveBeenCalledTimes(1);
+    expect(store.size()).toBe(1);
   });
 
   test('dispose clears listeners and state', () => {
