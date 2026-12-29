@@ -248,6 +248,19 @@ describe('views/epics', () => {
     );
   });
 
+  test('shows the labels of an epic and of its issues', async () => {
+    const labels = ['web', 'api'];
+    const { mount, push } = await setup([{ ...EPIC, labels }]);
+    toggleOf(mount, 'UI-1').click();
+    await push('epic:UI-1', [{ ...CHILD, labels }]);
+
+    const chips = Array.from(mount.querySelectorAll('.chip--label'), (it) =>
+      it.textContent?.trim()
+    );
+
+    expect(chips).toEqual(['web', 'api', 'web', 'api']);
+  });
+
   test('shows only epics with the label, and follows the label filter', async () => {
     const { mount, store } = await setup(
       [

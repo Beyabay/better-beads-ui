@@ -6,7 +6,7 @@ import { guard } from 'lit-html/directives/guard.js';
 import { parseView } from '../router.js';
 import {
   avatar,
-  hueOf,
+  labelChip,
   statusBadge,
   statusBead,
   typeBadge
@@ -865,25 +865,24 @@ export function createDetailView(
     return html`<ul>
         ${(issue.labels || []).map(
           (label) =>
-            html`<li
-              class="chip chip--label badge"
-              style="--hue:${hueOf(label)}"
-            >
-              <i class="chip__dot"></i>${label}
-              <button
-                type="button"
-                class="icon-button"
-                title="Remove label"
-                aria-label="Remove label ${label}"
-                @click=${() =>
-                  void save(
-                    'label-remove',
-                    { id: issue.id, label },
-                    'Failed to remove label'
-                  )}
-              >
-                ${icon('close')}
-              </button>
+            html`<li class="badge">
+              ${labelChip(
+                label,
+                html`<button
+                  type="button"
+                  class="icon-button"
+                  title="Remove label"
+                  aria-label="Remove label ${label}"
+                  @click=${() =>
+                    void save(
+                      'label-remove',
+                      { id: issue.id, label },
+                      'Failed to remove label'
+                    )}
+                >
+                  ${icon('close')}
+                </button>`
+              )}
             </li>`
         )}
       </ul>

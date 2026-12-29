@@ -2069,7 +2069,7 @@ dialog[open]::backdrop {
   gap: 5px;
 }
 
-.prop.labels li {
+.prop.labels .chip {
   height: 24px;
   padding-right: 2px;
 }
@@ -2867,7 +2867,7 @@ dialog[open]::backdrop {
     min-height: 46px;
   }
 
-  .prop.labels li {
+  .prop.labels .chip {
     height: 32px;
   }
 

@@ -217,7 +217,9 @@ export function createIssueRowRenderer(options) {
       </button>
       <span class="chips">
         ${phaseBadge(it)} ${leaseBadge(it)} ${display.due ? dueChip(it) : null}
-        ${display.labels ? (it.labels || []).map(labelChip) : null}
+        ${display.labels
+          ? (it.labels || []).map((label) => labelChip(label))
+          : null}
       </span>
     </div>`;
   }

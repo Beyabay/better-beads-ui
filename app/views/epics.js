@@ -243,7 +243,9 @@ export function createEpicsView(
           <span class="epic-header__meta">
             ${issueId(epic.id)} ${priorityBadge(epic.priority)}
             ${display.due ? dueChip(epic) : null}
-            ${display.labels ? (epic.labels || []).map(labelChip) : null}
+            ${display.labels
+              ? (epic.labels || []).map((label) => labelChip(label))
+              : null}
             ${avatar(epic.assignee)}
           </span>
           ${threadTemplate(epic)}
