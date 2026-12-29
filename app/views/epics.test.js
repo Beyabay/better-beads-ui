@@ -253,23 +253,41 @@ describe('views/epics', () => {
     expect(epicIds(mount)).toEqual(['ACTIVE', 'STARTED', 'NEW', 'DONE']);
   });
 
-  test('shows how much of an epic is done', async () => {
-    const { mount } = await setup([
-      { ...EPIC, total_children: 5, closed_children: 2 }
+  test.each([
+    [5, 2],
+    [183, 43]
+  ])('counts %i issues by their status', async (total, closed) => {
+    const { mount, push } = await setup([
+      { ...EPIC, total_children: total, closed_children: closed }
+    ]);
+    await push('catalog', [
+      EPIC,
+      { ...CHILD, id: 'UI-1.1', parent: 'UI-1' },
+      { ...CHILD, id: 'UI-1.2', parent: 'UI-1', status: 'in_progress' }
     ]);
 
-    expect(mount.textContent).toContain('2 of 5 closed');
-    expect(mount.querySelectorAll('.epic-beads .bead')).toHaveLength(5);
-    expect(mount.querySelectorAll('.epic-beads .bead--done')).toHaveLength(2);
+    expect(
+      Array.from(mount.querySelectorAll('.epic-count'), (it) =>
+        it.getAttribute('title')
+      )
+    ).toEqual([
+      `${closed} Closed`,
+      '1 In progress',
+      `${total - closed - 1} Open`
+    ]);
   });
 
-  test('gives only the number when an epic has many issues', async () => {
-    const { mount } = await setup([
-      { ...EPIC, total_children: 40, closed_children: 7 }
-    ]);
+  test('finds an epic by the issues in it, and shows only those', async () => {
+    const mias = { ...CHILD, assignee: 'mia', parent: 'UI-1' };
+    const { mount, push, store } = await setup([EPIC, { ...EPIC, id: 'UI-9' }]);
+    await push('catalog', [EPIC, mias]);
+    toggleOf(mount, 'UI-1').click();
+    await push('epic:UI-1', [mias, { ...CHILD, id: 'UI-3' }]);
 
-    expect(mount.textContent).toContain('7 of 40 closed');
-    expect(mount.querySelector('.epic-beads')).toBeNull();
+    store.setState({ filters: { assignee: 'mia' } });
+
+    expect(epicIds(mount)).toEqual(['UI-1']);
+    expect(childIds(mount)).toEqual(['UI-2']);
   });
 
   test('shows the labels of an epic and of its issues', async () => {
