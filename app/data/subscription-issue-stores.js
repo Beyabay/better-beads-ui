@@ -1,10 +1,27 @@
 /**
- * @import { SubscriptionIssueStoreOptions } from '../../types/subscription-issue-store.js'
  * @import { IssueLite } from './list-selectors.js'
  */
 import { debug } from '../utils/logging.js';
 import { createSubscriptionIssueStore } from './subscription-issue-store.js';
-import { subKeyOf } from './subscriptions-store.js';
+
+/**
+ * @typedef {{ type: string, params?: Record<string, string | number | boolean> }} ListSpec
+ */
+
+/**
+ * The name of a list, equal for equal specs. The server's `keyOf` makes the
+ * same one.
+ *
+ * @param {ListSpec} spec
+ */
+export function listKey({ type, params = {} }) {
+  const query = new URLSearchParams(
+    Object.keys(params)
+      .sort()
+      .map((name) => [name, String(params[name])])
+  ).toString();
+  return query ? `${type}?${query}` : type;
+}
 
 /**
  * Registry managing per-subscription issue stores. Stores receive full-issue
@@ -19,8 +36,6 @@ export function createSubscriptionIssueStores() {
   const key_by_id = new Map();
   /** @type {Set<(client_id: string) => void>} */
   const listeners = new Set();
-  /** @type {Map<string, () => void>} */
-  const store_unsubs = new Map();
 
   /**
    * @param {string} client_id
@@ -63,52 +78,25 @@ export function createSubscriptionIssueStores() {
   }
 
   /**
-   * Ensure a store exists for client_id and attach a listener that fans out
-   * store-level updates to global listeners.
+   * Make sure there is a store for a list. Another list under the same id gets
+   * a new store, because its revisions start again.
    *
    * @param {string} client_id
-   * @param {{ type: string, params?: Record<string, string|number|boolean> }} [spec]
-   * @param {SubscriptionIssueStoreOptions} [options]
+   * @param {ListSpec} [spec]
    */
-  function register(client_id, spec, options) {
-    const next_key = spec ? subKeyOf(spec) : '';
+  function register(client_id, spec) {
+    const key = spec ? listKey(spec) : '';
     const prev_key = key_by_id.get(client_id) || '';
-    const has_store = stores_by_id.has(client_id);
-    log('register %s key=%s (prev=%s)', client_id, next_key, prev_key);
-    // If the subscription spec changed for an existing client id, replace the
-    // underlying store to reset revision state and avoid ignoring a fresh
-    // snapshot with a lower revision (different server list).
-    if (has_store && prev_key && next_key && prev_key !== next_key) {
-      const prev_store = stores_by_id.get(client_id);
-      if (prev_store) {
-        try {
-          prev_store.dispose();
-        } catch {
-          // ignore
-        }
-      }
-      const off_prev = store_unsubs.get(client_id);
-      if (off_prev) {
-        try {
-          off_prev();
-        } catch {
-          // ignore
-        }
-        store_unsubs.delete(client_id);
-      }
-      const new_store = createSubscriptionIssueStore(client_id, options);
-      stores_by_id.set(client_id, new_store);
-      const off_new = new_store.subscribe(() => emit(client_id));
-      store_unsubs.set(client_id, off_new);
-    } else if (!has_store) {
-      const store = createSubscriptionIssueStore(client_id, options);
-      stores_by_id.set(client_id, store);
-      // Fan out per-store events to global subscribers
-      const off = store.subscribe(() => emit(client_id));
-      store_unsubs.set(client_id, off);
+    log('register %s key=%s (prev=%s)', client_id, key, prev_key);
+    if (prev_key && key && prev_key !== key) {
+      unregister(client_id);
     }
-    key_by_id.set(client_id, next_key);
-    return () => unregister(client_id);
+    if (!stores_by_id.has(client_id)) {
+      const store = createSubscriptionIssueStore(client_id);
+      stores_by_id.set(client_id, store);
+      store.subscribe(() => emit(client_id));
+    }
+    key_by_id.set(client_id, key);
   }
 
   /**
@@ -116,26 +104,48 @@ export function createSubscriptionIssueStores() {
    */
   function unregister(client_id) {
     log('unregister %s', client_id);
+    stores_by_id.get(client_id)?.dispose();
+    stores_by_id.delete(client_id);
     key_by_id.delete(client_id);
-    const store = stores_by_id.get(client_id);
-    if (store) {
-      store.dispose();
-      stores_by_id.delete(client_id);
-    }
-    const off = store_unsubs.get(client_id);
-    if (off) {
-      try {
-        off();
-      } catch {
-        // ignore
-      }
-      store_unsubs.delete(client_id);
-    }
   }
 
   return {
     register,
     unregister,
+    /**
+     * Forget the issues of a list, and tell the views.
+     *
+     * @param {string} client_id
+     */
+    clear(client_id) {
+      const key = key_by_id.get(client_id) || '';
+      unregister(client_id);
+      register(client_id);
+      key_by_id.set(client_id, key);
+      emit(client_id);
+    },
+    /**
+     * The next snapshot of a list comes from a new connection, which counts its
+     * revisions from the start.
+     *
+     * @param {string} client_id
+     */
+    expectSnapshot(client_id) {
+      stores_by_id.get(client_id)?.expectSnapshot();
+    },
+    /**
+     * Hand a push of the server to the store of its list. A push for a list
+     * that was replaced in the meantime names another key.
+     *
+     * @param {{ id: string, key?: string }} push
+     */
+    applyPush(push) {
+      const is_current =
+        push.key === undefined || push.key === key_by_id.get(push.id);
+      if (is_current) {
+        stores_by_id.get(push.id)?.applyPush(/** @type {any} */ (push));
+      }
+    },
     /**
      * @param {string} client_id
      */
@@ -159,7 +169,6 @@ export function createSubscriptionIssueStores() {
      * @param {(client_id: string) => void} fn
      */
     subscribeFor
-    // No recompute helpers in vNext; stores are updated directly via push
   };
 }
 
