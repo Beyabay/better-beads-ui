@@ -24,6 +24,9 @@ export function renderMarkdown(markdown) {
     ...SANITIZE_OPTIONS,
     RETURN_DOM_FRAGMENT: true
   });
+  if (!content) {
+    return unsafeHTML('');
+  }
   for (const box of Array.from(content.querySelectorAll('input'))) {
     if (box.type !== 'checkbox') {
       box.remove();
