@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 
 /**
- * What to spawn to run bd: the arguments of bd follow `args`.
+ * What to spawn to run a program: its own arguments follow `args`.
  *
  * @typedef {{ command: string, args: string[] }} BdCommand
  */
@@ -10,15 +10,32 @@ import path from 'node:path';
 /**
  * Find the bd executable: `BD_BIN`, or `bd` on the PATH.
  *
- * Windows starts only .exe files without a shell. npm installs a `bd.cmd`
- * there, so this looks up the script which that file runs.
- *
  * @param {Record<string, string | undefined>} [env]
  * @param {string} [platform]
  * @returns {BdCommand | null}
  */
 export function findBd(env = process.env, platform = process.platform) {
-  const name = env.BD_BIN || 'bd';
+  return findCommand(env.BD_BIN || 'bd', env, platform);
+}
+
+/**
+ * Find a program, given as a path or by its name on the PATH. Left to itself,
+ * Windows would first look in the folder the program runs in, which is the
+ * project somebody else may have written.
+ *
+ * Windows starts only .exe files without a shell. npm installs a `bd.cmd`
+ * there, so this looks up the script which that file runs.
+ *
+ * @param {string} name
+ * @param {Record<string, string | undefined>} [env]
+ * @param {string} [platform]
+ * @returns {BdCommand | null}
+ */
+export function findCommand(
+  name,
+  env = process.env,
+  platform = process.platform
+) {
   const folders = /[\\/]/.test(name)
     ? ['']
     : (env.PATH || '').split(path.delimiter).filter(Boolean);

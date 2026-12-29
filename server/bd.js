@@ -5,7 +5,7 @@
  */
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
-import { findBd } from './bd-binary.js';
+import { findBd, findCommand } from './bd-binary.js';
 import { inBdTurn } from './bd-queue.js';
 import { resolveDbPath } from './db.js';
 import { debug } from './logging.js';
@@ -29,6 +29,7 @@ const READ_COMMANDS = [
   'epic status',
   'label list-all'
 ];
+const GIT_TIMEOUT_MS = 10_000;
 const DATABASE_LOCKED = /holds the exclusive lock/;
 /** The waits before a call on a locked database is repeated. */
 const LOCK_RETRY_MS = [100, 200, 400, 800, 1600];
@@ -44,10 +45,16 @@ const BD_NOT_FOUND =
  * @returns {Promise<string>}
  */
 export async function getGitUserName(options = {}) {
+  const git = findCommand('git');
+  if (!git) {
+    return '';
+  }
   return new Promise((resolve) => {
-    const child = spawn('git', ['config', 'user.name'], {
+    const child = spawn(git.command, [...git.args, 'config', 'user.name'], {
       cwd: options.cwd || process.cwd(),
       shell: false,
+      stdio: ['ignore', 'pipe', 'ignore'],
+      timeout: GIT_TIMEOUT_MS,
       windowsHide: true
     });
 
