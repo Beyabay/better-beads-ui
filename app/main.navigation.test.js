@@ -82,3 +82,16 @@ test('Next goes past an issue that is in two lanes', async () => {
 
   expect(openId()).toBe('UI-3');
 });
+
+test('skips to the issues and stays in the view', async () => {
+  await start('#/board');
+  const link = /** @type {HTMLElement} */ (
+    document.querySelector('.skip-link')
+  );
+
+  link.click();
+  await settle();
+
+  expect(document.activeElement).toBe(document.getElementById('app'));
+  expect(window.location.hash).toBe('#/board');
+});
