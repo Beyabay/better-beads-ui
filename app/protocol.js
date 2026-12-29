@@ -9,7 +9,7 @@
  * - Server can also send unsolicited events (e.g., subscription `snapshot`).
  */
 
-/** @typedef {'list-issues'|'update-status'|'edit-text'|'update-priority'|'update-type'|'create-issue'|'list-ready'|'dep-add'|'dep-remove'|'epic-status'|'update-assignee'|'label-add'|'label-remove'|'list-labels'|'subscribe-list'|'unsubscribe-list'|'snapshot'|'upsert'|'delete'|'get-comments'|'add-comment'|'delete-issue'|'list-workspaces'|'set-workspace'|'get-workspace'|'workspace-changed'|'get-statuses'} MessageType */
+/** @typedef {'list-issues'|'update-status'|'edit-text'|'update-priority'|'update-type'|'create-issue'|'list-ready'|'dep-add'|'dep-remove'|'epic-status'|'update-assignee'|'label-add'|'label-remove'|'list-labels'|'subscribe-list'|'unsubscribe-list'|'snapshot'|'upsert'|'delete'|'get-comments'|'add-comment'|'delete-issue'|'list-workspaces'|'set-workspace'|'get-workspace'|'workspace-changed'|'get-statuses'|'get-capabilities'|'list-error'} MessageType */
 
 /**
  * Every status `bd` can report on an issue.
@@ -122,6 +122,8 @@ export const MESSAGE_TYPES = /** @type {const} */ ([
   'snapshot',
   'upsert',
   'delete',
+  // A list could not be refreshed
+  'list-error',
   // Comments
   'get-comments',
   'add-comment',
@@ -133,7 +135,9 @@ export const MESSAGE_TYPES = /** @type {const} */ ([
   'get-workspace',
   'workspace-changed',
   // bd's configured custom statuses
-  'get-statuses'
+  'get-statuses',
+  // The version of the installed bd
+  'get-capabilities'
 ]);
 
 /**

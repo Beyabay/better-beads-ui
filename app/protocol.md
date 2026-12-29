@@ -36,6 +36,13 @@ a generated `id`.
   `{ custom_statuses: Array<{ name: string, category: string }> }`, the custom
   statuses `bd statuses --json` reports for the current workspace (empty when
   none are configured or bd has no `statuses` command)
+- `get-capabilities` payload: `{}`. Reply payload:
+  `{ bd_version: string, bd_minimum: string, bd_supported: boolean }`. The reply
+  is a `bd_error` when bd is not installed.
+- `list-error` (server event) payload:
+  `{ id: string, error: { code: string, message: string, details?: any } }`. The
+  list `id` could not be refreshed, for example because `bd` failed. It keeps
+  the issues of the last refresh until the next one succeeds.
 - `edit-text` payload:
   `{ id: string, field: 'title'|'description'|'acceptance'|'notes'|'design', value: string }`
 - `update-priority` payload: `{ id: string, priority: 0|1|2|3|4 }`
@@ -72,6 +79,7 @@ a generated `id`.
 - `list-ready` → `bd ready --json`
 - `list-labels` → `bd label list-all --json`
 - `get-statuses` → `bd statuses --json`
+- `get-capabilities` → `bd version`
 
 ## Errors
 

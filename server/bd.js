@@ -10,6 +10,14 @@ import { debug } from './logging.js';
 
 const log = debug('bd');
 const BD_INTERACTIVE_BURST_LIMIT = 4;
+/** The oldest bd the UI is tested with. */
+const BD_MINIMUM = '1.0.0';
+/**
+ * Flags the UI wants but not every bd has. Before `--include-dependents`,
+ * `bd show` always listed the dependents; before `--tree`, `bd list` never
+ * printed a tree.
+ */
+const OPTIONAL_FLAGS = ['--include-dependents', '--tree=false'];
 /** Commands that only read, by their first one or two words. */
 const READ_COMMANDS = [
   'list',
@@ -75,7 +83,7 @@ export async function getGitUserName(options = {}) {
  * The bd in use and the help texts it printed. Replaced when bd was moved,
  * removed or upgraded.
  *
- * @typedef {{ lookup: string, modified_at: number, command: BdCommand }} BdInstall
+ * @typedef {{ lookup: string, modified_at: number, command: BdCommand, help: Map<string, string> }} BdInstall
  */
 
 /** @type {BdInstall | null} */
@@ -96,7 +104,8 @@ function getBdInstall() {
   known_bd = command && {
     lookup,
     modified_at: modifiedAt(command),
-    command
+    command,
+    help: new Map()
   };
   return known_bd;
 }
@@ -119,6 +128,26 @@ function modifiedAt({ command, args: [script] }) {
  */
 export function runBd(args, options = {}) {
   return withBdRunQueue(() => runBdWithRetry(args, options), options.priority);
+}
+
+/**
+ * The version of the installed bd and whether the UI supports it.
+ *
+ * @param {{ cwd?: string }} [options]
+ * @returns {Promise<{ bd_version: string, bd_minimum: string, bd_supported: boolean } | { message: string }>}
+ */
+export async function getBdCapabilities(options = {}) {
+  const { code, stdout, stderr } = await runBd(['version'], options);
+  if (code !== 0) {
+    return { message: stderr || 'bd version failed' };
+  }
+  const bd_version = stdout.match(/bd version v?(\d\S*)/)?.[1] || '';
+  return {
+    bd_version,
+    bd_minimum: BD_MINIMUM,
+    bd_supported:
+      bd_version.localeCompare(BD_MINIMUM, 'en', { numeric: true }) >= 0
+  };
 }
 
 /**
@@ -175,7 +204,10 @@ async function runBdUnlocked(args, options = {}) {
     windowsHide: true
   };
 
-  const final_args = [...bd.args, ...buildBdArgs(args)];
+  const known_args = isRead(args)
+    ? await dropUnknownFlags(args, install)
+    : args;
+  const final_args = [...bd.args, ...buildBdArgs(known_args)];
 
   /** @type {ChildProcess} */
   let child;
@@ -223,7 +255,8 @@ async function runBdUnlocked(args, options = {}) {
       resolve({
         code: Number(code || 0),
         stdout: out_chunks.join(''),
-        stderr: err_chunks.join('')
+        // An unknown flag makes bd print its whole usage text after the error.
+        stderr: err_chunks.join('').replace(/^Usage:\n[^]*/m, '')
       });
     };
 
@@ -272,6 +305,32 @@ function isRead(args) {
     READ_COMMANDS.includes(command) ||
     READ_COMMANDS.includes(`${command} ${subcommand}`) ||
     (command === 'comments' && subcommand !== 'add')
+  );
+}
+
+/**
+ * Remove the optional flags that the installed bd does not list in its help.
+ *
+ * @param {string[]} args
+ * @param {BdInstall} install
+ */
+async function dropUnknownFlags(args, install) {
+  if (!args.some((arg) => OPTIONAL_FLAGS.includes(arg))) {
+    return args;
+  }
+  const command = args[0];
+  let help = install.help.get(command);
+  if (help === undefined) {
+    const result = await runBdUnlocked([command, '--help']);
+    if (result.code !== 0) {
+      return args;
+    }
+    help = result.stdout;
+    install.help.set(command, help);
+  }
+  const known = help;
+  return args.filter(
+    (arg) => !OPTIONAL_FLAGS.includes(arg) || known.includes(arg.split('=')[0])
   );
 }
 

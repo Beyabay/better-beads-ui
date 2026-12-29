@@ -14,7 +14,7 @@ import {
 } from '../app/protocol.js';
 import { ISSUE_TYPES } from '../app/utils/issue-type.js';
 import { refuseHost, refuseOrigin } from './access.js';
-import { getGitUserName, runBd, runBdJson } from './bd.js';
+import { getBdCapabilities, getGitUserName, runBd, runBdJson } from './bd.js';
 import { resolveWorkspaceDatabase } from './db.js';
 import { fetchListForSubscription } from './list-adapters.js';
 import { debug } from './logging.js';
@@ -445,6 +445,32 @@ function emitSubscriptionDelete(ws, client_id, key, issue_id) {
   }
 }
 
+/**
+ * Tell every subscriber of a list that it could not be refreshed.
+ *
+ * @param {string} key
+ * @param {{ code: string, message: string, details?: unknown }} error
+ */
+function emitListError(key, error) {
+  for (const ws of registry.get(key)?.subscribers || []) {
+    if (ws.readyState !== ws.OPEN) {
+      continue;
+    }
+    for (const [id, sub] of ensureSubs(ws).list_subs) {
+      if (sub.key === key) {
+        ws.send(
+          JSON.stringify({
+            id: `evt-${Date.now()}`,
+            ok: true,
+            type: /** @type {MessageType} */ ('list-error'),
+            payload: { id, error }
+          })
+        );
+      }
+    }
+  }
+}
+
 // issues-changed removed in v2: detail and lists are pushed via subscriptions
 
 /**
@@ -464,6 +490,7 @@ async function refreshAndPublish(spec) {
     });
     if (!res.ok) {
       log('refresh failed for %s: %s %o', key, res.error.message, res.error);
+      emitListError(key, res.error);
       return;
     }
     const items = applyClosedIssuesFilter(spec, res.items);
@@ -1619,6 +1646,19 @@ export async function handleMessage(ws, data) {
     log('get-statuses');
     const custom_statuses = await getCustomStatuses(bd_options);
     ws.send(JSON.stringify(makeOk(req, { custom_statuses })));
+    return;
+  }
+
+  // get-capabilities: the version of the installed bd
+  if (req.type === 'get-capabilities') {
+    const result = await getBdCapabilities(bd_options);
+    ws.send(
+      JSON.stringify(
+        'message' in result
+          ? makeError(req, 'bd_error', result.message)
+          : makeOk(req, result)
+      )
+    );
     return;
   }
 
