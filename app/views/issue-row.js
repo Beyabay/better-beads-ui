@@ -73,17 +73,21 @@ export function createIssueRowRenderer(options) {
     }
   }
 
-  /** The cell being typed in, as `<id>:<field>`. */
+  /** The cell being typed in, as `<id>:<field>`, and its text at the start. */
   let editing = '';
+  let text_before = '';
+  let is_rendering = false;
 
   /**
    * @param {string} cell
    * @param {Event} [ev]
+   * @param {string} [text]
    */
-  function setEditing(cell, ev) {
+  function setEditing(cell, ev, text = '') {
     ev?.stopPropagation();
     ev?.preventDefault();
     editing = cell;
+    text_before = text;
     requestRender();
     if (cell) {
       /** @type {HTMLInputElement | null} */
@@ -96,9 +100,8 @@ export function createIssueRowRenderer(options) {
   /**
    * @param {string} id
    * @param {'title' | 'assignee'} field
-   * @param {string} value
    */
-  function textInput(id, field, value) {
+  function textInput(id, field) {
     const cell = `${id}:${field}`;
     /**
      * @param {HTMLInputElement} input
@@ -108,7 +111,7 @@ export function createIssueRowRenderer(options) {
         return;
       }
       const next = input.value.trim();
-      if (next !== value && (field === 'assignee' || next)) {
+      if (next !== text_before && (field === 'assignee' || next)) {
         await update(id, field, next);
       }
       if (editing === cell) {
@@ -120,18 +123,25 @@ export function createIssueRowRenderer(options) {
       class="inline-edit"
       aria-label="Edit ${field}"
       list=${field === 'assignee' ? 'known-assignees' : ''}
-      .value=${value}
+      .value=${text_before}
       @click=${(/** @type {Event} */ ev) => ev.stopPropagation()}
       @keydown=${(/** @type {KeyboardEvent} */ ev) => {
         ev.stopPropagation();
         if (ev.key === 'Escape') {
           setEditing('', ev);
-        } else if (ev.key === 'Enter') {
+        } else if (ev.key === 'Enter' && !ev.isComposing) {
           void save(/** @type {HTMLInputElement} */ (ev.currentTarget));
         }
       }}
-      @blur=${(/** @type {Event} */ ev) =>
-        void save(/** @type {HTMLInputElement} */ (ev.currentTarget))}
+      @blur=${(/** @type {Event} */ ev) => {
+        const input = /** @type {HTMLInputElement} */ (ev.currentTarget);
+        if (is_rendering) {
+          // Its row moved, which takes the focus away. Nobody left the field.
+          queueMicrotask(() => input.focus());
+        } else {
+          void save(input);
+        }
+      }}
     />`;
   }
 
@@ -185,7 +195,7 @@ export function createIssueRowRenderer(options) {
   function titleCell(it) {
     const title = it.title || '(no title)';
     if (editing === `${it.id}:title`) {
-      return textInput(it.id, 'title', it.title || '');
+      return textInput(it.id, 'title');
     }
     const display = getDisplay();
     return html`<div class="row-title">
@@ -200,7 +210,8 @@ export function createIssueRowRenderer(options) {
         class="icon-button row-title__edit"
         title="Rename"
         aria-label="Rename ${it.id}"
-        @click=${(/** @type {Event} */ ev) => setEditing(`${it.id}:title`, ev)}
+        @click=${(/** @type {Event} */ ev) =>
+          setEditing(`${it.id}:title`, ev, it.title)}
       >
         ${icon('edit')}
       </button>
@@ -216,12 +227,13 @@ export function createIssueRowRenderer(options) {
    */
   function assigneeCell(it) {
     if (editing === `${it.id}:assignee`) {
-      return textInput(it.id, 'assignee', it.assignee || '');
+      return textInput(it.id, 'assignee');
     }
     return html`<button
       type="button"
       class="editable text-truncate ${it.assignee ? '' : 'muted'}"
-      @click=${(/** @type {Event} */ ev) => setEditing(`${it.id}:assignee`, ev)}
+      @click=${(/** @type {Event} */ ev) =>
+        setEditing(`${it.id}:assignee`, ev, it.assignee)}
     >
       ${avatar(it.assignee, true)}<span class="visually-hidden">Assignee: </span
       ><span class="cell-assignee__name text-truncate"
@@ -271,6 +283,10 @@ export function createIssueRowRenderer(options) {
    * @param {IssueRowData} it
    */
   return function rowTemplate(it) {
+    is_rendering = true;
+    queueMicrotask(() => {
+      is_rendering = false;
+    });
     const display = getDisplay();
     return html`<tr
       role="row"

@@ -331,7 +331,7 @@ describe('views/list inline edits', () => {
     const row = /** @type {HTMLElement} */ (input().closest('tr'));
     const insertBefore = Node.prototype.insertBefore;
     vi.spyOn(Node.prototype, 'insertBefore').mockImplementation(
-      function (node, before) {
+      /** @this {Node} */ function (node, before) {
         if (node.contains(row) && document.activeElement === input()) {
           input().blur();
         }
