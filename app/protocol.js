@@ -82,7 +82,7 @@ export function isSettableStatus(status) {
  * of built-in statuses are dropped.
  *
  * @param {unknown} value - The `custom_statuses` of `bd statuses --json` or of
- *   a `get-statuses` reply.
+ * a `get-statuses` reply.
  * @returns {CustomStatus[]}
  */
 export function parseCustomStatusList(value) {

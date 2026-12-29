@@ -1,5 +1,6 @@
 /**
  * @import { CustomStatus } from '../app/protocol.js'
+ * @import { SubscriptionSpec } from './subscriptions.js'
  */
 import { STATUSES } from '../app/protocol.js';
 import { runBdJson } from './bd.js';
@@ -19,8 +20,13 @@ const CUSTOM_STATUS_AWARE_TYPES = new Set([
 ]);
 
 /**
- * Build concrete `bd` CLI args for a subscription type + params.
- * Always includes `--json` for parseable output.
+ * What every `bd list` call starts with. Without `--limit 0` it stops at 50
+ * issues.
+ */
+const LIST = ['list', '--json', '--tree=false', '--limit', '0'];
+
+/**
+ * The `bd` arguments that read a followed list.
  *
  * Custom statuses (bd's `status.custom`) are folded into the queries they
  * belong to: a `done` one is finished like `closed`, every other one is an
@@ -30,48 +36,36 @@ const CUSTOM_STATUS_AWARE_TYPES = new Set([
  * `custom-status-issues` subscription in a workspace without open custom
  * statuses).
  *
- * @param {{ type: string, params?: Record<string, string | number | boolean> }} spec
+ * @param {SubscriptionSpec} spec
  * @param {readonly CustomStatus[]} [custom_statuses]
  * @returns {string[] | null}
  */
 export function mapSubscriptionToBdArgs(spec, custom_statuses = []) {
-  const t = String(spec.type);
+  const { type, params = {} } = spec;
   const open_custom = custom_statuses
     .filter((s) => s.category !== 'done')
     .map((s) => s.name);
   const done_custom = custom_statuses
     .filter((s) => s.category === 'done')
     .map((s) => s.name);
-  switch (t) {
+  switch (type) {
     case 'all-issues': {
-      const { closed, parent } = spec.params || {};
-      const args = ['list', '--json', '--tree=false'];
-      if (parent) {
-        args.push('--parent', String(parent));
+      const args = [...LIST];
+      if (params.parent) {
+        args.push('--parent', String(params.parent));
       }
-      if (closed) {
+      if (params.closed) {
         args.push('--all');
       } else if (open_custom.length > 0) {
         const open_built_in = STATUSES.filter((s) => s !== 'closed');
         args.push('--status', [...open_built_in, ...open_custom].join(','));
       }
-      // `--limit 0` = unlimited. Without it, `bd list` caps at its default 50.
-      return [...args, '--limit', '0'];
+      return args;
     }
     case 'custom-status-issues': {
-      // The Board's custom status columns: every open custom status.
-      if (open_custom.length === 0) {
-        return null;
-      }
-      return [
-        'list',
-        '--json',
-        '--tree=false',
-        '--status',
-        open_custom.join(','),
-        '--limit',
-        '0'
-      ];
+      return open_custom.length > 0
+        ? [...LIST, '--status', open_custom.join(',')]
+        : null;
     }
     case 'epics': {
       return ['epic', 'status', '--json'];
@@ -83,53 +77,22 @@ export function mapSubscriptionToBdArgs(spec, custom_statuses = []) {
       // `bd blocked` reports only dependency-blocked issues (whose own status
       // is `open`), so issues whose stored status is `blocked` need their own
       // query. The Board's Blocked lane is the union of both.
-      // `--limit 0` = unlimited. Without it, `bd list` caps at its default 50.
-      return [
-        'list',
-        '--json',
-        '--tree=false',
-        '--status',
-        'blocked',
-        '--limit',
-        '0'
-      ];
+      return [...LIST, '--status', 'blocked'];
     }
     case 'ready-issues': {
       return ['ready', '--limit', '0', '--json'];
     }
     case 'in-progress-issues': {
-      // `--limit 0` = unlimited. Without it, `bd list` caps at its default 50.
-      return [
-        'list',
-        '--json',
-        '--tree=false',
-        '--status',
-        'in_progress',
-        '--limit',
-        '0'
-      ];
+      return [...LIST, '--status', 'in_progress'];
     }
     case 'closed-issues': {
-      return [
-        'list',
-        '--json',
-        '--tree=false',
-        '--status',
-        ['closed', ...done_custom].join(','),
-        '--limit',
-        '0'
-      ];
+      return [...LIST, '--status', ['closed', ...done_custom].join(',')];
     }
     case 'issue-detail': {
-      const p = spec.params || {};
-      const id = String(p.id || '').trim();
-      if (id.length === 0) {
-        throw badRequest('Missing param: params.id');
-      }
-      return ['show', id, '--json', '--include-dependents'];
+      return ['show', String(params.id), '--json', '--include-dependents'];
     }
     default: {
-      throw badRequest(`Unknown subscription type: ${t}`);
+      throw new Error(`Unknown list type: ${type}`);
     }
   }
 }
@@ -192,7 +155,7 @@ export function normalizeIssueList(value) {
  * Execute the mapped `bd` command for a subscription spec and return normalized items.
  * Errors do not throw; they are surfaced as a structured object.
  *
- * @param {{ type: string, params?: Record<string, string | number | boolean> }} spec
+ * @param {SubscriptionSpec} spec
  * @param {{ cwd?: string, priority?: 'interactive' | 'background' }} [options] - Optional bd command settings
  * @returns {Promise<FetchListResult>}
  */
@@ -202,16 +165,7 @@ export async function fetchListForSubscription(spec, options = {}) {
   if (CUSTOM_STATUS_AWARE_TYPES.has(String(spec.type))) {
     custom_statuses = await getCustomStatuses({ cwd: options.cwd });
   }
-  /** @type {string[] | null} */
-  let args;
-  try {
-    args = mapSubscriptionToBdArgs(spec, custom_statuses);
-  } catch (err) {
-    // Surface bad requests (e.g., missing params)
-    log('mapSubscriptionToBdArgs failed for %o: %o', spec, err);
-    const e = toErrorObject(err);
-    return { ok: false, error: e };
-  }
+  const args = mapSubscriptionToBdArgs(spec, custom_statuses);
   if (args === null) {
     return { ok: true, items: [] };
   }
@@ -298,7 +252,7 @@ export async function fetchListForSubscription(spec, options = {}) {
 /**
  * Keep the issues closed since `params.since` (epoch ms).
  *
- * @param {{ type: string, params?: Record<string, string|number|boolean> }} spec
+ * @param {SubscriptionSpec} spec
  * @param {FetchListResultSuccess['items']} items
  */
 function applyClosedIssuesFilter(spec, items) {
@@ -307,35 +261,6 @@ function applyClosedIssuesFilter(spec, items) {
     return items;
   }
   return items.filter(({ closed_at }) => (closed_at ?? 0) >= since);
-}
-
-/**
- * Create a `bad_request` error object.
- *
- * @param {string} message
- */
-function badRequest(message) {
-  const e = new Error(message);
-  // @ts-expect-error add code
-  e.code = 'bad_request';
-  return e;
-}
-
-/**
- * Normalize arbitrary thrown values to a structured error object.
- *
- * @param {unknown} err
- * @returns {FetchListResultFailure['error']}
- */
-function toErrorObject(err) {
-  if (err && typeof err === 'object') {
-    const any = /** @type {{ code?: unknown, message?: unknown }} */ (err);
-    const code = typeof any.code === 'string' ? any.code : 'bad_request';
-    const message =
-      typeof any.message === 'string' ? any.message : 'Request error';
-    return { code, message };
-  }
-  return { code: 'bad_request', message: 'Request error' };
 }
 
 /**

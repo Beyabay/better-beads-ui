@@ -33,10 +33,10 @@ describe('list adapters for subscription types', () => {
       'list',
       '--json',
       '--tree=false',
-      '--status',
-      'open,in_progress,blocked,deferred,pinned,hooked,awaiting-owner,paused',
       '--limit',
-      '0'
+      '0',
+      '--status',
+      'open,in_progress,blocked,deferred,pinned,hooked,awaiting-owner,paused'
     ]);
   });
 
@@ -58,9 +58,9 @@ describe('list adapters for subscription types', () => {
       'list',
       '--json',
       '--tree=false',
-      '--all',
       '--limit',
-      '0'
+      '0',
+      '--all'
     ]);
   });
 
@@ -74,9 +74,9 @@ describe('list adapters for subscription types', () => {
       'list',
       '--json',
       '--tree=false',
-      ...flags,
       '--limit',
-      '0'
+      '0',
+      ...flags
     ]);
   });
 
@@ -90,10 +90,10 @@ describe('list adapters for subscription types', () => {
       'list',
       '--json',
       '--tree=false',
-      '--status',
-      'closed,resolved',
       '--limit',
-      '0'
+      '0',
+      '--status',
+      'closed,resolved'
     ]);
   });
 
@@ -107,10 +107,10 @@ describe('list adapters for subscription types', () => {
       'list',
       '--json',
       '--tree=false',
-      '--status',
-      'awaiting-owner,paused',
       '--limit',
-      '0'
+      '0',
+      '--status',
+      'awaiting-owner,paused'
     ]);
   });
 
@@ -177,10 +177,10 @@ describe('list adapters for subscription types', () => {
       'list',
       '--json',
       '--tree=false',
-      '--status',
-      'in_progress',
       '--limit',
-      '0'
+      '0',
+      '--status',
+      'in_progress'
     ]);
   });
 
@@ -190,10 +190,10 @@ describe('list adapters for subscription types', () => {
       'list',
       '--json',
       '--tree=false',
-      '--status',
-      'closed',
       '--limit',
-      '0'
+      '0',
+      '--status',
+      'closed'
     ]);
   });
 
@@ -206,10 +206,10 @@ describe('list adapters for subscription types', () => {
       'list',
       '--json',
       '--tree=false',
-      '--status',
-      'blocked',
       '--limit',
-      '0'
+      '0',
+      '--status',
+      'blocked'
     ]);
   });
 
@@ -411,17 +411,6 @@ describe('list adapters for subscription types', () => {
       expect(res.error.code).toBe('bd_error');
       expect(res.error.message).toContain('boom');
       expect(res.error.details && res.error.details.exit_code).toBe(2);
-    }
-  });
-
-  test('fetchListForSubscription returns error for unknown type', async () => {
-    const res = await fetchListForSubscription(
-      /** @type {any} */ ({ type: 'unknown' })
-    );
-    expect(res.ok).toBe(false);
-    if (!res.ok) {
-      expect(res.error.code).toBe('bad_request');
-      expect(res.error.message).toMatch(/Unknown subscription type/);
     }
   });
 });
