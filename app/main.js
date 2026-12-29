@@ -757,6 +757,12 @@ export function bootstrap(root_element) {
       .getElementById('search-btn')
       ?.addEventListener('click', () => palette.open());
 
+    // Its address is a place on the page, which the router would take for a view.
+    document.querySelector('.skip-link')?.addEventListener('click', (ev) => {
+      ev.preventDefault();
+      root_element.focus();
+    });
+
     /** From there the view itself moves the focus. */
     function focusFirstIssue() {
       /** @type {HTMLElement | null} */
