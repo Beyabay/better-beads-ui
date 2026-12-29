@@ -530,6 +530,36 @@ describe('a locked database', () => {
   });
 });
 
+describe('a bd that does not finish', () => {
+  test('fails and says that bd took too long', async () => {
+    const cp = makeControlledProc().cp;
+    cp.kill = (/** @type {string} */ signal) => cp.emit('close', null, signal);
+    mockedSpawn.mockReturnValueOnce(cp);
+
+    const res = await runBd(['update', 'UI-1', '--status', 'closed'], {
+      timeout_ms: 10
+    });
+
+    expect(res.code).toBeGreaterThan(0);
+    expect(res.stderr).toBe(
+      'bd took longer than 0.01 seconds and was stopped.'
+    );
+  });
+
+  test('fails when something else stops bd', async () => {
+    const cp = makeControlledProc().cp;
+    mockedSpawn.mockReturnValueOnce(cp);
+
+    const result = runBd(['update', 'UI-1', '--status', 'closed']);
+    await waitForLength(mockedSpawn.mock.calls, 1);
+    cp.emit('close', null, 'SIGTERM');
+
+    const res = await result;
+    expect(res.code).toBeGreaterThan(0);
+    expect(res.stderr).toBe('bd was stopped by SIGTERM.');
+  });
+});
+
 describe('errors of bd', () => {
   test('leaves out the usage text bd prints after an error', async () => {
     mockedSpawn.mockImplementation(() =>
