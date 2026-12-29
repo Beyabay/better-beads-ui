@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { PassThrough } from 'node:stream';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
-import { getBdBin, getGitUserName, runBd, runBdJson } from './bd.js';
+import { getGitUserName, runBd, runBdJson } from './bd.js';
 
 // Mock child_process.spawn before importing the module under test
 vi.mock('node:child_process', () => ({ spawn: vi.fn() }));
@@ -79,9 +79,12 @@ async function waitForLength(values, length) {
 
 beforeEach(() => {
   mockedSpawn.mockReset();
+  // Any file that exists; spawn is mocked.
+  vi.stubEnv('BD_BIN', process.execPath);
 });
 
 afterEach(() => {
+  vi.unstubAllEnvs();
   for (const dir of temp_dirs.splice(0)) {
     try {
       fs.rmSync(dir, { recursive: true, force: true });
@@ -91,20 +94,44 @@ afterEach(() => {
   }
 });
 
-describe('getBdBin', () => {
-  test('returns env BD_BIN when set', () => {
-    const prev = process.env.BD_BIN;
-    process.env.BD_BIN = '/custom/bd';
-    expect(getBdBin()).toBe('/custom/bd');
-    if (prev) {
-      process.env.BD_BIN = prev;
-    } else {
-      delete process.env.BD_BIN;
-    }
-  });
-});
-
 describe('runBd', () => {
+  test('says that bd was not found and where to get it', async () => {
+    vi.stubEnv('BD_BIN', path.join(make_temp_dir(), 'bd'));
+
+    const res = await runBd(['list']);
+
+    expect(res.code).toBe(127);
+    expect(res.stderr).toMatch(/bd was not found.*https:.*BD_BIN/);
+    expect(mockedSpawn).not.toHaveBeenCalled();
+  });
+
+  test('finds bd after it was installed', async () => {
+    const bd_bin = path.join(make_temp_dir(), 'bd.exe');
+    vi.stubEnv('BD_BIN', bd_bin);
+    await runBd(['list']);
+    fs.writeFileSync(bd_bin, '', { mode: 0o755 });
+    mockedSpawn.mockReturnValueOnce(makeFakeProc('ok', '', 0));
+
+    const res = await runBd(['list']);
+
+    expect(res.stdout).toBe('ok');
+    expect(mockedSpawn.mock.calls[0][0]).toBe(bd_bin);
+  });
+
+  test('names a workspace folder that is gone', async () => {
+    const cwd = path.join(make_temp_dir(), 'gone');
+    const proc = /** @type {any} */ (new EventEmitter());
+    mockedSpawn.mockReturnValueOnce(proc);
+
+    const running = runBd(['list'], { cwd });
+    await waitForLength(mockedSpawn.mock.calls, 1);
+    proc.emit('error', new Error('spawn ENOENT'));
+    const res = await running;
+
+    expect(res.code).toBe(127);
+    expect(res.stderr).toContain(cwd);
+  });
+
   test('prepends --sandbox by default', async () => {
     mockedSpawn.mockReturnValueOnce(makeFakeProc('ok', '', 0));
     await runBd(['list', '--json']);
@@ -327,17 +354,20 @@ describe('runBd', () => {
     ]);
   });
 
-  test('continues after a queued operation rejects', async () => {
+  test('reports a command that cannot be started and continues', async () => {
     mockedSpawn
       .mockImplementationOnce(() => {
-        throw new Error('spawn failed');
+        throw new Error('spawn ENAMETOOLONG');
       })
       .mockReturnValueOnce(makeFakeProc('ok', '', 0));
 
     const failed = runBd(['list', 'first'], { priority: 'background' });
     const succeeded = runBd(['show', 'second']);
 
-    await expect(failed).rejects.toThrow('spawn failed');
+    await expect(failed).resolves.toMatchObject({
+      code: 127,
+      stderr: expect.stringContaining('ENAMETOOLONG')
+    });
     await expect(succeeded).resolves.toMatchObject({ code: 0 });
   });
 });
