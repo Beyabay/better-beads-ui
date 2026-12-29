@@ -10,6 +10,19 @@ import { debug } from './logging.js';
 
 const log = debug('bd');
 const BD_INTERACTIVE_BURST_LIMIT = 4;
+/** Commands that only read, by their first one or two words. */
+const READ_COMMANDS = [
+  'list',
+  'ready',
+  'blocked',
+  'show',
+  'statuses',
+  'epic status',
+  'label list-all'
+];
+const DATABASE_LOCKED = /holds the exclusive lock/;
+/** The waits before a call on a locked database is repeated. */
+const LOCK_RETRY_MS = [100, 200, 400, 800, 1600];
 const BD_NOT_FOUND =
   'bd was not found. Install Beads (https://github.com/gastownhall/beads#-installation), or set the environment variable BD_BIN to the path of bd.';
 
@@ -59,7 +72,8 @@ export async function getGitUserName(options = {}) {
 }
 
 /**
- * The bd in use. Replaced when bd was moved, removed or upgraded.
+ * The bd in use and the help texts it printed. Replaced when bd was moved,
+ * removed or upgraded.
  *
  * @typedef {{ lookup: string, modified_at: number, command: BdCommand }} BdInstall
  */
@@ -79,7 +93,11 @@ function getBdInstall() {
     return known_bd;
   }
   const command = findBd();
-  known_bd = command && { lookup, modified_at: modifiedAt(command), command };
+  known_bd = command && {
+    lookup,
+    modified_at: modifiedAt(command),
+    command
+  };
   return known_bd;
 }
 
@@ -100,10 +118,27 @@ function modifiedAt({ command, args: [script] }) {
  * @returns {Promise<{ code: number, stdout: string, stderr: string }>}
  */
 export function runBd(args, options = {}) {
-  return withBdRunQueue(
-    async () => runBdUnlocked(args, options),
-    options.priority
-  );
+  return withBdRunQueue(() => runBdWithRetry(args, options), options.priority);
+}
+
+/**
+ * Run bd, and run it again while another process has the database locked. Such
+ * a call failed before it read or wrote anything.
+ *
+ * @param {string[]} args
+ * @param {{ cwd?: string, env?: Record<string, string | undefined>, timeout_ms?: number }} options
+ */
+async function runBdWithRetry(args, options) {
+  let result = await runBdUnlocked(args, options);
+  for (const delay of LOCK_RETRY_MS) {
+    if (result.code === 0 || !DATABASE_LOCKED.test(result.stderr)) {
+      break;
+    }
+    log('database locked, next try in %d ms', delay);
+    await new Promise((resolve) => setTimeout(resolve, delay));
+    result = await runBdUnlocked(args, options);
+  }
+  return result;
 }
 
 /**
@@ -114,10 +149,11 @@ export function runBd(args, options = {}) {
  * @returns {Promise<{ code: number, stdout: string, stderr: string }>}
  */
 async function runBdUnlocked(args, options = {}) {
-  const bd = getBdInstall()?.command;
-  if (!bd) {
+  const install = getBdInstall();
+  if (!install) {
     return { code: 127, stdout: '', stderr: BD_NOT_FOUND };
   }
+  const bd = install.command;
 
   // Set BEADS_DB only when the workspace has a local SQLite DB.
   // Do not force BEADS_DB from global fallback paths; this can override
@@ -139,7 +175,6 @@ async function runBdUnlocked(args, options = {}) {
     windowsHide: true
   };
 
-  /** @type {string[]} */
   const final_args = [...bd.args, ...buildBdArgs(args)];
 
   /** @type {ChildProcess} */
@@ -229,7 +264,21 @@ function startFailure(bd, cwd, err) {
 }
 
 /**
+ * @param {string[]} args
+ */
+function isRead(args) {
+  const [command, subcommand] = args;
+  return (
+    READ_COMMANDS.includes(command) ||
+    READ_COMMANDS.includes(`${command} ${subcommand}`) ||
+    (command === 'comments' && subcommand !== 'add')
+  );
+}
+
+/**
  * Build final bd CLI arguments.
+ * Reads run with `--readonly`: `bd show` otherwise changes the issue that a bd
+ * command without an id applies to.
  * bdui defaults to sandbox mode to avoid sync/autopush overhead on interactive
  * UI requests. Set `BDUI_BD_SANDBOX=0` (or "false") to opt out.
  *
@@ -237,16 +286,13 @@ function startFailure(bd, cwd, err) {
  * @returns {string[]}
  */
 function buildBdArgs(args) {
-  const arg_set = new Set(args);
   const raw_sandbox = String(process.env.BDUI_BD_SANDBOX || '').toLowerCase();
   const sandbox_disabled = raw_sandbox === '0' || raw_sandbox === 'false';
-  const should_prepend_sandbox = !sandbox_disabled && !arg_set.has('--sandbox');
-
-  if (!should_prepend_sandbox) {
-    return args.slice();
+  const final_args = isRead(args) ? ['--readonly', ...args] : args.slice();
+  if (!sandbox_disabled && !args.includes('--sandbox')) {
+    final_args.unshift('--sandbox');
   }
-
-  return ['--sandbox', ...args];
+  return final_args;
 }
 
 /**

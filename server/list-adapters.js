@@ -130,8 +130,7 @@ export function mapSubscriptionToBdArgs(spec, custom_statuses = []) {
       if (id.length === 0) {
         throw badRequest('Missing param: params.id');
       }
-      // Without `--readonly`, `bd show` writes `.beads/last-touched`.
-      return ['--readonly', 'show', id, '--json', '--include-dependents'];
+      return ['show', id, '--json', '--include-dependents'];
     }
     default: {
       throw badRequest(`Unknown subscription type: ${t}`);
