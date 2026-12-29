@@ -29,7 +29,7 @@ push‑only data flow used between the browser SPA and the local Node.js server.
         |                                                       +----+-----+
         |                                                            |
         |                                     watches                v
-        |------------------------------------ changes --------> [ SQLite DB ]
+        |------------------------------------ changes ------> [ beads database ]
 ```
 
 ## Components and Responsibilities
@@ -48,8 +48,10 @@ push‑only data flow used between the browser SPA and the local Node.js server.
   - Web: `server/app.js` (Express app), `server/index.js` (startup and wiring)
   - WebSocket: `server/ws.js` (attach server, parse, validate, dispatch
     handlers, broadcast events)
-  - bd bridge: `server/bd.js` (spawn `bd`, inject `--db` consistently, JSON
-    helpers)
+  - Access: `server/access.js` (refuse foreign origins and host names)
+  - bd bridge: `server/bd-binary.js` (find `bd`), `server/bd.js` (run one `bd`
+    at a time, leave out flags the installed version lacks, retry on a locked
+    database, JSON helpers)
   - DB resolution/watch: `server/db.js` (resolve active DB path),
     `server/watcher.js` (schedule list refresh)
   - Config: `server/config.js` (bind to `127.0.0.1`, default port 3000)
@@ -95,7 +97,13 @@ Common message types (mutations only; list reads removed):
 - `dep-add` payload: `{ a: string, b: string, view_id?: string }`
 - `dep-remove` payload: `{ a: string, b: string, view_id?: string }`
 - `create-issue` payload:
-  `{ title: string, type?: 'bug'|'feature'|'task'|'epic'|'chore', priority?: 0|1|2|3|4, description?: string }`
+  `{ title: string, type?: string, priority?: 0|1|2|3|4, description?: string, labels?: string[], assignee?: string, parent?: string, due?: string }`;
+  replies `{ created: true, id: string }`
+- `get-capabilities` payload: `{}`; replies
+  `{ bd_version: string, bd_minimum: string, bd_supported: boolean }`
+
+When a list cannot be refreshed, its subscribers get a `list-error` event with
+`{ id, error }` and keep the issues they have.
 
 Removed in v2:
 
@@ -118,14 +126,17 @@ Removed in v2:
 - Edit acceptance: `bd update <id> --acceptance-criteria <text>`
 - Link dependency: `bd dep add <a> <b>` (a depends on b)
 - Unlink dependency: `bd dep remove <a> <b>`
-- Create issue: `bd create "title" -t <type> -p <prio> -d "desc"`
+- Create issue: `bd create --json --title=<title>` and one `--name=value` for
+  each other field, so that a value may start with a dash
 
 Rationale
 
 - Use `--json` for read commands to ensure typed payloads.
 - Avoid shell invocation; pass args array to `spawn` to prevent injection.
-- Always inject a resolved `--db <path>` so watcher and CLI operate on the same
-  database.
+- Run `bd` in the folder of the workspace. `BEADS_DB` is set only for a
+  workspace with a local SQLite file; otherwise `bd` finds its database itself.
+- Reads run with `--readonly`, so that looking at an issue does not change the
+  issue that `bd` commands without an id apply to.
 
 ## Issue Data Model (wire)
 
@@ -178,37 +189,31 @@ Notes
 ## Security and Local Boundaries
 
 - Server binds to `127.0.0.1` by default to keep traffic local.
+- HTTP requests and WebSocket connections need a `Host` that is an IP address,
+  `localhost`, a name in `.localhost`, `.local` or `.ts.net`, the configured
+  `HOST` or listed in `BDUI_ALLOWED_HOSTS`. This stops DNS rebinding.
+- A WebSocket connection with an `Origin` must come from the same host, so other
+  websites open in the browser cannot read or change issues.
+- An issue id that starts with a dash is refused, because `bd` would read it as
+  a flag.
 - Basic input validation at the WS boundary; unknown or malformed messages
   produce structured errors.
 - No shell usage; `spawn` with args only; environment opt‑in via `BD_BIN`.
 
 ## Watcher Design
 
-- The server resolves the active beads SQLite DB path (see
-  `docs/db-watching.md`).
+- The server resolves the active beads database (see `docs/db-watching.md`).
 - File watcher schedules list refresh; the server publishes subscription
   envelopes. UI re-renders from local per-subscription stores.
 
 ## Risks & Open Questions
 
-- Create flow not implemented in server handlers
-  - Owner: Server
-  - Next: Add `create-issue` handler and tests; wire minimal UI affordance
-- Ready list support missing end‑to‑end
-  - Owner: Server + UI
-  - Next: Add `list-ready` handler and a list filter in UI
-- Backpressure when many updates arrive
-  - Owner: Server
-  - Next: Coalesce broadcast events; consider debounce window
 - Large databases and payload size
   - Owner: UI
   - Next: Add incremental refresh (fetch issue by id on hints)
 - Cross‑platform DB path resolution nuances
   - Owner: Server
   - Next: Expand tests for Windows/macOS/Linux; document overrides
-- Acceptance text editing
-  - Owner: UI + Server
-  - Status: Implemented via `edit-text` + `--acceptance-criteria`
 
 ---
 
