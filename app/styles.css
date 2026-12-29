@@ -2860,6 +2860,11 @@ textarea.new-issue__title {
 }
 
 @media (max-width: 960px) {
+  /* The edge of the next lane shows that there is more. */
+  .board-root {
+    grid-auto-columns: minmax(225px, 1fr);
+  }
+
   .app-header {
     gap: 16px;
   }
