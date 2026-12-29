@@ -21,6 +21,9 @@ const CUSTOM_STATUS_AWARE_TYPES = new Set([
   'custom-status-issues'
 ]);
 
+/** How `bd show` says that it has no such issue. */
+const NO_ISSUE = /^Issue \S+ not found|no issues? found matching/m;
+
 /**
  * What every `bd list` call starts with. Without `--limit 0` it stops at 50
  * issues.
@@ -204,11 +207,13 @@ async function fetchList(spec, options) {
         res?.code,
         res?.stderr || ''
       );
+      const stderr = String(res?.stderr || 'bd failed');
+      const is_gone = spec.type === 'issue-detail' && NO_ISSUE.test(stderr);
       return {
         ok: false,
         error: {
-          code: 'bd_error',
-          message: String(res?.stderr || 'bd failed'),
+          code: is_gone ? 'not_found' : 'bd_error',
+          message: stderr,
           details: { exit_code: res?.code ?? -1 }
         }
       };

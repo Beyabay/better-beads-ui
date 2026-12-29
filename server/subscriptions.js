@@ -149,7 +149,9 @@ export class FollowedList {
   /** @param {BdPriority} priority */
   async #run(priority) {
     const result = await this.#fetchList(this.spec, priority);
-    if (!result.ok) {
+    // Everybody who has the issue learns that it is deleted.
+    const is_gone = !result.ok && result.error.code === 'not_found';
+    if (!result.ok && !is_gone) {
       for (const subscription of this.subscribers) {
         if (subscription.loaded) {
           subscription.push('list-error', { error: result.error });
@@ -157,15 +159,18 @@ export class FollowedList {
       }
       return result;
     }
-    const hashes = toItemsMap(result.items);
+    const items = result.ok ? result.items : [];
+    const hashes = toItemsMap(items);
     const { added, updated, removed } = computeDelta(this.#hashes, hashes);
     this.#hashes = hashes;
     const changed_ids = new Set([...added, ...updated]);
-    const changed = result.items.filter(({ id }) => changed_ids.has(id));
+    const changed = items.filter(({ id }) => changed_ids.has(id));
     for (const subscription of this.subscribers) {
       if (!subscription.loaded) {
-        subscription.loaded = true;
-        subscription.push('snapshot', { issues: result.items });
+        if (result.ok) {
+          subscription.loaded = true;
+          subscription.push('snapshot', { issues: items });
+        }
         continue;
       }
       for (const issue of changed) {
