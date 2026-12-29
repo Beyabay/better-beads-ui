@@ -9,6 +9,7 @@ import { createIssueIdRenderer } from '../utils/issue-id-renderer.js';
 import { filterByLabel, normalizeLabelFilter } from '../utils/label-filter.js';
 import { debug } from '../utils/logging.js';
 import { createPriorityBadge } from '../utils/priority-badge.js';
+import { openCustomStatuses, statusLabel } from '../utils/status.js';
 import { showToast } from '../utils/toast.js';
 import { createTypeBadge } from '../utils/type-badge.js';
 
@@ -48,15 +49,28 @@ const BOARD_CLIENT_IDS = [
   'tab:board:blocked',
   'tab:board:status-blocked',
   'tab:board:in-progress',
+  'tab:board:custom',
   'tab:board:closed'
 ];
 
 /**
- * Create the Board view with Blocked, Ready, In progress, Closed.
+ * DOM id of the Board column for a custom status.
+ *
+ * @param {string} status
+ */
+function customColumnId(status) {
+  return `status-col-${status}`;
+}
+
+/**
+ * Create the Board view with Blocked, Ready, In progress, one column per open
+ * custom status (bd's `status.custom`, any category but `done`), and Closed.
+ * Custom statuses are workflow states the workspace defined for itself, so
+ * each gets a lane of its own; a `done` one is finished and joins Closed.
  * Push-only: derives items from per-subscription stores.
  *
  * Sorting rules:
- * - Ready/Blocked/In progress: priority asc, then created_at asc.
+ * - Ready/Blocked/In progress/custom: priority asc, then created_at asc.
  * - Closed: closed_at desc.
  *
  * @param {HTMLElement} mount_element
@@ -88,6 +102,8 @@ export function createBoardView(
   let list_closed = [];
   /** @type {IssueLite[]} */
   let list_closed_raw = [];
+  /** @type {Map<string, IssueLite[]>} */
+  let lists_custom = new Map();
   // Centralized selection helpers
   const selectors = issueStores ? createListSelectors(issueStores) : null;
 
@@ -125,6 +141,14 @@ export function createBoardView(
         ${columnTemplate('Blocked', 'blocked-col', list_blocked)}
         ${columnTemplate('Ready', 'ready-col', list_ready)}
         ${columnTemplate('In Progress', 'in-progress-col', list_in_progress)}
+        ${openCustomStatuses().map((status) =>
+          columnTemplate(
+            statusLabel(status),
+            customColumnId(status),
+            lists_custom.get(status) || [],
+            status
+          )
+        )}
         ${columnTemplate('Closed', 'closed-col', list_closed)}
       </div>
     `;
@@ -134,12 +158,13 @@ export function createBoardView(
    * @param {string} title
    * @param {string} id
    * @param {IssueLite[]} items
+   * @param {string} [status] - The custom status a drop on this column sets.
    */
-  function columnTemplate(title, id, items) {
+  function columnTemplate(title, id, items, status = '') {
     const item_count = Array.isArray(items) ? items.length : 0;
     const count_label = item_count === 1 ? '1 issue' : `${item_count} issues`;
     return html`
-      <section class="board-column" id=${id}>
+      <section class="board-column" id=${id} data-status=${status}>
         <header
           class="board-column__header"
           id=${id + '-header'}
@@ -286,7 +311,7 @@ export function createBoardView(
    * Update issue status via WebSocket transport.
    *
    * @param {string} issue_id
-   * @param {'open'|'in_progress'|'blocked'|'closed'} new_status
+   * @param {string} new_status - A lane's status, or a custom status.
    */
   async function updateIssueStatus(issue_id, new_status) {
     if (!transport) {
@@ -461,7 +486,8 @@ export function createBoardView(
     }
 
     const col_id = col.id;
-    const new_status = COLUMN_STATUS_MAP[col_id];
+    const new_status =
+      COLUMN_STATUS_MAP[col_id] || col.getAttribute('data-status') || '';
     if (!new_status) {
       log('drop on unknown column: %s', col_id);
       return;
@@ -580,14 +606,37 @@ export function createBoardView(
           'closed'
         );
 
-        // Ready excludes items that are in progress
+        // One column per open custom status, split from one subscription.
+        const custom_names = openCustomStatuses();
+        /** @type {Map<string, IssueLite[]>} */
+        const custom = new Map(custom_names.map((name) => [name, []]));
+        for (const it of selectors.selectBoardColumn(
+          'tab:board:custom',
+          'in_progress'
+        )) {
+          custom.get(String(it.status || ''))?.push(it);
+        }
+        for (const items of custom.values()) {
+          items.sort(cmpPriorityThenCreated);
+        }
+
+        // Ready excludes items that are in progress or in a custom column
+        // (bd's `ready` includes custom statuses of its `active` category).
         /** @type {Set<string>} */
         const in_prog_ids = new Set(in_progress.map((i) => i.id));
-        const ready = ready_raw.filter((i) => !in_prog_ids.has(i.id));
+        const ready = ready_raw.filter(
+          (i) => !in_prog_ids.has(i.id) && !custom.has(String(i.status || ''))
+        );
 
         list_ready = filterByLabel(ready, label_filter);
         list_blocked = filterByLabel(blocked, label_filter);
         list_in_progress = filterByLabel(in_progress, label_filter);
+        lists_custom = new Map(
+          [...custom].map(([name, items]) => [
+            name,
+            filterByLabel(items, label_filter)
+          ])
+        );
         list_closed_raw = filterByLabel(closed, label_filter);
       }
       applyClosedFilter();
@@ -596,9 +645,21 @@ export function createBoardView(
       list_ready = [];
       list_blocked = [];
       list_in_progress = [];
+      lists_custom = new Map();
       list_closed = [];
       doRender();
     }
+  }
+
+  // Custom statuses arrived or changed: re-render with their columns.
+  if (store && typeof store.subscribe === 'function') {
+    let custom_statuses = store.getState()?.custom_statuses;
+    store.subscribe((s) => {
+      if (s && s.custom_statuses !== custom_statuses) {
+        custom_statuses = s.custom_statuses;
+        refreshFromStores();
+      }
+    });
   }
 
   // Live updates: recompose on issue store envelopes
@@ -716,6 +777,7 @@ export function createBoardView(
       list_ready = [];
       list_blocked = [];
       list_in_progress = [];
+      lists_custom = new Map();
       list_closed = [];
     }
   };
