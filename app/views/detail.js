@@ -188,20 +188,26 @@ export function createDetailView(
   /** @type {Map<string, string>} */
   const comments_load_errors = new Map();
 
+  /** The issues this page is deleting: they close when the server answers. @type {Set<string>} */
+  const deleting = new Set();
+
   const delete_dialog = createDeleteDialog(performDelete);
 
   /**
    * @param {string} id
    */
   async function performDelete(id) {
+    deleting.add(id);
     try {
       await sendFn('delete-issue', { id });
     } catch (err) {
       log('delete failed: %o', err);
       showToast(errorText(err, 'Failed to delete issue'), 'error');
       return;
+    } finally {
+      deleting.delete(id);
     }
-    if (current?.id === id) {
+    if (current_id === id) {
       current = null;
       current_id = null;
       doRender();
@@ -1245,11 +1251,21 @@ export function createDetailView(
       : emptyState({ title: 'The issue could not be loaded', text: message });
   }
 
-  /** Take the current issue from the store, when it is there. */
+  /**
+   * Take the current issue from the store. A list that arrived without it means
+   * that the issue was deleted.
+   */
   function refreshFromStore() {
+    const list_id = `detail:${current_id}`;
     /** @type {IssueDetail[]} */
-    const issues = issue_stores?.snapshotFor?.(`detail:${current_id}`) || [];
-    current = issues.find((it) => it.id === current_id) || issues[0] || current;
+    const issues = issue_stores?.snapshotFor?.(list_id) || [];
+    const issue = issues.find((it) => it.id === current_id) || issues[0];
+    if (issue) {
+      current = issue;
+    } else if (issue_stores?.getStore?.(list_id)?.hasSnapshot?.()) {
+      current = null;
+      load_error = 'Issue not found';
+    }
   }
 
   const unsubscribe = issue_stores?.subscribe?.(
@@ -1257,6 +1273,7 @@ export function createDetailView(
       if (
         !current_id ||
         saves.count > 0 ||
+        deleting.has(current_id) ||
         (client_id && client_id !== `detail:${current_id}`)
       ) {
         return;

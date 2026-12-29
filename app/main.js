@@ -179,10 +179,11 @@ export function bootstrap(root_element) {
     let list_error_at = -Infinity;
     client.on('list-error', (payload) => {
       const p = /** @type {any} */ (payload);
-      if (
-        !String(p?.id).startsWith('tab:') ||
-        Date.now() - list_error_at < 10_000
-      ) {
+      const list_id = String(p?.id);
+      if (list_id.startsWith('detail:')) {
+        detail?.showError(list_id.slice('detail:'.length), p.error);
+      }
+      if (!list_id.startsWith('tab:') || Date.now() - list_error_at < 10_000) {
         return;
       }
       list_error_at = Date.now();
