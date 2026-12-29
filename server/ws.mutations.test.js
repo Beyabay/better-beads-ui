@@ -624,9 +624,9 @@ describe('ws mutation handlers', () => {
     const mJson = /** @type {import('vitest').Mock} */ (runBdJson);
 
     // Set the active workspace first.
-    const ws_setup = makeStubSocket();
+    const ws = makeStubSocket();
     await handleMessage(
-      /** @type {any} */ (ws_setup),
+      /** @type {any} */ (ws),
       Buffer.from(
         JSON.stringify({
           id: 'sw',
@@ -641,7 +641,6 @@ describe('ws mutation handlers', () => {
       code: 0,
       stdoutJson: { id: 'UI-7', status: 'in_progress' }
     });
-    const ws = makeStubSocket();
     const req = {
       id: 'r-cwd',
       type: 'update-status',
@@ -665,9 +664,9 @@ describe('ws mutation handlers', () => {
     const mJson = /** @type {import('vitest').Mock} */ (runBdJson);
 
     // Set the active workspace first.
-    const ws_setup = makeStubSocket();
+    const ws = makeStubSocket();
     await handleMessage(
-      /** @type {any} */ (ws_setup),
+      /** @type {any} */ (ws),
       Buffer.from(
         JSON.stringify({
           id: 'sw',
@@ -682,7 +681,6 @@ describe('ws mutation handlers', () => {
       code: 0,
       stdoutJson: { id: 'UI-7', issue_type: 'feature' }
     });
-    const ws = makeStubSocket();
     const req = {
       id: 'r-cwd-type',
       type: 'update-type',

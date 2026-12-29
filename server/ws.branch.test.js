@@ -48,9 +48,3 @@ test('list-workspaces names the git branch of each workspace', async () => {
   expect(workspaces).toMatchObject([{ path: workspace, branch: 'redesign' }]);
   expect(current).toMatchObject({ root_dir: workspace, branch: 'redesign' });
 });
-
-test('get-workspace names the git branch', async () => {
-  const current = await request('get-workspace');
-
-  expect(current).toMatchObject({ root_dir: workspace, branch: 'redesign' });
-});

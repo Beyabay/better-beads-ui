@@ -3,8 +3,9 @@
  * @import { RawData, WebSocket } from 'ws'
  * @import { MessageType, RequestEnvelope } from '../app/protocol.js'
  * @import { HandlerResult } from './due.js'
+ * @import { SubscriptionSpec } from './subscriptions.js'
+ * @import { WatchDatabase, Workspace } from './workspaces.js'
  */
-import path from 'node:path';
 import { WebSocketServer } from 'ws';
 import {
   SETTABLE_STATUSES,
@@ -16,7 +17,6 @@ import {
 import { ISSUE_TYPES } from '../app/utils/issue-type.js';
 import { refuseHost, refuseOrigin } from './access.js';
 import { getBdCapabilities, getGitUserName, runBd, runBdJson } from './bd.js';
-import { resolveWorkspaceDatabase } from './db.js';
 import { dueValue, updateDue } from './due.js';
 import { readGitBranch } from './git-branch.js';
 import { jiraPull, jiraPush, jiraStatus } from './jira.js';
@@ -24,8 +24,9 @@ import { fetchListForSubscription } from './list-adapters.js';
 import { debug } from './logging.js';
 import { getAvailableWorkspaces } from './registry-watcher.js';
 import { getCustomStatuses } from './statuses.js';
-import { keyOf, registry } from './subscriptions.js';
+import { keyOf } from './subscriptions.js';
 import { validateSubscribeListPayload } from './validators.js';
+import { Workspaces } from './workspaces.js';
 
 const log = debug('ws');
 
@@ -45,223 +46,127 @@ const WRITE_HANDLERS = new Map([
  * @typedef {Awaited<ReturnType<typeof fetchListForSubscription>>} FetchListResult
  */
 
-/**
- * Short-lived caches for issue detail snapshots and comments. Entries only
- * live between database change events.
- */
-/** @type {Map<string, { items: SubscriptionIssue[] }>} */
-const ISSUE_DETAIL_CACHE = new Map();
-/** @type {Map<string, unknown[]>} */
-const COMMENTS_CACHE = new Map();
 const DETAIL_CACHE_LIMIT = 500;
-let DETAIL_CACHE_GENERATION = 0;
 
 /**
  * Debounced refresh scheduling for active list subscriptions.
  * A trailing window coalesces rapid change bursts into a single refresh run.
  */
-/** @type {ReturnType<typeof setTimeout> | null} */
-let REFRESH_TIMER = null;
 let REFRESH_DEBOUNCE_MS = 75;
 
 /**
- * Mutation refresh window gate. When active, watcher-driven list refresh
- * scheduling is suppressed. The gate resolves either when a watcher event
- * arrives (via scheduleListRefresh) or when a timeout elapses, at which
- * point a single refresh pass over all active list subscriptions is run.
- */
-/**
- * @typedef {Object} MutationGate
- * @property {boolean} resolved
- * @property {(reason: 'watcher'|'timeout') => void} resolve
- * @property {ReturnType<typeof setTimeout>} timer
- */
-/** @type {MutationGate | null} */
-let MUTATION_GATE = null;
-
-/**
- * Start a mutation window gate if not already active. The gate resolves on the
- * next watcher event or after `timeout_ms`, then triggers a single refresh run
- * across all active list subscriptions. Watcher-driven refresh scheduling is
- * suppressed during the window.
+ * Refresh the lists of a workspace once after a mutation: when the watcher
+ * reports the change, or after `timeout_ms`. Until then the watcher starts no
+ * refresh of its own.
  *
- * Fire-and-forget; callers should not await this.
- *
+ * @param {Workspace} workspace
  * @param {number} [timeout_ms]
  */
-function triggerMutationRefreshOnce(timeout_ms = 500) {
-  clearDetailCaches();
-  if (MUTATION_GATE) {
+function triggerMutationRefreshOnce(workspace, timeout_ms = 500) {
+  workspace.clearCaches();
+  if (workspace.mutation_gate) {
     return;
   }
-  /** @type {(r: 'watcher'|'timeout') => void} */
-  let doResolve = () => {};
-  const p = new Promise((resolve) => {
-    doResolve = resolve;
+  /** @type {Promise<void>} */
+  const change = new Promise((resolve) => {
+    workspace.mutation_gate = { resolve };
+    setTimeout(resolve, timeout_ms).unref?.();
   });
-  MUTATION_GATE = {
-    resolved: false,
-    resolve: (reason) => {
-      if (!MUTATION_GATE || MUTATION_GATE.resolved) {
-        return;
-      }
-      MUTATION_GATE.resolved = true;
-      try {
-        doResolve(reason);
-      } catch {
-        // ignore resolve errors
-      }
-    },
-    timer: setTimeout(() => {
-      try {
-        MUTATION_GATE?.resolve('timeout');
-      } catch {
-        // ignore
-      }
-    }, timeout_ms)
-  };
-  MUTATION_GATE.timer.unref?.();
-
-  // After resolution, run a single refresh across active subs and clear gate
-  void p.then(async () => {
-    log('mutation window resolved → refresh active subs');
-    try {
-      await refreshAllActiveListSubscriptions();
-    } catch {
-      // ignore refresh errors
-    } finally {
-      try {
-        if (MUTATION_GATE?.timer) {
-          clearTimeout(MUTATION_GATE.timer);
-        }
-      } catch {
-        // ignore
-      }
-      MUTATION_GATE = null;
-    }
+  void change.then(async () => {
+    await refreshAllActiveListSubscriptions(workspace);
+    workspace.mutation_gate = null;
   });
 }
 
 /**
- * Collect unique active list subscription specs across all connected clients.
+ * Run refresh for every list somebody follows in a workspace.
  *
- * @returns {Array<{ type: string, params?: Record<string,string|number|boolean> }>}
+ * @param {Workspace} workspace
  */
-function collectActiveListSpecs() {
-  /** @type {Array<{ type: string, params?: Record<string,string|number|boolean> }>} */
-  const specs = [];
-  /** @type {Set<string>} */
-  const seen = new Set();
-  const wss = CURRENT_WSS;
-  if (!wss) {
-    return specs;
-  }
-  for (const ws of wss.clients) {
-    if (ws.readyState !== ws.OPEN) {
-      continue;
-    }
-    const s = ensureSubs(/** @type {any} */ (ws));
-    if (!s.list_subs) {
-      continue;
-    }
-    for (const { key, spec } of s.list_subs.values()) {
-      if (!seen.has(key)) {
-        seen.add(key);
-        specs.push(spec);
-      }
-    }
-  }
-  return specs;
-}
-
-/**
- * Run refresh for all active list subscription specs and publish deltas.
- */
-async function refreshAllActiveListSubscriptions() {
-  clearDetailCaches();
-  const specs = collectActiveListSpecs();
-  // Run refreshes concurrently; locking is handled per key in the registry
+async function refreshAllActiveListSubscriptions(workspace) {
+  workspace.clearCaches();
   await Promise.all(
-    specs.map(async (spec) => {
-      try {
-        await refreshAndPublish(spec);
-      } catch {
-        // ignore refresh errors per spec
-      }
-    })
+    workspace.registry
+      .activeSpecs()
+      .map((spec) => refreshAndPublish(workspace, spec))
   );
 }
 
 /**
- * Schedule a coalesced refresh of all active list subscriptions.
+ * Schedule a coalesced refresh of the lists of a workspace.
+ *
+ * @param {Workspace} workspace
  */
-export function scheduleListRefresh() {
-  // Suppress watcher-driven refreshes during an active mutation gate; resolve gate once
-  if (MUTATION_GATE) {
-    try {
-      MUTATION_GATE.resolve('watcher');
-    } catch {
-      // ignore
-    }
+function scheduleListRefresh(workspace) {
+  if (workspace.mutation_gate) {
+    workspace.mutation_gate.resolve();
     return;
   }
-  if (REFRESH_TIMER) {
-    clearTimeout(REFRESH_TIMER);
+  if (workspace.refresh_timer) {
+    clearTimeout(workspace.refresh_timer);
   }
-  REFRESH_TIMER = setTimeout(() => {
-    REFRESH_TIMER = null;
-    // Fire and forget; callers don't await scheduling
-    void refreshAllActiveListSubscriptions();
+  workspace.refresh_timer = setTimeout(() => {
+    workspace.refresh_timer = null;
+    void refreshAllActiveListSubscriptions(workspace);
   }, REFRESH_DEBOUNCE_MS);
-  REFRESH_TIMER.unref?.();
+  workspace.refresh_timer.unref?.();
 }
 
 /**
+ * What one client looks at.
+ *
  * @typedef {{
- *   show_id?: string | null,
- *   list_subs?: Map<string, { key: string, spec: { type: string, params?: Record<string, string | number | boolean> } }>,
- *   list_revisions?: Map<string, number>
- * }} ConnectionSubs
+ *   workspace: Workspace,
+ *   list_subs: Map<string, { key: string, spec: SubscriptionSpec }>,
+ *   list_revisions: Map<string, number>
+ * }} Connection
  */
 
-/** @type {WeakMap<WebSocket, any>} */
-const SUBS = new WeakMap();
+/** @type {WeakMap<WebSocket, Connection>} */
+const CONNECTIONS = new WeakMap();
 
-/** @type {WebSocketServer | null} */
-let CURRENT_WSS = null;
+let WORKSPACES = openWorkspaces(process.cwd());
 
 /**
- * Current workspace configuration.
- *
- * @type {{ root_dir: string, db_path: string } | null}
+ * @param {string} start_dir
+ * @param {WatchDatabase} [watchDb]
  */
-let CURRENT_WORKSPACE = null;
-
-/**
- * Reference to the database watcher for rebinding on workspace change.
- *
- * @type {{ rebind: (opts?: { root_dir?: string }) => void, path: string } | null}
- */
-let DB_WATCHER = null;
-
-/**
- * Clear issue-detail and comments caches whenever the database may have
- * changed. Incrementing the generation prevents stale in-flight reads from
- * repopulating either cache.
- */
-function clearDetailCaches() {
-  ISSUE_DETAIL_CACHE.clear();
-  COMMENTS_CACHE.clear();
-  DETAIL_CACHE_GENERATION += 1;
+function openWorkspaces(start_dir, watchDb = () => ({ close() {} })) {
+  return new Workspaces(start_dir, (workspace) =>
+    watchDb(workspace.root_dir, () => scheduleListRefresh(workspace))
+  );
 }
 
 /**
- * @param {string} issue_id
+ * The state of a connection. A new one is on the start workspace.
+ *
+ * @param {WebSocket} ws
+ * @returns {Connection}
  */
-function issueDetailCacheKey(issue_id) {
-  const root_dir = CURRENT_WORKSPACE?.root_dir || '';
-  const db_path = CURRENT_WORKSPACE?.db_path || '';
-  return `${root_dir}\0${db_path}\0${issue_id}`;
+function connectionOf(ws) {
+  let connection = CONNECTIONS.get(ws);
+  if (!connection) {
+    connection = {
+      workspace: WORKSPACES.get(WORKSPACES.start_dir),
+      list_subs: new Map(),
+      list_revisions: new Map()
+    };
+    connection.workspace.join(ws);
+    CONNECTIONS.set(ws, connection);
+  }
+  return connection;
+}
+
+/**
+ * Drop the lists of a connection and leave its workspace.
+ *
+ * @param {WebSocket} ws
+ * @param {Connection} connection
+ */
+function leaveWorkspace(ws, { workspace, list_subs }) {
+  list_subs.clear();
+  workspace.registry.onDisconnect(ws);
+  workspace.leave(ws);
 }
 
 /**
@@ -280,79 +185,61 @@ function evictOldestCacheEntry(cache, limit) {
 }
 
 /**
- * @param {{ type: string, params?: Record<string, string|number|boolean> }} spec
+ * @param {Workspace} workspace
+ * @param {SubscriptionSpec} spec
  * @param {SubscriptionIssue[]} items
  * @param {number} generation
  */
-function populateIssueDetailCache(spec, items, generation) {
-  if (generation !== DETAIL_CACHE_GENERATION) {
+function populateIssueDetailCache(workspace, spec, items, generation) {
+  if (generation !== workspace.cache_generation) {
     return;
   }
   const issue_id = String(spec.params?.id || '').trim();
   if (issue_id.length === 0) {
     return;
   }
-  ISSUE_DETAIL_CACHE.set(issueDetailCacheKey(issue_id), {
-    items: items.slice()
-  });
-  evictOldestCacheEntry(ISSUE_DETAIL_CACHE, DETAIL_CACHE_LIMIT);
+  workspace.issue_details.set(issue_id, { items: items.slice() });
+  evictOldestCacheEntry(workspace.issue_details, DETAIL_CACHE_LIMIT);
 }
 
 /**
- * @param {{ type: string, params?: Record<string, string|number|boolean> }} spec
+ * @param {Workspace} workspace
+ * @param {SubscriptionSpec} spec
  * @returns {Promise<FetchListResult>}
  */
-async function fetchCachedIssueDetail(spec) {
+async function fetchCachedIssueDetail(workspace, spec) {
   const issue_id = String(spec.params?.id || '').trim();
   if (issue_id.length === 0) {
     return fetchListForSubscription(spec, {
-      cwd: CURRENT_WORKSPACE?.root_dir
+      cwd: workspace.root_dir
     });
   }
-  const cached = ISSUE_DETAIL_CACHE.get(issueDetailCacheKey(issue_id));
+  const cached = workspace.issue_details.get(issue_id);
   if (cached) {
     return { ok: true, items: cached.items.slice() };
   }
-  const generation = DETAIL_CACHE_GENERATION;
+  const generation = workspace.cache_generation;
   const result = await fetchListForSubscription(spec, {
-    cwd: CURRENT_WORKSPACE?.root_dir
+    cwd: workspace.root_dir
   });
   if (result.ok) {
-    populateIssueDetailCache(spec, result.items, generation);
+    populateIssueDetailCache(workspace, spec, result.items, generation);
   }
   return result;
 }
 
 /**
- * @param {{ type: string, params?: Record<string, string|number|boolean> }} spec
+ * @param {Workspace} workspace
+ * @param {SubscriptionSpec} spec
  * @returns {Promise<FetchListResult>}
  */
-function fetchInitialListForSubscription(spec) {
+function fetchInitialListForSubscription(workspace, spec) {
   if (String(spec.type) === 'issue-detail') {
-    return fetchCachedIssueDetail(spec);
+    return fetchCachedIssueDetail(workspace, spec);
   }
   return fetchListForSubscription(spec, {
-    cwd: CURRENT_WORKSPACE?.root_dir
+    cwd: workspace.root_dir
   });
-}
-
-/**
- * Get or initialize the subscription state for a socket.
- *
- * @param {WebSocket} ws
- * @returns {any}
- */
-function ensureSubs(ws) {
-  let s = SUBS.get(ws);
-  if (!s) {
-    s = {
-      show_id: null,
-      list_subs: new Map(),
-      list_revisions: new Map()
-    };
-    SUBS.set(ws, s);
-  }
-  return s;
 }
 
 /**
@@ -366,9 +253,7 @@ function ensureSubs(ws) {
  * @param {string} key
  */
 function nextListRevision(ws, key) {
-  const s = ensureSubs(ws);
-  const m = s.list_revisions || new Map();
-  s.list_revisions = m;
+  const m = connectionOf(ws).list_revisions;
   const prev = m.get(key) || 0;
   const next = prev + 1;
   m.set(key, next);
@@ -463,15 +348,16 @@ function emitSubscriptionDelete(ws, client_id, key, issue_id) {
 /**
  * Tell every subscriber of a list that it could not be refreshed.
  *
+ * @param {Workspace} workspace
  * @param {string} key
  * @param {{ code: string, message: string, details?: unknown }} error
  */
-function emitListError(key, error) {
-  for (const ws of registry.get(key)?.subscribers || []) {
+function emitListError(workspace, key, error) {
+  for (const ws of workspace.registry.get(key)?.subscribers || []) {
     if (ws.readyState !== ws.OPEN) {
       continue;
     }
-    for (const [id, sub] of ensureSubs(ws).list_subs) {
+    for (const [id, sub] of connectionOf(ws).list_subs) {
       if (sub.key === key) {
         ws.send(
           JSON.stringify({
@@ -492,25 +378,27 @@ function emitListError(key, error) {
  * Refresh a subscription spec: fetch via adapter, apply to registry and emit
  * per-subscription full-issue envelopes to subscribers. Serialized per key.
  *
- * @param {{ type: string, params?: Record<string, string|number|boolean> }} spec
+ * @param {Workspace} workspace
+ * @param {SubscriptionSpec} spec
  */
-async function refreshAndPublish(spec) {
+async function refreshAndPublish(workspace, spec) {
+  const { registry } = workspace;
   const key = keyOf(spec);
   await registry.withKeyLock(key, async () => {
     const is_detail = String(spec.type) === 'issue-detail';
-    const detail_cache_generation = DETAIL_CACHE_GENERATION;
+    const detail_cache_generation = workspace.cache_generation;
     const res = await fetchListForSubscription(spec, {
-      cwd: CURRENT_WORKSPACE?.root_dir,
+      cwd: workspace.root_dir,
       priority: is_detail ? 'interactive' : 'background'
     });
     if (!res.ok) {
       log('refresh failed for %s: %s %o', key, res.error.message, res.error);
-      emitListError(key, res.error);
+      emitListError(workspace, key, res.error);
       return;
     }
     const items = applyClosedIssuesFilter(spec, res.items);
     if (is_detail) {
-      populateIssueDetailCache(spec, items, detail_cache_generation);
+      populateIssueDetailCache(workspace, spec, items, detail_cache_generation);
     }
     const prev_size = registry.get(key)?.itemsById.size || 0;
     const delta = registry.applyItems(key, items);
@@ -527,8 +415,7 @@ async function refreshAndPublish(spec) {
     }
     for (const ws of entry.subscribers) {
       if (ws.readyState !== ws.OPEN) continue;
-      const s = ensureSubs(ws);
-      const subs = s.list_subs || new Map();
+      const subs = connectionOf(ws).list_subs;
       /** @type {string[]} */
       const client_ids = [];
       for (const [cid, v] of subs.entries()) {
@@ -582,15 +469,6 @@ function applyClosedIssuesFilter(spec, items) {
   return out;
 }
 
-function currentWorkspaceWithBranch() {
-  return (
-    CURRENT_WORKSPACE && {
-      ...CURRENT_WORKSPACE,
-      branch: readGitBranch(CURRENT_WORKSPACE.root_dir)
-    }
-  );
-}
-
 /**
  * Pull the label names out of `bd label list-all --json`, which reports each
  * label with its count. Returns them sorted and without duplicates.
@@ -622,24 +500,16 @@ export function labelNames(value) {
  * Attach a WebSocket server to an existing HTTP server.
  *
  * @param {Server} http_server
- * @param {{ path?: string, heartbeat_ms?: number, refresh_debounce_ms?: number, root_dir?: string, host?: string, watcher?: { rebind: (opts?: { root_dir?: string }) => void, path: string } }} [options]
- * @returns {{ wss: WebSocketServer, broadcast: (type: MessageType, payload?: unknown) => void, scheduleListRefresh: () => void, setWorkspace: (root_dir: string) => { changed: boolean, workspace: { root_dir: string, db_path: string } } }}
+ * @param {{ path?: string, heartbeat_ms?: number, refresh_debounce_ms?: number, root_dir?: string, host?: string, watchDb?: WatchDatabase }} [options] - Without `watchDb`, only edits made through the server refresh the lists.
+ * @returns {{ wss: WebSocketServer }}
  */
 export function attachWsServer(http_server, options = {}) {
   const ws_path = options.path || '/ws';
 
-  // Initialize workspace state
-  const initial_root = options.root_dir || process.cwd();
-  const initial_db = resolveWorkspaceDatabase({ cwd: initial_root });
-  CURRENT_WORKSPACE = {
-    root_dir: initial_root,
-    db_path: initial_db.path
-  };
-  clearDetailCaches();
-
-  if (options.watcher) {
-    DB_WATCHER = options.watcher;
-  }
+  WORKSPACES = openWorkspaces(
+    options.root_dir || process.cwd(),
+    options.watchDb
+  );
   const heartbeat_ms = options.heartbeat_ms ?? 30000;
   if (typeof options.refresh_debounce_ms === 'number') {
     const n = options.refresh_debounce_ms;
@@ -663,16 +533,12 @@ export function attachWsServer(http_server, options = {}) {
       done(true);
     }
   });
-  CURRENT_WSS = wss;
 
   // Heartbeat: track if client answered the last ping
   wss.on('connection', (ws) => {
     log('client connected');
     // @ts-expect-error add marker property
     ws.isAlive = true;
-
-    // Initialize subscription state for this connection
-    ensureSubs(ws);
 
     ws.on('pong', () => {
       // @ts-expect-error marker
@@ -686,10 +552,9 @@ export function attachWsServer(http_server, options = {}) {
     });
 
     ws.on('close', () => {
-      try {
-        registry.onDisconnect(ws);
-      } catch {
-        // ignore cleanup errors
+      const connection = CONNECTIONS.get(ws);
+      if (connection) {
+        leaveWorkspace(ws, connection);
       }
     });
   });
@@ -713,73 +578,7 @@ export function attachWsServer(http_server, options = {}) {
     clearInterval(interval);
   });
 
-  /**
-   * Broadcast a server-initiated event to all open clients.
-   *
-   * @param {MessageType} type
-   * @param {unknown} [payload]
-   */
-  function broadcast(type, payload) {
-    const msg = JSON.stringify({
-      id: `evt-${Date.now()}`,
-      ok: true,
-      type,
-      payload
-    });
-    for (const ws of wss.clients) {
-      if (ws.readyState === ws.OPEN) {
-        ws.send(msg);
-      }
-    }
-  }
-
-  /**
-   * Change the current workspace and rebind the database watcher.
-   *
-   * @param {string} new_root_dir - Absolute path to the new workspace root.
-   * @returns {{ changed: boolean, workspace: { root_dir: string, db_path: string } }}
-   */
-  function setWorkspace(new_root_dir) {
-    const resolved_root = path.resolve(new_root_dir);
-    const new_db = resolveWorkspaceDatabase({ cwd: resolved_root });
-    const old_path = CURRENT_WORKSPACE?.db_path || '';
-
-    CURRENT_WORKSPACE = {
-      root_dir: resolved_root,
-      db_path: new_db.path
-    };
-
-    const changed = new_db.path !== old_path;
-
-    if (changed) {
-      log('workspace changed: %s → %s', old_path, new_db.path);
-
-      // Rebind the database watcher to the new workspace
-      if (DB_WATCHER) {
-        DB_WATCHER.rebind({ root_dir: resolved_root });
-      }
-
-      // Clear existing registry entries and refresh all subscriptions
-      registry.clear();
-      clearDetailCaches();
-
-      // Broadcast workspace-changed event to all clients
-      broadcast('workspace-changed', CURRENT_WORKSPACE);
-
-      // Schedule refresh of all active list subscriptions
-      scheduleListRefresh();
-    }
-
-    return { changed, workspace: CURRENT_WORKSPACE };
-  }
-
-  return {
-    wss,
-    broadcast,
-    scheduleListRefresh,
-    setWorkspace
-    // v2: list subscription refresh handles updates
-  };
+  return { wss };
 }
 
 /**
@@ -905,11 +704,9 @@ export async function handleMessage(ws, data) {
 
   const req = { ...json, payload: json.payload ?? {} };
 
-  // Pin every bd invocation made during this message to the active workspace.
-  // Without this, runBd/runBdJson fall back to process.cwd() and bd reports
-  // "no beads database found" for any workspace selected via set-workspace.
-  // See mantoni/beads-ui#87.
-  const bd_options = { cwd: CURRENT_WORKSPACE?.root_dir };
+  const connection = connectionOf(ws);
+  const { workspace } = connection;
+  const bd_options = { cwd: workspace.root_dir };
 
   if (hasFlagLikeId(req)) {
     ws.send(
@@ -958,20 +755,17 @@ export async function handleMessage(ws, data) {
     /** @type {FetchListResult | null} */
     let initial = null;
     try {
-      // A workspace switch while the list loads makes it the list of a
-      // workspace no longer selected; load it again for the one selected now,
-      // so a late snapshot never replaces the switched workspace's list.
-      let root_dir = CURRENT_WORKSPACE?.root_dir;
-      initial = await fetchInitialListForSubscription(spec);
-      while (CURRENT_WORKSPACE?.root_dir !== root_dir) {
-        root_dir = CURRENT_WORKSPACE?.root_dir;
-        initial = await fetchInitialListForSubscription(spec);
-      }
+      initial = await fetchInitialListForSubscription(workspace, spec);
     } catch (err) {
       log('subscribe-list snapshot error for %s: %o', key, err);
       const message =
         (err && /** @type {any} */ (err).message) || 'Failed to load list';
       replyWithError('bd_error', String(message), { key });
+      return;
+    }
+
+    if (connection.workspace !== workspace) {
+      ws.send(JSON.stringify(makeOk(req, { id: client_id, superseded: true })));
       return;
     }
 
@@ -987,9 +781,9 @@ export async function handleMessage(ws, data) {
       return;
     }
 
-    const s = ensureSubs(ws);
+    const { registry } = workspace;
     const { key: attached_key } = registry.attach(spec, ws);
-    s.list_subs?.set(client_id, { key: attached_key, spec });
+    connection.list_subs.set(client_id, { key: attached_key, spec });
 
     try {
       await registry.withKeyLock(attached_key, async () => {
@@ -1002,7 +796,7 @@ export async function handleMessage(ws, data) {
       });
     } catch (err) {
       log('subscribe-list snapshot error for %s: %o', attached_key, err);
-      s.list_subs?.delete(client_id);
+      connection.list_subs.delete(client_id);
       try {
         registry.detach(spec, ws);
       } catch {
@@ -1028,16 +822,15 @@ export async function handleMessage(ws, data) {
       );
       return;
     }
-    const s = ensureSubs(ws);
-    const sub = s.list_subs?.get(client_id) || null;
+    const sub = connection.list_subs.get(client_id);
     let removed = false;
     if (sub) {
       try {
-        removed = registry.detach(sub.spec, ws);
+        removed = workspace.registry.detach(sub.spec, ws);
       } catch {
         removed = false;
       }
-      s.list_subs?.delete(client_id);
+      connection.list_subs.delete(client_id);
     }
     ws.send(
       JSON.stringify(
@@ -1060,11 +853,11 @@ export async function handleMessage(ws, data) {
 
   const write = WRITE_HANDLERS.get(req.type);
   if (write) {
-    clearDetailCaches();
+    workspace.clearCaches();
     const result = await write(req.payload, bd_options);
     sendResult(ws, req, result);
     if (result.ok) {
-      triggerMutationRefreshOnce();
+      triggerMutationRefreshOnce(workspace);
     }
     return;
   }
@@ -1094,7 +887,7 @@ export async function handleMessage(ws, data) {
       return;
     }
     // Pass empty string to clear assignee when requested
-    clearDetailCaches();
+    workspace.clearCaches();
     const res = await runBd(['update', id, '--assignee', assignee], bd_options);
     if (res.code !== 0) {
       ws.send(
@@ -1111,7 +904,7 @@ export async function handleMessage(ws, data) {
     }
     ws.send(JSON.stringify(makeOk(req, shown.stdoutJson)));
     try {
-      triggerMutationRefreshOnce();
+      triggerMutationRefreshOnce(workspace);
     } catch {
       // ignore
     }
@@ -1152,7 +945,7 @@ export async function handleMessage(ws, data) {
       );
       return;
     }
-    clearDetailCaches();
+    workspace.clearCaches();
     const res = await runBd(['update', id, '--status', status], bd_options);
     if (res.code !== 0) {
       ws.send(
@@ -1170,7 +963,7 @@ export async function handleMessage(ws, data) {
     ws.send(JSON.stringify(makeOk(req, shown.stdoutJson)));
     // After mutation, refresh active subscriptions once (watcher or timeout)
     try {
-      triggerMutationRefreshOnce();
+      triggerMutationRefreshOnce(workspace);
     } catch {
       // ignore
     }
@@ -1199,7 +992,7 @@ export async function handleMessage(ws, data) {
       );
       return;
     }
-    clearDetailCaches();
+    workspace.clearCaches();
     const res = await runBd(
       ['update', id, '--priority', String(priority)],
       bd_options
@@ -1219,7 +1012,7 @@ export async function handleMessage(ws, data) {
     }
     ws.send(JSON.stringify(makeOk(req, shown.stdoutJson)));
     try {
-      triggerMutationRefreshOnce();
+      triggerMutationRefreshOnce(workspace);
     } catch {
       // ignore
     }
@@ -1248,7 +1041,7 @@ export async function handleMessage(ws, data) {
       );
       return;
     }
-    clearDetailCaches();
+    workspace.clearCaches();
     const res = await runBd(['update', id, '--type', type], bd_options);
     if (res.code !== 0) {
       ws.send(
@@ -1265,7 +1058,7 @@ export async function handleMessage(ws, data) {
     }
     ws.send(JSON.stringify(makeOk(req, shown.stdoutJson)));
     try {
-      triggerMutationRefreshOnce();
+      triggerMutationRefreshOnce(workspace);
     } catch {
       // ignore
     }
@@ -1313,7 +1106,7 @@ export async function handleMessage(ws, data) {
             : field === 'notes'
               ? '--notes'
               : '--design';
-    clearDetailCaches();
+    workspace.clearCaches();
     const res = await runBd(['update', id, flag, value], bd_options);
     if (res.code !== 0) {
       ws.send(
@@ -1330,7 +1123,7 @@ export async function handleMessage(ws, data) {
     }
     ws.send(JSON.stringify(makeOk(req, shown.stdoutJson)));
     try {
-      triggerMutationRefreshOnce();
+      triggerMutationRefreshOnce(workspace);
     } catch {
       // ignore
     }
@@ -1345,7 +1138,7 @@ export async function handleMessage(ws, data) {
       ws.send(JSON.stringify(makeError(req, 'bad_request', parsed.message)));
       return;
     }
-    clearDetailCaches();
+    workspace.clearCaches();
     const res = await runBdJson(parsed.args, bd_options);
     if (res.code !== 0) {
       ws.send(
@@ -1357,7 +1150,7 @@ export async function handleMessage(ws, data) {
     ws.send(JSON.stringify(makeOk(req, { created: true, id })));
     // Refresh active subscriptions once (watcher or timeout)
     try {
-      triggerMutationRefreshOnce();
+      triggerMutationRefreshOnce(workspace);
     } catch {
       // ignore
     }
@@ -1384,7 +1177,7 @@ export async function handleMessage(ws, data) {
       );
       return;
     }
-    clearDetailCaches();
+    workspace.clearCaches();
     const res = await runBd(['dep', 'add', a, b], bd_options);
     if (res.code !== 0) {
       ws.send(
@@ -1402,7 +1195,7 @@ export async function handleMessage(ws, data) {
     }
     ws.send(JSON.stringify(makeOk(req, shown.stdoutJson)));
     try {
-      triggerMutationRefreshOnce();
+      triggerMutationRefreshOnce(workspace);
     } catch {
       // ignore
     }
@@ -1429,7 +1222,7 @@ export async function handleMessage(ws, data) {
       );
       return;
     }
-    clearDetailCaches();
+    workspace.clearCaches();
     const res = await runBd(['dep', 'remove', a, b], bd_options);
     if (res.code !== 0) {
       ws.send(
@@ -1447,7 +1240,7 @@ export async function handleMessage(ws, data) {
     }
     ws.send(JSON.stringify(makeOk(req, shown.stdoutJson)));
     try {
-      triggerMutationRefreshOnce();
+      triggerMutationRefreshOnce(workspace);
     } catch {
       // ignore
     }
@@ -1474,7 +1267,7 @@ export async function handleMessage(ws, data) {
       );
       return;
     }
-    clearDetailCaches();
+    workspace.clearCaches();
     const res = await runBd(
       ['label', 'add', id, '--', label.trim()],
       bd_options
@@ -1494,7 +1287,7 @@ export async function handleMessage(ws, data) {
     }
     ws.send(JSON.stringify(makeOk(req, shown.stdoutJson)));
     try {
-      triggerMutationRefreshOnce();
+      triggerMutationRefreshOnce(workspace);
     } catch {
       // ignore
     }
@@ -1521,7 +1314,7 @@ export async function handleMessage(ws, data) {
       );
       return;
     }
-    clearDetailCaches();
+    workspace.clearCaches();
     const res = await runBd(
       ['label', 'remove', id, '--', label.trim()],
       bd_options
@@ -1541,7 +1334,7 @@ export async function handleMessage(ws, data) {
     }
     ws.send(JSON.stringify(makeOk(req, shown.stdoutJson)));
     try {
-      triggerMutationRefreshOnce();
+      triggerMutationRefreshOnce(workspace);
     } catch {
       // ignore
     }
@@ -1559,13 +1352,12 @@ export async function handleMessage(ws, data) {
       );
       return;
     }
-    const cache_key = issueDetailCacheKey(id);
-    const cached = COMMENTS_CACHE.get(cache_key);
+    const cached = workspace.comments.get(id);
     if (cached !== undefined) {
       ws.send(JSON.stringify(makeOk(req, cached)));
       return;
     }
-    const generation = DETAIL_CACHE_GENERATION;
+    const generation = workspace.cache_generation;
     const res = await runBdJson(['comments', id, '--json'], bd_options);
     if (res.code !== 0) {
       ws.send(
@@ -1574,9 +1366,9 @@ export async function handleMessage(ws, data) {
       return;
     }
     const comments = Array.isArray(res.stdoutJson) ? res.stdoutJson : [];
-    if (generation === DETAIL_CACHE_GENERATION) {
-      COMMENTS_CACHE.set(cache_key, comments.slice());
-      evictOldestCacheEntry(COMMENTS_CACHE, DETAIL_CACHE_LIMIT);
+    if (generation === workspace.cache_generation) {
+      workspace.comments.set(id, comments.slice());
+      evictOldestCacheEntry(workspace.comments, DETAIL_CACHE_LIMIT);
     }
     ws.send(JSON.stringify(makeOk(req, comments)));
     return;
@@ -1603,7 +1395,7 @@ export async function handleMessage(ws, data) {
       return;
     }
 
-    clearDetailCaches();
+    workspace.clearCaches();
 
     const author = await getGitUserName(bd_options);
     const args = ['comments', 'add', id, '--', text.trim()];
@@ -1618,10 +1410,10 @@ export async function handleMessage(ws, data) {
       );
       return;
     }
-    clearDetailCaches();
+    workspace.clearCaches();
 
     // Return updated comments list
-    const generation = DETAIL_CACHE_GENERATION;
+    const generation = workspace.cache_generation;
     const comments = await runBdJson(['comments', id, '--json'], bd_options);
     if (comments.code !== 0) {
       ws.send(
@@ -1634,9 +1426,9 @@ export async function handleMessage(ws, data) {
     const comment_list = Array.isArray(comments.stdoutJson)
       ? comments.stdoutJson
       : [];
-    if (generation === DETAIL_CACHE_GENERATION) {
-      COMMENTS_CACHE.set(issueDetailCacheKey(id), comment_list.slice());
-      evictOldestCacheEntry(COMMENTS_CACHE, DETAIL_CACHE_LIMIT);
+    if (generation === workspace.cache_generation) {
+      workspace.comments.set(id, comment_list.slice());
+      evictOldestCacheEntry(workspace.comments, DETAIL_CACHE_LIMIT);
     }
     ws.send(JSON.stringify(makeOk(req, comment_list)));
     return;
@@ -1653,7 +1445,7 @@ export async function handleMessage(ws, data) {
       );
       return;
     }
-    clearDetailCaches();
+    workspace.clearCaches();
     const res = await runBd(['delete', id, '--force'], bd_options);
     if (res.code !== 0) {
       ws.send(
@@ -1665,7 +1457,7 @@ export async function handleMessage(ws, data) {
     }
     ws.send(JSON.stringify(makeOk(req, { deleted: true, id })));
     try {
-      triggerMutationRefreshOnce();
+      triggerMutationRefreshOnce(workspace);
     } catch {
       // ignore
     }
@@ -1696,7 +1488,11 @@ export async function handleMessage(ws, data) {
       JSON.stringify(
         makeOk(req, {
           workspaces,
-          current: currentWorkspaceWithBranch()
+          current: {
+            root_dir: workspace.root_dir,
+            db_path: workspace.db_path,
+            branch: readGitBranch(workspace.root_dir)
+          }
         })
       )
     );
@@ -1724,13 +1520,6 @@ export async function handleMessage(ws, data) {
     return;
   }
 
-  // get-workspace: returns the current workspace
-  if (req.type === 'get-workspace') {
-    log('get-workspace');
-    ws.send(JSON.stringify(makeOk(req, currentWorkspaceWithBranch())));
-    return;
-  }
-
   // set-workspace: payload { path: string }
   if (req.type === 'set-workspace') {
     log('set-workspace');
@@ -1748,47 +1537,17 @@ export async function handleMessage(ws, data) {
       return;
     }
 
-    // Resolve and validate the path
-    const resolved = path.resolve(workspace_path);
-
-    // Update workspace (this will rebind watcher, clear registry, broadcast change)
-    const new_db = resolveWorkspaceDatabase({ cwd: resolved });
-    const old_path = CURRENT_WORKSPACE?.db_path || '';
-
-    CURRENT_WORKSPACE = {
-      root_dir: resolved,
-      db_path: new_db.path
-    };
-
-    const changed = new_db.path !== old_path;
-
+    const next = WORKSPACES.get(workspace_path);
+    const changed = next !== workspace;
     if (changed) {
-      log(
-        'workspace changed via set-workspace: %s → %s',
-        old_path,
-        new_db.path
-      );
-
-      // Rebind the database watcher
-      if (DB_WATCHER) {
-        DB_WATCHER.rebind({ root_dir: resolved });
-      }
-
-      // Clear existing registry entries
-      registry.clear();
-      clearDetailCaches();
-
-      // Schedule refresh of all active list subscriptions
-      scheduleListRefresh();
+      log('switch from %s to %s', workspace.root_dir, next.root_dir);
+      leaveWorkspace(ws, connection);
+      next.join(ws);
+      connection.workspace = next;
     }
-
+    const { root_dir, db_path } = next;
     ws.send(
-      JSON.stringify(
-        makeOk(req, {
-          changed,
-          workspace: CURRENT_WORKSPACE
-        })
-      )
+      JSON.stringify(makeOk(req, { changed, workspace: { root_dir, db_path } }))
     );
     return;
   }

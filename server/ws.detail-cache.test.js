@@ -1,11 +1,11 @@
 import fs from 'node:fs';
+import { createServer } from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { getGitUserName, runBd, runBdJson } from './bd.js';
 import { fetchListForSubscription } from './list-adapters.js';
-import { registry } from './subscriptions.js';
-import { handleMessage } from './ws.js';
+import { attachWsServer, handleMessage } from './ws.js';
 
 vi.mock('./bd.js', () => ({
   runBd: vi.fn(),
@@ -134,7 +134,7 @@ function detailItems(issue_id) {
 }
 
 beforeEach(() => {
-  registry.clear();
+  attachWsServer(createServer());
   mockedFetch.mockReset();
   mockedRunBd.mockReset();
   mockedRunBdJson.mockReset();
