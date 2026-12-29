@@ -51,6 +51,13 @@ IP addresses and `localhost` are always allowed. If you open the UI under
 another name, for example behind a reverse proxy, add that name to
 `BDUI_ALLOWED_HOSTS`. A proxy that others can reach needs its own login.
 
+## Jira
+
+Configure `jira.url` and `jira.project` with `bd config set`, then give the
+container `JIRA_API_TOKEN`, `JIRA_USERNAME` (for Jira Cloud) and `JIRA_URL`.
+`bd` sends the token only to a URL that you set outside the project, so
+`JIRA_URL` is needed even when `jira.url` is configured.
+
 ## Good to know
 
 - The container runs as user id 1000. If your files belong to another user, add

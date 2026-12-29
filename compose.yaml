@@ -11,5 +11,9 @@ services:
         folder}:/workspace'
     environment:
       BEADS_ACTOR: '${BEADS_ACTOR:-web}'
-      BDUI_ALLOWED_HOSTS: '${BDUI_ALLOWED_HOSTS:-}'
-      BD_DISABLE_METRICS: '${BD_DISABLE_METRICS:-}'
+      # A name without a value is passed on only when it is set.
+      BDUI_ALLOWED_HOSTS:
+      BD_DISABLE_METRICS:
+      JIRA_URL:
+      JIRA_USERNAME:
+      JIRA_API_TOKEN:
