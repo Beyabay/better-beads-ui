@@ -265,23 +265,53 @@ describe('list adapters for subscription types', () => {
     }
   });
 
-  test('closed-issues keeps the issues closed since a moment', async () => {
-    vi.mocked(getCustomStatuses).mockResolvedValue([]);
-    vi.mocked(runBdJson).mockResolvedValue({
-      code: 0,
-      stdoutJson: [
-        { id: 'old', closed_at: '2026-01-01T00:00:00Z' },
-        { id: 'recent', closed_at: '2026-01-03T00:00:00Z' },
-        { id: 'open' }
-      ]
-    });
-
-    const result = await fetchListForSubscription({
+  describe('closed-issues since a moment', () => {
+    const spec = {
       type: 'closed-issues',
       params: { since: Date.parse('2026-01-02T00:00:00Z') }
+    };
+
+    test('lets bd leave out the issues closed before', async () => {
+      const args = mapSubscriptionToBdArgs(spec);
+
+      expect(args).toEqual([
+        'list',
+        '--json',
+        '--tree=false',
+        '--limit',
+        '0',
+        '--status',
+        'closed',
+        '--closed-after',
+        '2026-01-02T00:00:00.000Z'
+      ]);
     });
 
-    expect(result).toMatchObject({ ok: true, items: [{ id: 'recent' }] });
+    test('uses the last update of an issue with a done custom status', async () => {
+      vi.mocked(getCustomStatuses).mockResolvedValue(CUSTOM_STATUSES);
+      vi.mocked(runBdJson).mockResolvedValue({
+        code: 0,
+        stdoutJson: [
+          { id: 'recent', status: 'resolved', updated_at: '2026-01-03' },
+          {
+            id: 'touched-later',
+            status: 'closed',
+            updated_at: '2026-01-03',
+            closed_at: '2026-01-01'
+          }
+        ]
+      });
+
+      const result = await fetchListForSubscription(spec);
+
+      expect(result).toMatchObject({ ok: true, items: [{ id: 'recent' }] });
+      expect(vi.mocked(runBdJson).mock.calls[0][0].slice(5)).toEqual([
+        '--status',
+        'closed,resolved',
+        '--updated-after',
+        '2026-01-02T00:00:00.000Z'
+      ]);
+    });
   });
 
   test('forwards bd scheduling priority', async () => {
