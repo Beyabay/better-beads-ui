@@ -608,4 +608,19 @@ describe('getGitUserName', () => {
     const name = await getGitUserName();
     expect(name).toBe('');
   });
+
+  test('runs the git of the PATH, not one in the project folder', async () => {
+    const name = process.platform === 'win32' ? 'git.exe' : 'git';
+    const tools_dir = make_temp_dir();
+    const project_dir = make_temp_dir();
+    for (const dir of [tools_dir, project_dir]) {
+      fs.writeFileSync(path.join(dir, name), '', { mode: 0o755 });
+    }
+    vi.stubEnv('PATH', tools_dir);
+    mockedSpawn.mockReturnValueOnce(makeFakeProc('Alice', '', 0));
+
+    await getGitUserName({ cwd: project_dir });
+
+    expect(mockedSpawn.mock.calls[0][0]).toBe(path.join(tools_dir, name));
+  });
 });
