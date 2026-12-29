@@ -64,6 +64,8 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm install --global @beads/bd@1.4.2
+      - run: bd --version
+      - run: npx vitest run --project node server/due.bd server/jira.bd
       - run: npm run test:beads
 
   package:
