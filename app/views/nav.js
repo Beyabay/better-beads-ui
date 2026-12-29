@@ -1,71 +1,54 @@
+/**
+ * @import { ViewName } from '../state.js'
+ */
 import { html, render } from 'lit-html';
-import { debug } from '../utils/logging.js';
+import { icon } from '../utils/icons.js';
+
+/** @type {readonly { view: ViewName, label: string, glyph: 'list' | 'board' | 'epics' }[]} */
+const TABS = [
+  { view: 'issues', label: 'Issues', glyph: 'list' },
+  { view: 'board', label: 'Board', glyph: 'board' },
+  { view: 'epics', label: 'Epics', glyph: 'epics' }
+];
 
 /**
- * Render the top navigation with three tabs and handle route changes.
+ * The navigation between the views: tabs in the header, and a bar at the
+ * bottom of the screen on a phone.
  *
  * @param {HTMLElement} mount_element
  * @param {{ getState: () => any, subscribe: (fn: (s: any) => void) => () => void }} store
- * @param {{ gotoView: (v: 'issues'|'epics'|'board') => void }} router
+ * @param {{ gotoView: (v: ViewName) => void }} router
  */
 export function createTopNav(mount_element, store, router) {
-  const log = debug('views:nav');
-  /** @type {(() => void) | null} */
-  let unsubscribe = null;
-
-  /**
-   * @param {'issues'|'epics'|'board'} view
-   * @returns {(ev: MouseEvent) => void}
-   */
-  function onClick(view) {
-    return (ev) => {
-      ev.preventDefault();
-      log('click tab %s', view);
-      router.gotoView(view);
-    };
-  }
-
-  function template() {
-    const s = store.getState();
-    const active = s.view || 'issues';
-    return html`
-      <nav class="header-nav" aria-label="Primary">
-        <a
-          href="#/issues"
-          class="tab ${active === 'issues' ? 'active' : ''}"
-          @click=${onClick('issues')}
-          >Issues</a
-        >
-        <a
-          href="#/epics"
-          class="tab ${active === 'epics' ? 'active' : ''}"
-          @click=${onClick('epics')}
-          >Epics</a
-        >
-        <a
-          href="#/board"
-          class="tab ${active === 'board' ? 'active' : ''}"
-          @click=${onClick('board')}
-          >Board</a
-        >
-      </nav>
-    `;
-  }
-
   function doRender() {
-    render(template(), mount_element);
+    const active = store.getState().view || 'issues';
+    render(
+      html`<nav class="header-nav" aria-label="Views">
+        ${TABS.map(
+          ({ view, label, glyph }) =>
+            html`<a
+              href="#/${view}"
+              class="tab ${view === active ? 'active' : ''}"
+              aria-current=${view === active ? 'page' : 'false'}
+              @click=${(/** @type {MouseEvent} */ ev) => {
+                ev.preventDefault();
+                router.gotoView(view);
+              }}
+              >${icon(glyph)}<span>${label}</span></a
+            >`
+        )}
+      </nav>`,
+      mount_element
+    );
   }
 
   doRender();
-  unsubscribe = store.subscribe(() => doRender());
+  const unsubscribe = store.subscribe(doRender);
 
   return {
     destroy() {
-      if (unsubscribe) {
-        unsubscribe();
-        unsubscribe = null;
-      }
-      render(html``, mount_element);
+      unsubscribe();
+      render(null, mount_element);
     }
   };
 }

@@ -33,11 +33,16 @@ describe('views/nav', () => {
       /** @type {any} */ (store),
       /** @type {any} */ (router)
     );
-    const links = mount.querySelectorAll('a.tab');
-    expect(links.length).toBe(3);
-    links[1].dispatchEvent(new MouseEvent('click', { bubbles: true }));
-    expect(router.gotoView).toHaveBeenCalledWith('epics');
-    links[2].dispatchEvent(new MouseEvent('click', { bubbles: true }));
-    expect(router.gotoView).toHaveBeenCalledWith('board');
+    const links = Array.from(mount.querySelectorAll('a'));
+    expect(links.map((a) => a.textContent?.trim())).toEqual([
+      'Issues',
+      'Board',
+      'Epics'
+    ]);
+
+    links[1].click();
+    expect(router.gotoView).toHaveBeenLastCalledWith('board');
+    links[2].click();
+    expect(router.gotoView).toHaveBeenLastCalledWith('epics');
   });
 });
