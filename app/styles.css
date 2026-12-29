@@ -535,34 +535,6 @@ input[type='radio'] {
   pointer-events: none;
 }
 
-.workspace-picker__label {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.workspace-picker__branch {
-  display: inline-flex;
-  gap: 4px;
-  align-items: center;
-  max-width: 180px;
-  overflow: hidden;
-  color: var(--ink-faint);
-  font-size: 12.5px;
-  font-weight: 450;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.workspace-picker__branch .icon {
-  width: 13px;
-  height: 13px;
-}
-
-.workspace-picker[aria-busy='true'] {
-  opacity: 0.6;
-}
-
 .header-nav {
   display: flex;
   gap: 2px;
