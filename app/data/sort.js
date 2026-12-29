@@ -30,14 +30,23 @@ export function cmpPriorityThenCreated(a, b) {
 }
 
 /**
- * Compare by closed_at desc, then id asc for stability.
+ * When an issue was finished. bd sets no `closed_at` for a custom done status.
+ *
+ * @param {IssueLite} it
+ */
+export function finishedAt(it) {
+  return it.closed_at ?? it.updated_at ?? 0;
+}
+
+/**
+ * Compare by the time of finishing desc, then id asc for stability.
  *
  * @param {IssueLite} a
  * @param {IssueLite} b
  */
 export function cmpClosedDesc(a, b) {
-  const ca = a.closed_at ?? 0;
-  const cb = b.closed_at ?? 0;
+  const ca = finishedAt(a);
+  const cb = finishedAt(b);
   if (ca !== cb) {
     return ca < cb ? 1 : -1;
   }
