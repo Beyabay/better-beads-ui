@@ -454,6 +454,61 @@ summary.select-pill {
 
 /* ---------- Menus ---------- */
 
+/* The list of a select looks like our menus, where the browser can draw it. A
+   phone keeps its own. */
+@media (hover: hover) {
+  @supports (appearance: base-select) {
+    dialog :is(.badge-select, .field select),
+    dialog :is(.badge-select, .field select)::picker(select) {
+      appearance: base-select;
+    }
+
+    dialog select::picker-icon {
+      display: none;
+    }
+
+    dialog select::picker(select) {
+      min-width: 200px;
+      padding: 8px;
+      margin-block: 6px;
+      background: var(--surface);
+      border: 0;
+      border-radius: var(--radius-large);
+      box-shadow: var(--shadow-pop);
+    }
+
+    dialog select:open::picker(select) {
+      animation: rise 0.14s var(--ease);
+    }
+
+    dialog select option {
+      min-height: 40px;
+      padding: 4px 12px;
+      border-radius: var(--radius);
+      font-size: 16px;
+      font-weight: 500;
+    }
+
+    dialog select option:is(:hover, :focus-visible) {
+      background: var(--hover);
+      outline: 0;
+    }
+
+    dialog select option:checked {
+      font-weight: 700;
+    }
+
+    dialog select option:disabled {
+      color: var(--ink-faint);
+    }
+
+    dialog select option::checkmark {
+      order: 1;
+      margin-left: auto;
+    }
+  }
+}
+
 .menu {
   position: relative;
 }
