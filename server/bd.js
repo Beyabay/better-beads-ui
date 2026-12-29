@@ -31,6 +31,8 @@ const READ_COMMANDS = [
 const DATABASE_LOCKED = /holds the exclusive lock/;
 /** The waits before a call on a locked database is repeated. */
 const LOCK_RETRY_MS = [100, 200, 400, 800, 1600];
+/** The exit code reported for a bd that a signal ended before it was done. */
+const BD_STOPPED = 124;
 const BD_NOT_FOUND =
   'bd was not found. Install Beads (https://github.com/gastownhall/beads#-installation), or set the environment variable BD_BIN to the path of bd.';
 
@@ -238,34 +240,30 @@ async function runBdUnlocked(args, options = {}) {
 
     /** @type {ReturnType<typeof setTimeout> | undefined} */
     let timer;
+    let timed_out = false;
     if (options.timeout_ms && options.timeout_ms > 0) {
       timer = setTimeout(() => {
+        timed_out = true;
         child.kill('SIGKILL');
       }, options.timeout_ms);
       timer.unref?.();
     }
 
-    /**
-     * @param {number | string | null} code
-     */
-    const finish = (code) => {
-      if (timer) {
-        clearTimeout(timer);
-      }
-      resolve({
-        code: Number(code || 0),
-        stdout: out_chunks.join(''),
-        // An unknown flag makes bd print its whole usage text after the error.
-        stderr: err_chunks.join('').replace(/^Usage:\n[^]*/m, '')
-      });
-    };
-
     child.on('error', (err) => {
       clearTimeout(timer);
       resolve(startFailure(bd, cwd, err));
     });
-    child.on('close', (code) => {
-      const exit_code = Number(code || 0);
+    child.on('close', (code, signal) => {
+      clearTimeout(timer);
+      // An unknown flag makes bd print its whole usage text after the error.
+      let stderr = err_chunks.join('').replace(/^Usage:\n[^]*/m, '');
+      if (code === null) {
+        const reason = timed_out
+          ? `took longer than ${Number(options.timeout_ms) / 1000} seconds and was stopped`
+          : `was stopped by ${signal}`;
+        stderr = `bd ${reason}.${stderr && `\n${stderr}`}`;
+      }
+      const exit_code = code ?? BD_STOPPED;
       if (exit_code !== 0) {
         // Mirror the logging runBdJson already does so non-JSON callers
         // (mutation handlers) leave a debug trace on failure.
@@ -273,10 +271,10 @@ async function runBdUnlocked(args, options = {}) {
           'bd exited with code %d (args=%o) stderr=%s',
           exit_code,
           final_args,
-          err_chunks.join('')
+          stderr
         );
       }
-      finish(code);
+      resolve({ code: exit_code, stdout: out_chunks.join(''), stderr });
     });
   });
 }
