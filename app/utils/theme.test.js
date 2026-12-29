@@ -15,18 +15,11 @@ function shownTheme() {
   return document.documentElement.getAttribute('data-theme');
 }
 
-function themeSwitch() {
-  return /** @type {HTMLInputElement} */ (
-    document.getElementById('theme-switch')
-  );
-}
-
 describe('utils/theme', () => {
   beforeEach(() => {
     window.localStorage.clear();
     system.matches = false;
     vi.stubGlobal('matchMedia', () => system);
-    document.body.innerHTML = '<input id="theme-switch" type="checkbox" />';
   });
 
   afterEach(() => {
@@ -40,7 +33,6 @@ describe('utils/theme', () => {
     setSystemTheme(true);
 
     expect(shownTheme()).toBe('dark');
-    expect(themeSwitch().checked).toBe(true);
   });
 
   test('keeps a picked theme when the system changes', () => {
@@ -54,10 +46,10 @@ describe('utils/theme', () => {
     expect(shownTheme()).toBe('dark');
   });
 
-  test('picks the theme with the switch, and remembers it', () => {
+  test('remembers the picked theme', () => {
     initTheme();
 
-    themeSwitch().click();
+    toggleTheme();
     expect(shownTheme()).toBe('dark');
     document.documentElement.removeAttribute('data-theme');
     initTheme();
@@ -65,14 +57,13 @@ describe('utils/theme', () => {
     expect(shownTheme()).toBe('dark');
   });
 
-  test('moves the switch along when the theme is toggled elsewhere', () => {
+  test('goes back to the first theme', () => {
     initTheme();
 
     toggleTheme();
-    expect(themeSwitch().checked).toBe(true);
+    expect(shownTheme()).toBe('dark');
     toggleTheme();
 
-    expect(themeSwitch().checked).toBe(false);
     expect(shownTheme()).toBe('light');
   });
 });
