@@ -680,7 +680,9 @@ export function attachWsServer(http_server, options = {}) {
     });
 
     ws.on('message', (data) => {
-      handleMessage(ws, data);
+      handleMessage(ws, data).catch((err) => {
+        console.error('Could not handle a message:', err);
+      });
     });
 
     ws.on('close', () => {
@@ -897,7 +899,7 @@ export async function handleMessage(ws, data) {
     return;
   }
 
-  const req = json;
+  const req = { ...json, payload: json.payload ?? {} };
 
   // Pin every bd invocation made during this message to the active workspace.
   // Without this, runBd/runBdJson fall back to process.cwd() and bd reports
