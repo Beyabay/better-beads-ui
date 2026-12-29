@@ -1,8 +1,9 @@
+import { once } from 'node:events';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, test, vi } from 'vitest';
-import { getRegistryPath } from './registry-watcher.js';
+import { getRegistryPath, watchRegistry } from './registry-watcher.js';
 
 /** @type {string[]} */
 const tmps = [];
@@ -23,6 +24,7 @@ function writeLegacyRegistry(home) {
 
 afterEach(() => {
   vi.restoreAllMocks();
+  vi.unstubAllEnvs();
   for (const d of tmps.splice(0)) {
     try {
       fs.rmSync(d, { recursive: true, force: true });
@@ -30,6 +32,22 @@ afterEach(() => {
       // ignore cleanup errors
     }
   }
+});
+
+describe('watchRegistry', () => {
+  test('closes the watcher when its folder is deleted', async () => {
+    const dir = mkdtemp();
+    vi.stubEnv('BEADS_REGISTRY_DIR', dir);
+    const watch = vi.spyOn(fs, 'watch');
+    const handle = watchRegistry(() => {});
+    const watcher = watch.mock.results[0].value;
+    const closed = once(watcher, 'close');
+
+    fs.rmSync(dir, { recursive: true });
+
+    await expect(closed).resolves.toEqual([]);
+    handle.close();
+  });
 });
 
 describe('getRegistryPath', () => {
