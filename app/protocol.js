@@ -128,23 +128,20 @@ export function parseCustomStatusList(value) {
 export const MESSAGE_TYPES = /** @type {const} */ ([
   // Answered at once, to find dead connections
   'ping',
-  'list-issues',
   'update-status',
   'edit-text',
   'update-priority',
   'update-type',
   'create-issue',
-  'list-ready',
   'dep-add',
   'dep-remove',
-  'epic-status',
   'update-assignee',
   'label-add',
   'label-remove',
   'list-labels',
   'subscribe-list',
   'unsubscribe-list',
-  // vNext per-subscription full-issue push events
+  // Pushes of a followed list
   'snapshot',
   'upsert',
   'delete',
@@ -158,8 +155,6 @@ export const MESSAGE_TYPES = /** @type {const} */ ([
   // Workspace management
   'list-workspaces',
   'set-workspace',
-  'get-workspace',
-  'workspace-changed',
   // bd's configured custom statuses
   'get-statuses',
   // The version of the installed bd
