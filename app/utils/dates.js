@@ -131,3 +131,18 @@ export function toDateInput(value) {
   const pad = (/** @type {number} */ n) => String(n).padStart(2, '0');
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
 }
+
+/**
+ * The start of the day some days ago.
+ *
+ * @param {number} days
+ * @param {Date} [now]
+ * @returns {number}
+ */
+export function daysAgo(days, now = new Date()) {
+  return new Date(
+    now.getFullYear(),
+    now.getMonth(),
+    now.getDate() - days
+  ).getTime();
+}
