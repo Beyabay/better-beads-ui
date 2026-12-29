@@ -1,5 +1,6 @@
 import { spawn } from 'node:child_process';
 import http from 'node:http';
+import path from 'node:path';
 
 /**
  * Compute a platform-specific command to open a URL in the default browser.
@@ -13,8 +14,11 @@ export function computeOpenCommand(url, platform) {
     return { cmd: 'open', args: [url] };
   }
   if (platform === 'win32') {
-    // Use `start` via cmd.exe to open URLs
-    return { cmd: 'cmd', args: ['/c', 'start', '', url] };
+    // Use `start` via cmd.exe to open URLs. Windows looks for a bare name in
+    // the current folder first, which may hold a cmd.exe of somebody else.
+    const system_root = process.env.SystemRoot || 'C:\\Windows';
+    const cmd = path.win32.join(system_root, 'System32', 'cmd.exe');
+    return { cmd, args: ['/c', 'start', '', url] };
   }
   // Assume Linux/other Unix with xdg-open
   return { cmd: 'xdg-open', args: [url] };
