@@ -354,6 +354,77 @@ describe('workspace switch', () => {
     expect(saved).toMatchObject({ label: '', type: ['bug'] });
   });
 
+  /**
+   * The filters that were saved while `/ws/a` was open.
+   *
+   * @param {object} filters
+   */
+  const saveFiltersOfA = (filters) => {
+    window.localStorage.setItem('beads-ui.workspace', '/ws/a');
+    window.localStorage.setItem(
+      'beads-ui.statuses',
+      JSON.stringify([{ name: 'in_review', category: 'active' }])
+    );
+    window.localStorage.setItem('beads-ui.filters', JSON.stringify(filters));
+  };
+  const savedFilters = () =>
+    JSON.parse(window.localStorage.getItem('beads-ui.filters') || '{}');
+
+  test('clears them too when the server is already on the linked workspace', async () => {
+    saveFiltersOfA({
+      label: 'only-in-a',
+      assignee: 'mia',
+      epic: 'A-1',
+      status: ['open', 'in_review'],
+      type: ['bug']
+    });
+
+    start('#/issues?workspace=/ws/b');
+    await flush();
+
+    expect(switches()).toEqual([]);
+    expect(savedFilters()).toMatchObject({
+      label: '',
+      assignee: '',
+      epic: '',
+      status: ['open'],
+      type: ['bug']
+    });
+  });
+
+  test('clears them when the saved workspace is gone', async () => {
+    saveFiltersOfA({ label: 'only-in-a' });
+    window.localStorage.setItem('beads-ui.workspace', '/ws/gone');
+
+    start('#/issues');
+    await flush();
+
+    expect(switches()).toEqual([]);
+    expect(savedFilters()).toMatchObject({ label: '' });
+  });
+
+  test('keeps them when the link names the saved workspace', async () => {
+    saveFiltersOfA({ label: 'only-in-a', status: ['in_review'] });
+
+    start('#/issues?workspace=/ws/a');
+    await flush();
+
+    expect(savedFilters()).toMatchObject({
+      label: 'only-in-a',
+      status: ['in_review']
+    });
+  });
+
+  test('keeps them when no workspace was saved and the server stays on its own', async () => {
+    saveFiltersOfA({ label: 'only-in-b' });
+    window.localStorage.removeItem('beads-ui.workspace');
+
+    start('#/issues?workspace=/ws/b');
+    await flush();
+
+    expect(savedFilters()).toMatchObject({ label: 'only-in-b' });
+  });
+
   test('keeps the workspace of this tab when another tab picked one', async () => {
     window.sessionStorage.setItem('beads-ui.workspace', '/ws/a');
     window.localStorage.setItem('beads-ui.workspace', '/ws/b');
