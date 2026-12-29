@@ -64,9 +64,11 @@ function type(text) {
 
 /**
  * @param {string} key
+ * @param {KeyboardEventInit} [options]
  */
-function press(key) {
+function press(key, options) {
   const ev = new KeyboardEvent('keydown', {
+    ...options,
     key,
     bubbles: true,
     cancelable: true
@@ -192,6 +194,16 @@ describe('views/palette', () => {
 
     expect(create).toHaveBeenCalledTimes(1);
     expect(isOpen()).toBe(false);
+  });
+
+  test('stays open when Enter accepts a word of the keyboard', () => {
+    const { gotoIssue } = setup();
+    type('login');
+
+    press('Enter', { isComposing: true });
+
+    expect(gotoIssue).not.toHaveBeenCalled();
+    expect(isOpen()).toBe(true);
   });
 
   test('says so when nothing fits', () => {

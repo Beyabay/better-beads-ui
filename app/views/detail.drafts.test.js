@@ -302,3 +302,16 @@ describe('the due date', () => {
     expect(named('Due date').value).toBe('2027-03-01');
   });
 });
+
+test('Enter that accepts a word of the keyboard does not save', async () => {
+  const { send } = await openFirst();
+  named('Edit title').click();
+  type('Title', '日本');
+
+  press('Enter', { isComposing: true });
+  press('Escape', { isComposing: true });
+  await settle();
+
+  expect(send.mock.calls.map(([sent]) => sent)).not.toContain('edit-text');
+  expect(named('Title').value).toBe('日本');
+});
