@@ -1,3 +1,4 @@
+import path from 'node:path';
 import { beforeEach, describe, expect, test, vi } from 'vitest';
 import { runBd, runBdJson } from './bd.js';
 import { handleMessage } from './ws.js';
@@ -488,7 +489,9 @@ describe('ws mutation handlers', () => {
 
     expect(mRun).toHaveBeenCalledWith(
       ['update', 'UI-7', '--status', 'in_progress'],
-      expect.objectContaining({ cwd: '/tmp/bdui-ws-test-fixture' })
+      expect.objectContaining({
+        cwd: path.resolve('/tmp/bdui-ws-test-fixture')
+      })
     );
   });
 
@@ -527,11 +530,15 @@ describe('ws mutation handlers', () => {
 
     expect(mRun).toHaveBeenCalledWith(
       ['update', 'UI-7', '--type', 'feature'],
-      expect.objectContaining({ cwd: '/tmp/bdui-ws-test-fixture' })
+      expect.objectContaining({
+        cwd: path.resolve('/tmp/bdui-ws-test-fixture')
+      })
     );
     expect(mJson).toHaveBeenCalledWith(
       ['show', 'UI-7', '--json'],
-      expect.objectContaining({ cwd: '/tmp/bdui-ws-test-fixture' })
+      expect.objectContaining({
+        cwd: path.resolve('/tmp/bdui-ws-test-fixture')
+      })
     );
   });
 });
