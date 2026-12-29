@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 /**
- * Exercise the real UI WebSocket backend against disposable Beads 1.3.1 data.
+ * Exercise the real UI WebSocket backend against disposable data, with
+ * bd 1.3.1 or later.
  * Never accepts a workspace argument: all writes target newly created fixtures.
  */
 import assert from 'node:assert/strict';
@@ -19,17 +20,20 @@ import { watchDb } from '../server/watcher.js';
 import { attachWsServer } from '../server/ws.js';
 
 const bd_bin = process.env.BD_BIN || 'bd';
-const version = execFileSync(bd_bin, ['--version'], { encoding: 'utf8' });
-assert.match(
-  version,
-  /^bd version 1\.3\.1\b/,
-  'Use the pinned bd 1.3.1 binary'
+const version_text = execFileSync(bd_bin, ['--version'], { encoding: 'utf8' });
+const version = /^bd version (\d+\.\d+\.\d+)/.exec(version_text)?.[1] ?? '';
+assert.ok(
+  version.localeCompare('1.3.1', 'en', { numeric: true }) >= 0,
+  `Use bd 1.3.1 or later, not ${version_text}`
 );
 const fixture = mkdtempSync(path.join(os.tmpdir(), 'beads-ui-compat-'));
 const home_dir = path.join(fixture, 'home');
 mkdirSync(home_dir);
 // Isolate registry/config lookup as well as the database and git identity.
 process.env.HOME = home_dir;
+process.env.USERPROFILE = home_dir;
+delete process.env.XDG_DATA_HOME;
+delete process.env.BEADS_REGISTRY_DIR;
 delete process.env.BEADS_DB;
 delete process.env.BEADS_DIR;
 const workspace = path.join(fixture, 'project');
@@ -48,7 +52,7 @@ const timeout = setTimeout(() => {
 }, 300000);
 
 /**
- * Execute the actual pinned CLI, never a mock or shell string.
+ * Execute the actual CLI, never a mock or shell string.
  *
  * @param {string[]} args
  * @param {string} [cwd]
@@ -110,7 +114,7 @@ async function request(type, payload, ok = true) {
 
 /**
  * @param {string} type
- * @param {Record<string, string>} [params]
+ * @param {Record<string, string | boolean>} [params]
  */
 async function readList(type, params = {}) {
   const id = `list-${++next_id}`;
@@ -119,6 +123,22 @@ async function readList(type, params = {}) {
   assert.ok(Array.isArray(issues), `Missing ${type} snapshot`);
   await request('unsubscribe-list', { id });
   return issues;
+}
+
+/**
+ * Wait until the open list hears of a change that bd made outside the UI.
+ *
+ * @param {(issue: any) => boolean} isExpected
+ */
+async function waitForPush(isExpected) {
+  const until = Date.now() + 10000;
+  while (!snapshots.get('external-writer')?.some(isExpected)) {
+    assert.ok(
+      Date.now() < until,
+      'Dolt external-writer changes must refresh the UI'
+    );
+    await delay(50);
+  }
 }
 
 try {
@@ -268,6 +288,30 @@ try {
     type: 'story'
   });
   assert.equal((await readList('all-issues')).length, 1);
+  const epic = await request('create-issue', {
+    title: '-- an epic that starts with a dash',
+    type: 'epic'
+  });
+  const child = await request('create-issue', {
+    title: 'Child',
+    description: '- first item',
+    labels: ['one', 'two, with a comma'],
+    assignee: 'compat-reader',
+    parent: epic.id,
+    due: '2099-01-02'
+  });
+  await request('add-comment', { id: child.id, text: '-- dash' });
+  await request('update-status', { id: child.id, status: 'closed' });
+  assert.deepEqual(await readList('all-issues', { parent: epic.id }), []);
+  const [closed_child] = await readList('all-issues', {
+    parent: epic.id,
+    closed: true
+  });
+  assert.equal(closed_child.id, child.id);
+  assert.equal(closed_child.description, '- first item');
+  assert.deepEqual(closed_child.labels, ['one', 'two, with a comma']);
+  assert.equal(closed_child.assignee, 'compat-reader');
+  assert.ok(closed_child.due_at);
   await request('set-workspace', { path: workspace });
   assert.equal((await readList('all-issues')).length, 9);
 
@@ -276,21 +320,11 @@ try {
     type: 'all-issues'
   });
   bd(['update', id, '--title', 'Externally updated story']);
-  const until = Date.now() + 10000;
-  while (
-    !snapshots
-      .get('external-writer')
-      ?.some((i) => i.id === id && i.title === 'Externally updated story') &&
-    Date.now() < until
-  ) {
-    await delay(50);
-  }
-  assert.ok(
-    snapshots
-      .get('external-writer')
-      ?.some((i) => i.id === id && i.title === 'Externally updated story'),
-    'Dolt external-writer changes must refresh the UI'
+  await waitForPush(
+    (issue) => issue.id === id && issue.title === 'Externally updated story'
   );
+  bd(['dep', 'add', id, dependency]);
+  await waitForPush((issue) => issue.id === id && issue.dependency_count === 1);
   await request('unsubscribe-list', { id: 'external-writer' });
   await request('delete-issue', { id });
   assert.ok(
@@ -299,7 +333,7 @@ try {
     )
   );
   console.log(
-    'Beads 1.3.1 real CLI/Dolt compatibility passed (disposable workspaces only).'
+    `Beads ${version} real CLI/Dolt compatibility passed (disposable workspaces only).`
   );
 } finally {
   clearTimeout(timeout);
