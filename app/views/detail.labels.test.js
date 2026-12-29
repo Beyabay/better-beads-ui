@@ -47,33 +47,32 @@ describe('detail view labels', () => {
     // Initial chip present
     expect(mount.querySelectorAll('.labels .badge').length).toBe(1);
 
-    // Add a label via input + Enter
     const input = /** @type {HTMLInputElement} */ (
       mount.querySelector('.labels input')
     );
     input.value = 'backend';
     input.dispatchEvent(new Event('input', { bubbles: true }));
-    input.dispatchEvent(
-      new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })
+    input.form?.requestSubmit();
+    await vi.waitFor(() =>
+      expect(mount.querySelectorAll('.labels .badge').length).toBe(2)
     );
-    await Promise.resolve();
 
     expect(sendFn).toHaveBeenCalledWith('label-add', {
       id: 'UI-5',
       label: 'backend'
     });
-    expect(mount.querySelectorAll('.labels .badge').length).toBe(2);
 
     // Remove the first label by clicking the × button
     const removeBtn = /** @type {HTMLButtonElement} */ (
       mount.querySelector('.labels .badge button')
     );
     removeBtn.click();
-    await Promise.resolve();
+    await vi.waitFor(() =>
+      expect(mount.querySelectorAll('.labels .badge').length).toBe(1)
+    );
     expect(sendFn).toHaveBeenCalledWith('label-remove', {
       id: 'UI-5',
       label: 'frontend'
     });
-    expect(mount.querySelectorAll('.labels .badge').length).toBe(1);
   });
 });

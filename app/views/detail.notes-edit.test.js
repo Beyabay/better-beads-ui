@@ -1,4 +1,4 @@
-import { describe, expect, test } from 'vitest';
+import { describe, expect, test, vi } from 'vitest';
 import { createDetailView } from './detail.js';
 
 describe('views/detail notes edit', () => {
@@ -45,17 +45,10 @@ describe('views/detail notes edit', () => {
 
     await view.load('UI-117');
 
-    // Placeholder visible when empty
-    const placeholder = mount.querySelector('.notes .muted');
-    expect(placeholder && (placeholder.textContent || '')).toContain(
-      'Add notes'
+    const add_button = Array.from(mount.querySelectorAll('button')).find(
+      (b) => b.textContent?.trim() === 'Notes'
     );
-
-    // Enter edit mode by clicking editable block
-    const editable = /** @type {HTMLDivElement} */ (
-      mount.querySelector('.notes .editable')
-    );
-    editable.click();
+    add_button?.click();
 
     const ta = /** @type {HTMLTextAreaElement} */ (
       mount.querySelector('.notes textarea')
@@ -66,12 +59,12 @@ describe('views/detail notes edit', () => {
     // Save via Ctrl+Enter
     const key = new KeyboardEvent('keydown', { key: 'Enter', ctrlKey: true });
     ta.dispatchEvent(key);
-    await Promise.resolve();
 
     // Back to read mode with markdown rendering
-    const md = /** @type {HTMLDivElement} */ (
-      mount.querySelector('.notes .md')
+    await vi.waitFor(() =>
+      expect(mount.querySelector('.notes .md')?.textContent).toContain(
+        'New notes text'
+      )
     );
-    expect(md && (md.textContent || '')).toContain('New notes text');
   });
 });

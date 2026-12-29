@@ -4,8 +4,45 @@ import { createDetailView } from './detail.js';
 /** @type {(impl: (type: string, payload?: unknown) => Promise<any>) => (type: string, payload?: unknown) => Promise<any>} */
 const mockSend = (impl) => vi.fn(impl);
 
+const held_issue = { id: 'UI-9', title: 'T', status: 'open', priority: 2 };
+
+/** Open an issue whose saves are answered by hand. */
+async function openWithHeldReplies() {
+  document.body.innerHTML = '<div id="mount"></div>';
+  const mount = /** @type {HTMLElement} */ (document.getElementById('mount'));
+  /** @type {{ type: string, resolve: (issue: unknown) => void, reject: (err: Error) => void }[]} */
+  const replies = [];
+  const send = mockSend((type) =>
+    type === 'get-comments'
+      ? Promise.resolve([])
+      : new Promise((resolve, reject) => {
+          replies.push({ type, resolve, reject });
+        })
+  );
+  const view = createDetailView(mount, send, undefined, {
+    snapshotFor: () => [held_issue],
+    subscribe: () => () => {}
+  });
+  await view.load(held_issue.id);
+
+  /** @param {string} label */
+  const field = (label) =>
+    /** @type {HTMLSelectElement} */ (
+      mount.querySelector(`select[aria-label="${label}"]`)
+    );
+  /**
+   * @param {string} label
+   * @param {string} value
+   */
+  const change = (label, value) => {
+    field(label).value = value;
+    field(label).dispatchEvent(new Event('change'));
+  };
+  return { change, field, replies };
+}
+
 describe('views/detail edits', () => {
-  test('updates status via dropdown and disables while pending', async () => {
+  test('updates status via dropdown', async () => {
     document.body.innerHTML =
       '<section class="panel"><div id="mount"></div></section>';
     const mount = /** @type {HTMLElement} */ (document.getElementById('mount'));
@@ -47,17 +84,47 @@ describe('views/detail edits', () => {
 
     // Trigger change
     select.value = 'in_progress';
-    const beforeDisabled = select.disabled;
     select.dispatchEvent(new Event('change'));
-    // After dispatch, the component sets disabled & will re-render upon reply
-    expect(beforeDisabled || select.disabled).toBe(true);
 
-    // After async flow, DOM should reflect updated status
-    await Promise.resolve(); // allow microtasks
+    await vi.waitFor(() => expect(send).toHaveBeenCalledTimes(1));
     const select2 = /** @type {HTMLSelectElement} */ (
       mount.querySelector('select')
     );
     expect(select2.value).toBe('in_progress');
+  });
+
+  test('sends quick changes one after the other and keeps them all', async () => {
+    const { change, field, replies } = await openWithHeldReplies();
+
+    change('Status', 'in_progress');
+    change('Priority', '0');
+    await vi.waitFor(() => expect(replies).toHaveLength(1));
+    expect(replies[0].type).toBe('update-status');
+
+    replies[0].resolve({ ...held_issue, status: 'in_progress' });
+    await vi.waitFor(() => expect(replies).toHaveLength(2));
+    expect(field('Priority').value).toBe('0');
+
+    replies[1].resolve({ ...held_issue, status: 'in_progress', priority: 0 });
+    await vi.waitFor(() => expect(field('Priority').value).toBe('0'));
+    expect(field('Status').value).toBe('in_progress');
+  });
+
+  test('shows the saved status after two quick changes are both refused', async () => {
+    const { change, field, replies } = await openWithHeldReplies();
+
+    change('Status', 'in_progress');
+    change('Status', 'closed');
+    await vi.waitFor(() => expect(replies).toHaveLength(1));
+    replies[0].reject(new Error('refused'));
+    await vi.waitFor(() => expect(replies).toHaveLength(2));
+    replies[1].reject(new Error('refused'));
+    await vi.waitFor(() =>
+      expect(document.querySelectorAll('.toast').length).toBeGreaterThan(0)
+    );
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    expect(field('Status').value).toBe('open');
   });
 
   test('saves title and re-renders from reply', async () => {
@@ -89,28 +156,24 @@ describe('views/detail edits', () => {
     });
     const view = createDetailView(mount, send, undefined, stores2);
     await view.load('UI-8');
-    // Enter edit mode by clicking the span
-    const titleSpan = /** @type {HTMLSpanElement} */ (
-      mount.querySelector('h2 .editable')
-    );
-    titleSpan.click();
-    const titleInput = /** @type {HTMLInputElement} */ (
+    /** @type {HTMLButtonElement} */ (
+      mount.querySelector('[aria-label="Edit title"]')
+    ).click();
+    const title_input = /** @type {HTMLInputElement} */ (
       mount.querySelector('h2 input')
     );
-    const titleSave = /** @type {HTMLButtonElement} */ (
-      mount.querySelector('h2 button')
+    const save_button = /** @type {HTMLButtonElement} */ (
+      mount.querySelector('.detail-title .btn.primary')
     );
-    titleInput.value = 'New Title';
-    titleSave.click();
-    await Promise.resolve();
-    // After save, returns to read mode with updated text
-    const titleSpan2 = /** @type {HTMLSpanElement} */ (
-      mount.querySelector('h2 .editable')
+    title_input.value = 'New Title';
+    save_button.click();
+
+    await vi.waitFor(() =>
+      expect(mount.querySelector('h2')?.textContent?.trim()).toBe('New Title')
     );
-    expect(titleSpan2.textContent).toBe('New Title');
   });
 
-  test('shows toast on description save error and re-enables', async () => {
+  test('shows why a description was not saved, and keeps the text', async () => {
     vi.useFakeTimers();
     document.body.innerHTML =
       '<section class="panel"><div id="mount"></div></section>';
@@ -150,15 +213,16 @@ describe('views/detail edits', () => {
     );
     ta.value = 'New D';
     btn.click();
-    await Promise.resolve();
-    // Toast appears
-    const toast = /** @type {HTMLElement} */ (
-      document.body.querySelector('.toast')
+    await vi.advanceTimersByTimeAsync(0);
+    expect(document.querySelector('.toast')?.textContent).toBe('boom');
+    const area = /** @type {HTMLTextAreaElement} */ (
+      mount.querySelector('.description textarea')
     );
-    expect(toast).not.toBeNull();
-    expect((toast.textContent || '').toLowerCase()).toContain(
-      'failed to save description'
+    const save = /** @type {HTMLButtonElement} */ (
+      mount.querySelector('.editable-actions button')
     );
+    expect(area.value).toBe('New D');
+    expect(save.disabled).toBe(false);
     // Auto-dismiss after a while
     await vi.advanceTimersByTimeAsync(3000);
     vi.useRealTimers();

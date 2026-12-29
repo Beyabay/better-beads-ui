@@ -1,5 +1,5 @@
 import { describe, expect, test, vi } from 'vitest';
-import { createDetailView, formatDateValue } from './detail.js';
+import { createDetailView } from './detail.js';
 
 /** @type {(impl: (type: string, payload?: unknown) => Promise<any>) => (type: string, payload?: unknown) => Promise<any>} */
 const mockSend = (impl) => vi.fn(impl);
@@ -62,34 +62,6 @@ function rowValue(card, label) {
   }
   return null;
 }
-
-describe('formatDateValue', () => {
-  test('formats a numeric epoch-ms timestamp', () => {
-    // 2026-06-15T12:00:00Z — mid-day UTC, day stable across timezones
-    const ms = Date.parse('2026-06-15T12:00:00Z');
-    const out = formatDateValue(ms);
-    expect(out).toContain('2026');
-    expect(out).toContain('Jun');
-    expect(out).toContain('15');
-  });
-
-  test('formats an ISO string', () => {
-    const out = formatDateValue('2026-06-15T12:00:00Z');
-    expect(out).toContain('2026');
-    expect(out).toContain('Jun');
-    expect(out).toContain('15');
-  });
-
-  test('numeric and ISO inputs for the same instant agree', () => {
-    const iso = '2026-06-15T12:00:00Z';
-    expect(formatDateValue(Date.parse(iso))).toBe(formatDateValue(iso));
-  });
-
-  test('returns empty string for missing values', () => {
-    expect(formatDateValue(null)).toBe('');
-    expect(formatDateValue(undefined)).toBe('');
-  });
-});
 
 describe('views/detail Dates card', () => {
   test('Created and Updated always render with formatted dates', async () => {

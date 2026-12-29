@@ -46,7 +46,7 @@ describe('views/detail dependencies', () => {
     ).map((item) => ({
       id: item.querySelector('.dependency-item__id')?.textContent,
       summary: item.querySelector('.dependency-item__summary')?.textContent,
-      status: item.querySelector('.status-badge')?.textContent
+      status: item.querySelector('.status-badge')?.textContent?.trim()
     }));
     expect(linked_items).toEqual([
       { id: 'UI-25', summary: 'Build the API', status: 'Closed' },
@@ -83,7 +83,12 @@ describe('views/detail dependencies', () => {
 
   test('adds Dependencies link and re-renders', async () => {
     const mount = setupDom();
-    let current = { id: 'UI-10', title: 'X', dependencies: [], dependents: [] };
+    const current = {
+      id: 'UI-10',
+      title: 'X',
+      dependencies: [],
+      dependents: []
+    };
     const stores1 = {
       /** @param {string} id */
       snapshotFor(id) {
@@ -93,12 +98,11 @@ describe('views/detail dependencies', () => {
         return () => {};
       }
     };
-    const send = vi.fn(async (type) => {
-      if (type === 'dep-add') {
-        return current;
-      }
-      throw new Error('Unexpected');
-    });
+    const send = vi.fn(
+      /** @type {(type: string, payload?: unknown) => Promise<unknown>} */ (
+        async (type) => (type === 'get-comments' ? [] : current)
+      )
+    );
     const view = createDetailView(mount, send, undefined, stores1);
     await view.load('UI-10');
 
@@ -106,15 +110,19 @@ describe('views/detail dependencies', () => {
     expect(input).toBeTruthy();
     const el = /** @type {HTMLInputElement} */ (input);
     el.value = 'UI-2';
-    const addBtn = el.nextElementSibling;
-    addBtn?.dispatchEvent(new window.Event('click'));
+    const add_button = /** @type {HTMLButtonElement} */ (
+      el.form?.querySelector('button')
+    );
+    add_button.click();
 
     // Next tick
     await Promise.resolve();
 
-    // Should have called dep-add
-    const calls = send.mock.calls.map((c) => c[0]);
-    expect(calls.includes('dep-add')).toBe(true);
+    expect(send).toHaveBeenCalledWith('dep-add', {
+      a: 'UI-10',
+      b: 'UI-2',
+      view_id: 'UI-10'
+    });
   });
 
   test('removes Blocks link', async () => {
@@ -180,8 +188,10 @@ describe('views/detail dependencies', () => {
     const input = mount.querySelector('[data-testid="add-dependency"]');
     const el = /** @type {HTMLInputElement} */ (input);
     el.value = 'UI-9';
-    const addBtn = el.nextElementSibling;
-    addBtn?.dispatchEvent(new window.Event('click'));
+    const add_button = /** @type {HTMLButtonElement} */ (
+      el.form?.querySelector('button')
+    );
+    add_button.click();
 
     await Promise.resolve();
     // send should not be called with dep-add

@@ -1,8 +1,8 @@
-import { describe, expect, test } from 'vitest';
+import { describe, expect, test, vi } from 'vitest';
 import { createDetailView } from './detail.js';
 
-describe('views/detail acceptance placeholder', () => {
-  test('shows placeholder and allows entering edit mode when empty', async () => {
+describe('views/detail empty acceptance criteria', () => {
+  test('offers a button that starts them', async () => {
     document.body.innerHTML =
       '<section class="panel"><div id="mount"></div></section>';
     const mount = /** @type {HTMLElement} */ (document.getElementById('mount'));
@@ -46,15 +46,11 @@ describe('views/detail acceptance placeholder', () => {
 
     // Heading should be omitted when empty
     expect(mount.querySelector('.acceptance .props-card__title')).toBeNull();
-    // Placeholder is visible
-    const ph = mount.querySelector('.acceptance .muted');
-    expect(ph && (ph.textContent || '')).toContain('Add acceptance criteria');
 
-    // Click to enter edit mode
-    const editable = /** @type {HTMLDivElement} */ (
-      mount.querySelector('.acceptance .editable')
+    const add_button = Array.from(mount.querySelectorAll('button')).find(
+      (b) => b.textContent?.trim() === 'Acceptance criteria'
     );
-    editable.click();
+    add_button?.click();
     const ta = /** @type {HTMLTextAreaElement} */ (
       mount.querySelector('.acceptance textarea')
     );
@@ -64,12 +60,12 @@ describe('views/detail acceptance placeholder', () => {
     // Save via Cmd/Ctrl+Enter
     const key = new KeyboardEvent('keydown', { key: 'Enter', metaKey: true });
     ta.dispatchEvent(key);
-    await Promise.resolve();
 
     // Back to read mode, content rendered
-    const md = /** @type {HTMLDivElement} */ (
-      mount.querySelector('.acceptance .md')
+    await vi.waitFor(() =>
+      expect(mount.querySelector('.acceptance .md')?.textContent).toContain(
+        'Step 1'
+      )
     );
-    expect(md && (md.textContent || '')).toContain('Step 1');
   });
 });

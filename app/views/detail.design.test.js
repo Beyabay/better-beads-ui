@@ -15,7 +15,7 @@ describe('detail view design section', () => {
       id: 'UI-116',
       title: 'Ordering test',
       description: 'Some description',
-      design: '',
+      design: 'Some design',
       notes: 'Some notes',
       acceptance_criteria: '- a' // also supports fallback field
     };
@@ -31,42 +31,18 @@ describe('detail view design section', () => {
     const view = createDetailView(mount, async () => ({}), undefined, storesA);
     await view.load('UI-116');
 
-    const main = /** @type {HTMLElement} */ (
-      mount.querySelector('.detail-main')
+    const headings = Array.from(mount.querySelectorAll('.detail-main h3')).map(
+      (el) => el.textContent?.trim()
     );
-    expect(main).toBeTruthy();
-    const children = Array.from(main.children).filter(
-      (el) => !el.classList.contains('detail-title')
-    );
-    const names = children.map((el) => {
-      if (el.classList.contains('design')) {
-        return 'design';
-      }
-      if (el.classList.contains('notes')) {
-        return 'notes';
-      }
-      if (el.classList.contains('acceptance')) {
-        return 'acceptance';
-      }
-      if (el.classList.contains('related-issues')) {
-        return 'related-issues';
-      }
-      if (el.classList.contains('comments')) {
-        return 'comments';
-      }
-      return 'description';
-    });
-    expect(names).toEqual([
-      'description',
-      'design',
-      'notes',
-      'acceptance',
-      'related-issues',
-      'comments'
+    expect(headings).toEqual([
+      'Description',
+      'Acceptance criteria',
+      'Design',
+      'Notes',
+      'Waits for',
+      'Blocks',
+      'Comments'
     ]);
-    // Heading text for acceptance should be updated
-    const accTitle = mount.querySelector('.acceptance .props-card__title');
-    expect(accTitle && accTitle.textContent).toBe('Acceptance Criteria');
   });
 
   test('editing Design updates field and persists after reload', async () => {

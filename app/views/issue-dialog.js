@@ -1,164 +1,173 @@
-// Lightweight wrapper around the native <dialog> for issue details
-import { createIssueIdRenderer } from '../utils/issue-id-renderer.js';
-
-// Provides: open(id), close(), getMount()
-// Ensures accessibility, backdrop click to close, and Esc handling.
-
-/**
- * @typedef {{ getState: () => { selected_id: string|null } }} Store
- */
+import { html, render } from 'lit-html';
+import { closeDialog, closeOnBackdrop, openDialog } from '../utils/dialog.js';
+import { icon } from '../utils/icons.js';
+import { copyText, issueId } from '../utils/issue-id.js';
+import { showToast } from '../utils/toast.js';
 
 /**
- * Create and manage the Issue Details dialog.
+ * The panel that shows one issue: a sheet at the side of the list, and the
+ * whole screen on a phone.
  *
  * @param {HTMLElement} mount_element - Container to attach the <dialog> to (e.g., #detail-panel)
- * @param {Store} store - Read-only access to app state
- * @param {() => void} onClose - Called when dialog requests close (backdrop/esc/button)
- * @returns {{ open: (id: string) => void, close: () => void, getMount: () => HTMLElement }}
+ * @param {{
+ *   onClose: () => void,
+ *   onStep?: (step: 1 | -1) => void,
+ *   canStep?: (step: 1 | -1) => boolean,
+ *   linkFor?: (id: string) => string
+ * }} options - `onStep` goes to the next or the previous issue of the list
+ *   behind the panel.
+ * @returns {{ open: (id: string) => void, close: () => void, refresh: () => void, getMount: () => HTMLElement }}
  */
-export function createIssueDialog(mount_element, store, onClose) {
+export function createIssueDialog(
+  mount_element,
+  {
+    onClose,
+    onStep = () => {},
+    canStep = () => false,
+    linkFor = () => window.location.href
+  }
+) {
   const dialog = document.createElement('dialog');
   dialog.id = 'issue-dialog';
-  dialog.setAttribute('role', 'dialog');
-  dialog.setAttribute('aria-modal', 'true');
-
-  // Shell: header (id + close) + body mount
+  dialog.setAttribute('aria-labelledby', 'issue-dialog-title');
   dialog.innerHTML = `
-    <div class="issue-dialog__container" part="container">
-      <header class="issue-dialog__header">
-        <div class="issue-dialog__title">
-          <span class="mono" id="issue-dialog-title"></span>
-        </div>
-        <button type="button" class="issue-dialog__close" aria-label="Close">×</button>
-      </header>
-      <div class="issue-dialog__body" id="issue-dialog-body"></div>
+    <div class="issue-dialog__container">
+      <header class="issue-dialog__header"></header>
+      <div class="issue-dialog__body" id="issue-dialog-body" tabindex="-1"></div>
     </div>
   `;
-
   mount_element.appendChild(dialog);
 
-  const body_mount = /** @type {HTMLElement} */ (
+  const header = /** @type {HTMLElement} */ (
+    dialog.querySelector('.issue-dialog__header')
+  );
+  const body = /** @type {HTMLElement} */ (
     dialog.querySelector('#issue-dialog-body')
   );
-  const title_el = /** @type {HTMLElement} */ (
-    dialog.querySelector('#issue-dialog-title')
-  );
-  const btn_close = /** @type {HTMLButtonElement} */ (
-    dialog.querySelector('.issue-dialog__close')
-  );
-
-  /**
-   * @param {string} id
-   */
-  function setTitle(id) {
-    // Use copyable ID renderer but keep visible text as raw id for tests/clarity
-    title_el.replaceChildren();
-    title_el.appendChild(createIssueIdRenderer(id));
-  }
-
-  // Backdrop click: when clicking the dialog itself (outside container), close
-  dialog.addEventListener('mousedown', (ev) => {
-    if (ev.target === dialog) {
-      ev.preventDefault();
-      requestClose();
-    }
-  });
-  // Esc key produces a cancel event on <dialog>
-  dialog.addEventListener('cancel', (ev) => {
-    ev.preventDefault();
-    requestClose();
-  });
-  // Close button
-  btn_close.addEventListener('click', () => requestClose());
-
   /** @type {HTMLElement | null} */
   let last_focus = null;
-
-  function requestClose() {
-    try {
-      if (typeof dialog.close === 'function') {
-        dialog.close();
-      } else {
-        dialog.removeAttribute('open');
-      }
-    } catch {
-      dialog.removeAttribute('open');
-    }
-    try {
-      onClose();
-    } catch {
-      // ignore consumer errors
-    }
-    // Restore focus to the element that had focus before opening
-    restoreFocus();
-  }
+  let open_id = '';
 
   /**
    * @param {string} id
    */
-  function open(id) {
-    // Capture currently focused element to restore after closing
-    try {
-      const ae = document.activeElement;
-      if (ae && ae instanceof HTMLElement) {
-        last_focus = ae;
-      } else {
-        last_focus = null;
-      }
-    } catch {
-      last_focus = null;
-    }
-    setTitle(id);
-    try {
-      if ('showModal' in dialog && typeof dialog.showModal === 'function') {
-        dialog.showModal();
-      } else {
-        dialog.setAttribute('open', '');
-      }
-      // Focus the dialog container for keyboard users
-      setTimeout(() => {
-        try {
-          btn_close.focus();
-        } catch {
-          // ignore
-        }
-      }, 0);
-    } catch {
-      // Fallback for environments without <dialog>
-      dialog.setAttribute('open', '');
+  function headerTemplate(id) {
+    return html`
+      <span class="issue-dialog__title" id="issue-dialog-title"
+        >${issueId(id)}</span
+      >
+      <span class="issue-dialog__actions">
+        <button
+          type="button"
+          class="icon-button"
+          title="Previous issue (K)"
+          aria-label="Previous issue"
+          ?disabled=${!canStep(-1)}
+          @click=${() => onStep(-1)}
+        >
+          ${icon('chevron_up')}
+        </button>
+        <button
+          type="button"
+          class="icon-button"
+          title="Next issue (J)"
+          aria-label="Next issue"
+          ?disabled=${!canStep(1)}
+          @click=${() => onStep(1)}
+        >
+          ${icon('chevron_down')}
+        </button>
+        <button
+          type="button"
+          class="icon-button"
+          title="Copy link"
+          aria-label="Copy link"
+          @click=${(/** @type {Event} */ ev) =>
+            onCopyLink(/** @type {HTMLElement} */ (ev.currentTarget), id)}
+        >
+          ${icon('link')}
+        </button>
+        <button
+          type="button"
+          class="icon-button issue-dialog__close"
+          title="Close (Esc)"
+          aria-label="Close"
+          @click=${requestClose}
+        >
+          ${icon('close')}
+        </button>
+      </span>
+    `;
+  }
+
+  /**
+   * @param {HTMLElement} button
+   * @param {string} id
+   */
+  async function onCopyLink(button, id) {
+    if (await copyText(linkFor(id), button)) {
+      showToast('Link copied', 'success', 1500);
+    } else {
+      showToast('The browser did not allow copying', 'error');
     }
   }
 
   function close() {
-    try {
-      if (typeof dialog.close === 'function') {
-        dialog.close();
-      } else {
-        dialog.removeAttribute('open');
-      }
-    } catch {
-      dialog.removeAttribute('open');
+    closeDialog(dialog);
+    if (last_focus?.isConnected) {
+      last_focus.focus();
     }
-    restoreFocus();
+    last_focus = null;
   }
 
-  function restoreFocus() {
-    try {
-      if (last_focus && document.contains(last_focus)) {
-        last_focus.focus();
-      }
-    } catch {
-      // ignore focus errors
-    } finally {
-      last_focus = null;
-    }
+  function requestClose() {
+    close();
+    onClose();
   }
+
+  closeOnBackdrop(dialog, requestClose);
+  dialog.addEventListener('cancel', (ev) => {
+    ev.preventDefault();
+    requestClose();
+  });
+  dialog.addEventListener('keydown', (ev) => {
+    const target = /** @type {HTMLElement} */ (ev.target);
+    if (
+      ev.ctrlKey ||
+      ev.metaKey ||
+      ev.altKey ||
+      target.closest('input, textarea, select')
+    ) {
+      return;
+    }
+    const step = ev.key === 'j' ? 1 : ev.key === 'k' ? -1 : null;
+    if (step && canStep(step)) {
+      ev.preventDefault();
+      onStep(step);
+    }
+  });
 
   return {
-    open,
+    open(id) {
+      const active = document.activeElement;
+      if (!dialog.open && active instanceof HTMLElement) {
+        last_focus = active;
+      }
+      open_id = id;
+      render(headerTemplate(id), header);
+      openDialog(dialog);
+      body.scrollTop = 0;
+      body.focus({ preventScroll: true });
+    },
     close,
+    /** Look again whether there is a previous and a next issue. */
+    refresh() {
+      if (dialog.open) {
+        render(headerTemplate(open_id), header);
+      }
+    },
     getMount() {
-      return body_mount;
+      return body;
     }
   };
 }

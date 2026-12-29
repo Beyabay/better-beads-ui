@@ -25,8 +25,7 @@ describe('issue-dialog focus restoration', () => {
     card_btn.focus();
     expect(document.activeElement).toBe(card_btn);
 
-    const store = { getState: () => ({ selected_id: null }) };
-    const dlg = createIssueDialog(mount, /** @type {any} */ (store), () => {});
+    const dlg = createIssueDialog(mount, { onClose: () => {} });
     dlg.open('UI-1');
 
     // Simulate closing the dialog

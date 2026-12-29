@@ -99,9 +99,10 @@ describe('views/detail', () => {
     };
     const view = createDetailView(mount, async () => ({}), undefined, stores);
     await view.load('UI-50');
-    const badge = mount.querySelector('.props-card .type-badge');
-    expect(badge).toBeTruthy();
-    expect(badge && badge.textContent).toBe('Feature');
+    const select = /** @type {HTMLSelectElement} */ (
+      mount.querySelector('.properties select[aria-label="Type"]')
+    );
+    expect(select.selectedOptions[0].textContent?.trim()).toBe('Feature');
   });
 
   test('inline editing toggles for title and description', async () => {
@@ -169,14 +170,12 @@ describe('views/detail', () => {
     area.value = 'Changed';
     const key = new KeyboardEvent('keydown', { key: 'Enter', ctrlKey: true });
     area.dispatchEvent(key);
-    // After save, returns to read mode (allow microtask flush)
-    await Promise.resolve();
-    // Only the comment input textarea should remain, no description textarea
-    expect(
-      /** @type {HTMLTextAreaElement|null} */ (
-        mount.querySelector('.description textarea')
+    // After save, returns to read mode with the new text
+    await vi.waitFor(() =>
+      expect(mount.querySelector('.description .md')?.textContent).toContain(
+        'Changed'
       )
-    ).toBeNull();
+    );
   });
 
   test('shows placeholder when not found or bad payload', async () => {
@@ -197,9 +196,7 @@ describe('views/detail', () => {
     expect((mount.textContent || '').toLowerCase()).toContain('loading');
 
     view.clear();
-    expect((mount.textContent || '').toLowerCase()).toContain(
-      'select an issue'
-    );
+    expect(mount.textContent).toContain('No issue selected');
   });
 
   test('renders comments section with author and timestamp', async () => {
@@ -442,10 +439,10 @@ describe('views/detail', () => {
 
     const props = mount.querySelectorAll('.props-card .prop');
     const closeReasonProp = Array.from(props).find(
-      (p) => p.querySelector('.label')?.textContent === 'Close Reason'
+      (p) => p.querySelector('.label')?.textContent === 'Close reason'
     );
     expect(closeReasonProp).toBeTruthy();
-    expect(closeReasonProp?.querySelector('.value')?.textContent).toBe(
+    expect(closeReasonProp?.querySelector('.value')?.textContent?.trim()).toBe(
       'Duplicate of UI-55'
     );
   });
@@ -475,7 +472,7 @@ describe('views/detail', () => {
 
     const props = mount.querySelectorAll('.props-card .prop');
     const closeReasonProp = Array.from(props).find(
-      (p) => p.querySelector('.label')?.textContent === 'Close Reason'
+      (p) => p.querySelector('.label')?.textContent === 'Close reason'
     );
     expect(closeReasonProp).toBeUndefined();
   });
@@ -506,8 +503,7 @@ describe('views/detail', () => {
       await view.load('UI-99');
 
       const deleteBtn = mount.querySelector('.delete-issue-btn');
-      expect(deleteBtn).toBeTruthy();
-      expect(deleteBtn?.getAttribute('title')).toBe('Delete issue');
+      expect(deleteBtn?.textContent?.trim()).toBe('Delete issue');
     });
 
     test('clicking delete button opens confirmation dialog', async () => {
@@ -593,46 +589,6 @@ describe('views/detail', () => {
       );
       expect(dialog.querySelector('.delete-confirm__message img')).toBeNull();
       expect(dialog.textContent).toContain(malicious_title);
-    });
-
-    test('binds the native cancel handler once across repeated opens', async () => {
-      document.body.innerHTML =
-        '<section class="panel"><div id="mount"></div></section>';
-      const mount = /** @type {HTMLElement} */ (
-        document.getElementById('mount')
-      );
-      const issue = {
-        id: 'UI-100-CANCEL',
-        title: 'Repeated cancel',
-        dependencies: [],
-        dependents: []
-      };
-      const stores = {
-        /** @param {string} id */
-        snapshotFor(id) {
-          return id === 'detail:UI-100-CANCEL' ? [issue] : [];
-        },
-        subscribe() {
-          return () => {};
-        }
-      };
-      const view = createDetailView(mount, async () => ({}), undefined, stores);
-      await view.load('UI-100-CANCEL');
-      const delete_button = /** @type {HTMLButtonElement} */ (
-        mount.querySelector('.delete-issue-btn')
-      );
-      delete_button.click();
-      const dialog = /** @type {HTMLDialogElement} */ (
-        document.getElementById('delete-confirm-dialog')
-      );
-      const close = vi.fn(() => dialog.removeAttribute('open'));
-      dialog.close = close;
-
-      dialog.dispatchEvent(new Event('cancel', { cancelable: true }));
-      delete_button.click();
-      dialog.dispatchEvent(new Event('cancel', { cancelable: true }));
-
-      expect(close).toHaveBeenCalledTimes(2);
     });
 
     test('cancel button closes dialog without deleting', async () => {

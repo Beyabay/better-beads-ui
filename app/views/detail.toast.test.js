@@ -5,7 +5,7 @@ import { createDetailView } from './detail.js';
 const mockSend = (impl) => vi.fn(impl);
 
 describe('views/detail toast', () => {
-  test('applies fixed positioning to toast', async () => {
+  test('shows why a change was not saved', async () => {
     vi.useFakeTimers();
     document.body.innerHTML =
       '<section class="panel"><div id="mount"></div></section>';
@@ -37,14 +37,13 @@ describe('views/detail toast', () => {
     prio.value = '3';
     prio.dispatchEvent(new Event('change'));
 
-    await Promise.resolve();
+    await vi.advanceTimersByTimeAsync(0);
 
     const toast = /** @type {HTMLDivElement} */ (
       document.body.querySelector('.toast')
     );
-    expect(toast).not.toBeNull();
-    expect(toast.style.position).toBe('fixed');
-    expect(toast.style.zIndex).toBe('1000');
+    expect(toast.textContent).toBe('boom');
+    expect(toast.getAttribute('role')).toBe('alert');
 
     await vi.advanceTimersByTimeAsync(3000);
     vi.useRealTimers();

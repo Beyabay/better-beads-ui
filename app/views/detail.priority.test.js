@@ -85,10 +85,9 @@ describe('views/detail priority edit', () => {
     prio.value = '3';
     prio.dispatchEvent(new Event('change'));
 
-    await Promise.resolve();
-
-    const toast = document.body.querySelector('.toast');
-    expect(toast).toBeTruthy();
+    await vi.waitFor(() =>
+      expect(document.body.querySelector('.toast')).toBeTruthy()
+    );
     // Should restore previous value
     const prio2 = /** @type {HTMLSelectElement} */ (
       mount.querySelector('select.badge--priority')
