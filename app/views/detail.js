@@ -300,6 +300,10 @@ export function createDetailView(
       return false;
     } finally {
       queue.count--;
+      // Pushes wait during a save. An issue that is gone gets no later one.
+      if (queue === saves && queue.count === 0 && isGone()) {
+        refreshFromStore();
+      }
       doRender();
     }
   }
@@ -1253,6 +1257,12 @@ export function createDetailView(
       : emptyState({ title: 'The issue could not be loaded', text: message });
   }
 
+  /** Whether the server says that there is no such issue. */
+  function isGone() {
+    const store = issue_stores?.getStore?.(`detail:${current_id}`);
+    return Boolean(store?.hasSnapshot?.()) && store.snapshot().length === 0;
+  }
+
   /**
    * Take the current issue from the store. A list that arrived without it means
    * that the issue was deleted.
@@ -1264,7 +1274,7 @@ export function createDetailView(
     const issue = issues.find((it) => it.id === current_id) || issues[0];
     if (issue) {
       current = issue;
-    } else if (issue_stores?.getStore?.(list_id)?.hasSnapshot?.()) {
+    } else if (isGone()) {
       current = null;
       load_error = 'Issue not found';
     }
