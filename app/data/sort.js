@@ -4,11 +4,7 @@
  */
 
 /**
- * @import { Status } from '../protocol.js'
- */
-
-/**
- * @typedef {{ id: string, title?: string, status?: Status, priority?: number, issue_type?: string, created_at?: number, updated_at?: number, closed_at?: number }} IssueLite
+ * @typedef {{ id: string, title?: string, status?: string, priority?: number, issue_type?: string, created_at?: number, updated_at?: number, closed_at?: number }} IssueLite
  */
 
 /**
@@ -53,7 +49,7 @@ export function cmpClosedDesc(a, b) {
 /**
  * Columns of the Issues list a person can sort by.
  *
- * @typedef {'id' | 'type' | 'title' | 'status' | 'assignee' | 'priority' | 'deps'} SortColumn
+ * @typedef {'id' | 'type' | 'title' | 'status' | 'assignee' | 'priority' | 'deps' | 'created' | 'updated'} SortColumn
  */
 
 /**
@@ -68,7 +64,9 @@ export const SORT_COLUMNS = [
   'status',
   'assignee',
   'priority',
-  'deps'
+  'deps',
+  'created',
+  'updated'
 ];
 
 // Status sorts in workflow order, not by name: open comes before closed.
@@ -115,6 +113,10 @@ function sortKey(it, column) {
     case 'deps':
       // What it waits on counts first, then what waits on it, as the cell reads.
       return [it.dependency_count || 0, it.dependent_count || 0];
+    case 'created':
+      return it.created_at || null;
+    case 'updated':
+      return it.updated_at || null;
   }
   return null;
 }
