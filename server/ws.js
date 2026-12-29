@@ -836,7 +836,8 @@ function hasFlagLikeId(req) {
     payload.a,
     payload.b,
     payload.view_id,
-    payload.params?.id
+    payload.params?.id,
+    payload.params?.parent
   ].some((id) => typeof id === 'string' && id.trim().startsWith('-'));
 }
 

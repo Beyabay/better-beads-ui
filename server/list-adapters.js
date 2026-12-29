@@ -44,23 +44,19 @@ export function mapSubscriptionToBdArgs(spec, custom_statuses = []) {
     .map((s) => s.name);
   switch (t) {
     case 'all-issues': {
-      if (spec.params?.closed === true) {
-        return ['list', '--json', '--tree=false', '--all', '--limit', '0'];
+      const { closed, parent } = spec.params || {};
+      const args = ['list', '--json', '--tree=false'];
+      if (parent) {
+        args.push('--parent', String(parent));
       }
-      if (open_custom.length > 0) {
+      if (closed) {
+        args.push('--all');
+      } else if (open_custom.length > 0) {
         const open_built_in = STATUSES.filter((s) => s !== 'closed');
-        return [
-          'list',
-          '--json',
-          '--tree=false',
-          '--status',
-          [...open_built_in, ...open_custom].join(','),
-          '--limit',
-          '0'
-        ];
+        args.push('--status', [...open_built_in, ...open_custom].join(','));
       }
       // `--limit 0` = unlimited. Without it, `bd list` caps at its default 50.
-      return ['list', '--json', '--tree=false', '--limit', '0'];
+      return [...args, '--limit', '0'];
     }
     case 'custom-status-issues': {
       // The Board's custom status columns: every open custom status.

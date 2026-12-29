@@ -100,15 +100,27 @@ export function validateSubscribeListPayload(payload) {
       params = undefined;
     }
   } else if (type === 'all-issues') {
-    const { closed = false, ...rest } = params || {};
-    if (typeof closed !== 'boolean' || Object.keys(rest).length > 0) {
+    const { closed = false, parent, ...rest } = params || {};
+    const parent_id = typeof parent === 'string' ? parent.trim() : '';
+    if (
+      typeof closed !== 'boolean' ||
+      (parent !== undefined && parent_id.length === 0) ||
+      Object.keys(rest).length > 0
+    ) {
       return {
         ok: false,
         code: 'bad_request',
-        message: 'type all-issues accepts only params.closed (boolean)'
+        message:
+          'type all-issues accepts only params.closed (boolean) and params.parent (non-empty string)'
       };
     }
-    params = closed ? { closed } : undefined;
+    params =
+      closed || parent_id
+        ? {
+            ...(closed ? { closed } : {}),
+            ...(parent_id ? { parent: parent_id } : {})
+          }
+        : undefined;
   } else {
     // Other types do not accept params
     if (params && Object.keys(params).length > 0) {

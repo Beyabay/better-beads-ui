@@ -597,7 +597,11 @@ describe('ws mutation handlers', () => {
     ['delete-issue', { id: ' --db=/other' }],
     ['dep-add', { a: 'UI-1', b: '--db=/other' }],
     ['dep-add', { a: 'UI-1', b: 'UI-2', view_id: '--db=/other' }],
-    ['subscribe-list', { id: 's', type: 'issue-detail', params: { id: '-x' } }]
+    ['subscribe-list', { id: 's', type: 'issue-detail', params: { id: '-x' } }],
+    [
+      'subscribe-list',
+      { id: 's', type: 'all-issues', params: { parent: '-x' } }
+    ]
   ])(
     '%s refuses an issue id that bd reads as a flag',
     async (type, payload) => {

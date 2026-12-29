@@ -64,6 +64,22 @@ describe('list adapters for subscription types', () => {
     ]);
   });
 
+  test.each([
+    [{ parent: 'UI-1' }, ['--parent', 'UI-1']],
+    [{ parent: 'UI-1', closed: true }, ['--parent', 'UI-1', '--all']]
+  ])('all-issues with %o lists the children', (params, flags) => {
+    const args = mapSubscriptionToBdArgs({ type: 'all-issues', params });
+
+    expect(args).toEqual([
+      'list',
+      '--json',
+      '--tree=false',
+      ...flags,
+      '--limit',
+      '0'
+    ]);
+  });
+
   test('closed-issues includes the done custom statuses', () => {
     const args = mapSubscriptionToBdArgs(
       { type: 'closed-issues' },
