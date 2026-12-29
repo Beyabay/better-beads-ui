@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, test } from 'vitest';
-import { createSubscriptionIssueStore } from '../data/subscription-issue-store.js';
 import { createStore } from '../state.js';
+import { createTestIssueStores } from '../test-stores.js';
 import { createListView } from './list.js';
 
 /**
@@ -13,13 +13,10 @@ import { createListView } from './list.js';
 async function mountList(issues, store, navigate = undefined) {
   document.body.innerHTML = '<aside id="mount" class="panel"></aside>';
   const mount = /** @type {HTMLElement} */ (document.getElementById('mount'));
-  const sub = createSubscriptionIssueStore('tab:issues');
-  sub.applyPush({ type: 'snapshot', id: 'tab:issues', revision: 1, issues });
-  const issue_stores = {
-    snapshotFor: () => sub.snapshot().slice(),
-    /** @param {() => void} fn */
-    subscribe: (fn) => sub.subscribe(fn)
-  };
+  const issue_stores = createTestIssueStores();
+  issue_stores
+    .storeOf('tab:issues')
+    .applyPush({ type: 'snapshot', id: 'tab:issues', revision: 1, issues });
   const view = createListView(
     mount,
     async () => [],

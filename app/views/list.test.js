@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'vitest';
-import { createSubscriptionIssueStore } from '../data/subscription-issue-store.js';
 import { createStore } from '../state.js';
+import { createTestIssueStores } from '../test-stores.js';
 import { createListView } from './list.js';
 
 /**
@@ -69,48 +69,6 @@ function isFilterChecked(mount, dropdownIndex, optionText) {
   return checkbox?.checked ?? false;
 }
 
-function createTestIssueStores() {
-  /** @type {Map<string, any>} */
-  const stores = new Map();
-  /** @type {Set<() => void>} */
-  const listeners = new Set();
-
-  /**
-   * @param {string} id
-   * @returns {any}
-   */
-  function getStore(id) {
-    let s = stores.get(id);
-    if (!s) {
-      s = createSubscriptionIssueStore(id);
-      stores.set(id, s);
-      s.subscribe(() => {
-        for (const fn of Array.from(listeners)) {
-          try {
-            fn();
-          } catch {
-            /* ignore */
-          }
-        }
-      });
-    }
-    return s;
-  }
-
-  return {
-    getStore,
-    /** @param {string} id */
-    snapshotFor(id) {
-      return getStore(id).snapshot().slice();
-    },
-    /** @param {() => void} fn */
-    subscribe(fn) {
-      listeners.add(fn);
-      return () => listeners.delete(fn);
-    }
-  };
-}
-
 describe('views/list', () => {
   test('renders issues from push stores and navigates on row click', async () => {
     document.body.innerHTML = '<aside id="mount" class="panel"></aside>';
@@ -132,7 +90,7 @@ describe('views/list', () => {
       }
     ];
     const issueStores = createTestIssueStores();
-    issueStores.getStore('tab:issues').applyPush({
+    issueStores.storeOf('tab:issues').applyPush({
       type: 'snapshot',
       id: 'tab:issues',
       revision: 1,
@@ -165,7 +123,7 @@ describe('views/list', () => {
     document.body.innerHTML = '<aside id="mount" class="panel"></aside>';
     const mount = /** @type {HTMLElement} */ (document.getElementById('mount'));
     const issue_stores = createTestIssueStores();
-    issue_stores.getStore('tab:issues').applyPush({
+    issue_stores.storeOf('tab:issues').applyPush({
       type: 'snapshot',
       id: 'tab:issues',
       revision: 1,
@@ -206,7 +164,7 @@ describe('views/list', () => {
       { id: 'UI-3', title: 'Gamma', status: 'closed', priority: 3 }
     ];
     const issueStores = createTestIssueStores();
-    issueStores.getStore('tab:issues').applyPush({
+    issueStores.storeOf('tab:issues').applyPush({
       type: 'snapshot',
       id: 'tab:issues',
       revision: 1,
@@ -279,7 +237,7 @@ describe('views/list', () => {
       }
     ];
     const issueStores = createTestIssueStores();
-    issueStores.getStore('tab:issues').applyPush({
+    issueStores.storeOf('tab:issues').applyPush({
       type: 'snapshot',
       id: 'tab:issues',
       revision: 1,
@@ -374,7 +332,7 @@ describe('views/list', () => {
     ];
 
     const issueStores = createTestIssueStores();
-    issueStores.getStore('tab:issues').applyPush({
+    issueStores.storeOf('tab:issues').applyPush({
       type: 'snapshot',
       id: 'tab:issues',
       revision: 1,
@@ -390,7 +348,7 @@ describe('views/list', () => {
     await view.load();
     selectScope(mount, 'Ready to start');
     // switch subscription key and apply ready membership
-    issueStores.getStore('tab:issues').applyPush({
+    issueStores.storeOf('tab:issues').applyPush({
       type: 'snapshot',
       id: 'tab:issues',
       revision: 2,
@@ -441,7 +399,7 @@ describe('views/list', () => {
     const store = createStore({ filters: { type: ['bug'] } });
 
     const issueStores = createTestIssueStores();
-    issueStores.getStore('tab:issues').applyPush({
+    issueStores.storeOf('tab:issues').applyPush({
       type: 'snapshot',
       id: 'tab:issues',
       revision: 1,
@@ -479,7 +437,7 @@ describe('views/list', () => {
     ];
 
     const issueStores = createTestIssueStores();
-    issueStores.getStore('tab:issues').applyPush({
+    issueStores.storeOf('tab:issues').applyPush({
       type: 'snapshot',
       id: 'tab:issues',
       revision: 1,
@@ -496,7 +454,7 @@ describe('views/list', () => {
     expect(mount.querySelectorAll('tr.issue-row').length).toBe(2);
 
     selectScope(mount, 'Ready to start');
-    issueStores.getStore('tab:issues').applyPush({
+    issueStores.storeOf('tab:issues').applyPush({
       type: 'snapshot',
       id: 'tab:issues',
       revision: 2,
@@ -521,7 +479,7 @@ describe('views/list', () => {
     // No RPC calls are made in push-only mode
 
     const issueStores = createTestIssueStores();
-    issueStores.getStore('tab:issues').applyPush({
+    issueStores.storeOf('tab:issues').applyPush({
       type: 'snapshot',
       id: 'tab:issues',
       revision: 1,
@@ -539,7 +497,7 @@ describe('views/list', () => {
 
     // Switch to ready (subscription now maps to ready-issues)
     selectScope(mount, 'Ready to start');
-    issueStores.getStore('tab:issues').applyPush({
+    issueStores.storeOf('tab:issues').applyPush({
       type: 'snapshot',
       id: 'tab:issues',
       revision: 2,
@@ -550,7 +508,7 @@ describe('views/list', () => {
 
     // Switch back to all; view should compose from all-issues membership
     selectScope(mount, 'Open work');
-    issueStores.getStore('tab:issues').applyPush({
+    issueStores.storeOf('tab:issues').applyPush({
       type: 'snapshot',
       id: 'tab:issues',
       revision: 3,
@@ -575,7 +533,7 @@ describe('views/list', () => {
     const store = createStore({ filters: { status: ['open'], search: 'ga' } });
 
     const issueStores = createTestIssueStores();
-    issueStores.getStore('tab:issues').applyPush({
+    issueStores.storeOf('tab:issues').applyPush({
       type: 'snapshot',
       id: 'tab:issues',
       revision: 1,
@@ -617,7 +575,7 @@ describe('views/list', () => {
       { id: 'UI-3', title: 'Gamma', status: 'closed', priority: 3 }
     ];
     const issueStores = createTestIssueStores();
-    issueStores.getStore('tab:issues').applyPush({
+    issueStores.storeOf('tab:issues').applyPush({
       type: 'snapshot',
       id: 'tab:issues',
       revision: 1,
@@ -663,7 +621,7 @@ describe('views/list', () => {
       { id: 'UI-4', title: 'D', status: 'open', issue_type: 'epic' }
     ];
     const issueStores = createTestIssueStores();
-    issueStores.getStore('tab:issues').applyPush({
+    issueStores.storeOf('tab:issues').applyPush({
       type: 'snapshot',
       id: 'tab:issues',
       revision: 1,
@@ -705,7 +663,7 @@ describe('views/list', () => {
       { id: 'UI-2', title: 'B', status: 'closed' }
     ];
     const issueStores = createTestIssueStores();
-    issueStores.getStore('tab:issues').applyPush({
+    issueStores.storeOf('tab:issues').applyPush({
       type: 'snapshot',
       id: 'tab:issues',
       revision: 1,
@@ -738,7 +696,7 @@ describe('views/list', () => {
     document.body.innerHTML = '<aside id="mount" class="panel"></aside>';
     const mount = /** @type {HTMLElement} */ (document.getElementById('mount'));
     const issueStores = createTestIssueStores();
-    issueStores.getStore('tab:issues').applyPush({
+    issueStores.storeOf('tab:issues').applyPush({
       type: 'snapshot',
       id: 'tab:issues',
       revision: 1,
@@ -792,7 +750,7 @@ describe('views/list', () => {
       { id: 'UI-3', title: 'Gamma', status: 'deferred', priority: 3 }
     ];
     const issueStores = createTestIssueStores();
-    issueStores.getStore('tab:issues').applyPush({
+    issueStores.storeOf('tab:issues').applyPush({
       type: 'snapshot',
       id: 'tab:issues',
       revision: 1,
@@ -819,7 +777,7 @@ describe('views/list', () => {
     document.body.innerHTML = '<aside id="mount" class="panel"></aside>';
     const mount = /** @type {HTMLElement} */ (document.getElementById('mount'));
     const issueStores = createTestIssueStores();
-    const issue_store = issueStores.getStore('tab:issues');
+    const issue_store = issueStores.storeOf('tab:issues');
     issue_store.applyPush({
       type: 'snapshot',
       id: 'tab:issues',
@@ -856,7 +814,7 @@ describe('views/list', () => {
     document.body.innerHTML = '<aside id="mount" class="panel"></aside>';
     const mount = /** @type {HTMLElement} */ (document.getElementById('mount'));
     const issueStores = createTestIssueStores();
-    issueStores.getStore('tab:issues').applyPush({
+    issueStores.storeOf('tab:issues').applyPush({
       type: 'snapshot',
       id: 'tab:issues',
       revision: 1,
@@ -890,7 +848,7 @@ describe('views/list', () => {
     document.body.innerHTML = '<aside id="mount" class="panel"></aside>';
     const mount = /** @type {HTMLElement} */ (document.getElementById('mount'));
     const issueStores = createTestIssueStores();
-    issueStores.getStore('tab:issues').applyPush({
+    issueStores.storeOf('tab:issues').applyPush({
       type: 'snapshot',
       id: 'tab:issues',
       revision: 1,

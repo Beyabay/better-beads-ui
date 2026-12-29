@@ -5,13 +5,11 @@
  */
 import { html, render } from 'lit-html';
 import { repeat } from 'lit-html/directives/repeat.js';
-import { readCatalog } from '../data/catalog.js';
-import { createListSelectors } from '../data/list-selectors.js';
-import { createDataLayer } from '../data/providers.js';
+import { CATALOG_ID, readCatalog } from '../data/catalog.js';
+import { readSaved } from '../data/preferences.js';
 import { SORT_COLUMNS, cmpByColumn, cmpClosedDesc } from '../data/sort.js';
 import { isLoading } from '../data/subscription-issue-stores.js';
 import { createStore } from '../state.js';
-import { errorText } from '../utils/errors.js';
 import { icon } from '../utils/icons.js';
 import { applyFilters } from '../utils/issue-filters.js';
 import { ISSUE_TYPES, typeLabel } from '../utils/issue-type.js';
@@ -22,7 +20,6 @@ import {
   isDoneStatus,
   statusLabel
 } from '../utils/status.js';
-import { showToast } from '../utils/toast.js';
 import { emptyState, skeletonRows } from './empty-state.js';
 import { NO_FILTERS, filterBar, filterSelect, hasFilters } from './filters.js';
 import { createIssueRowRenderer, rowColumns } from './issue-row.js';
@@ -46,21 +43,11 @@ const ROW_KEYS = new Map([
  * @returns {SortSpec | null}
  */
 function readStoredSort() {
-  try {
-    const raw = window.localStorage.getItem(SORT_STORAGE_KEY);
-    if (!raw) return null;
-    const parsed = JSON.parse(raw);
-    if (
-      parsed &&
-      SORT_COLUMNS.includes(parsed.column) &&
-      (parsed.direction === 'asc' || parsed.direction === 'desc')
-    ) {
-      return { column: parsed.column, direction: parsed.direction };
-    }
-  } catch {
-    // no storage, or a value written by something else
-  }
-  return null;
+  const { column, direction } = readSaved(SORT_STORAGE_KEY) || {};
+  return SORT_COLUMNS.includes(column) &&
+    (direction === 'asc' || direction === 'desc')
+    ? { column, direction }
+    : null;
 }
 
 /**
@@ -69,15 +56,7 @@ function readStoredSort() {
  * @param {SortSpec | null} spec
  */
 function writeStoredSort(spec) {
-  try {
-    if (spec) {
-      window.localStorage.setItem(SORT_STORAGE_KEY, JSON.stringify(spec));
-    } else {
-      window.localStorage.removeItem(SORT_STORAGE_KEY);
-    }
-  } catch {
-    // storage unavailable: the sort lasts until the page reloads
-  }
+  window.localStorage.setItem(SORT_STORAGE_KEY, JSON.stringify(spec));
 }
 
 /**
@@ -109,9 +88,7 @@ export function createListView(
   issue_stores = undefined
 ) {
   const log = debug('views:list');
-  const data = createDataLayer(sendFn);
   const store = app_store || createStore();
-  const selectors = issue_stores ? createListSelectors(issue_stores) : null;
   /** @type {SortSpec | null} */
   let sort_spec = readStoredSort();
   let row_limit = PAGE_SIZE;
@@ -124,7 +101,7 @@ export function createListView(
   const row_renderer = createIssueRowRenderer({
     hrefFor,
     navigate: (id) => navigateFn(hrefFor(id)),
-    onUpdate: updateInline,
+    send: sendFn,
     requestRender: doRender,
     getSelectedId: () => store.getState().selected_id,
     getDisplay: () => store.getState().display
@@ -203,9 +180,7 @@ export function createListView(
    */
   function visibleIssues() {
     /** @type {Issue[]} */
-    let rows = selectors
-      ? /** @type {any} */ (selectors.selectIssuesFor('tab:issues'))
-      : [];
+    let rows = issue_stores?.snapshotFor('tab:issues') || [];
     const { filters } = store.getState();
     // Scopes are whole lists from the server, never a test of a single row.
     const statuses = storedStatuses();
@@ -453,20 +428,6 @@ export function createListView(
   doRender();
 
   /**
-   * @param {string} id
-   * @param {{ [k: string]: any }} patch
-   */
-  async function updateInline(id, patch) {
-    try {
-      await data.updateIssue({ id, ...patch });
-    } catch (err) {
-      log('update failed: %o', err);
-      showToast(errorText(err, 'The change was not saved'), 'error');
-      doRender();
-    }
-  }
-
-  /**
    * Move the keyboard focus by rows. From a control inside a cell it goes to
    * the same control of the other row.
    *
@@ -512,9 +473,9 @@ export function createListView(
   });
 
   const unsubscribe_store = store.subscribe(() => doRender());
-  const unsubscribe_lists = selectors?.subscribe(
-    () => doRender(),
-    ['tab:issues', 'catalog']
+  const unsubscribe_lists = issue_stores?.subscribeFor(
+    ['tab:issues', CATALOG_ID],
+    doRender
   );
 
   return {

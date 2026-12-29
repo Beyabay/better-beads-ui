@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'vitest';
-import { createSubscriptionIssueStore } from '../data/subscription-issue-store.js';
 import { createStore } from '../state.js';
+import { createTestIssueStores } from '../test-stores.js';
 import { createListView } from './list.js';
 
 /**
@@ -85,48 +85,6 @@ function scopeRadio(mount, label) {
   );
 }
 
-function createTestIssueStores() {
-  /** @type {Map<string, any>} */
-  const stores = new Map();
-  /** @type {Set<() => void>} */
-  const listeners = new Set();
-
-  /**
-   * @param {string} id
-   * @returns {any}
-   */
-  function getStore(id) {
-    let s = stores.get(id);
-    if (!s) {
-      s = createSubscriptionIssueStore(id);
-      stores.set(id, s);
-      s.subscribe(() => {
-        for (const fn of Array.from(listeners)) {
-          try {
-            fn();
-          } catch {
-            /* ignore */
-          }
-        }
-      });
-    }
-    return s;
-  }
-
-  return {
-    getStore,
-    /** @param {string} id */
-    snapshotFor(id) {
-      return getStore(id).snapshot().slice();
-    },
-    /** @param {() => void} fn */
-    subscribe(fn) {
-      listeners.add(fn);
-      return () => listeners.delete(fn);
-    }
-  };
-}
-
 /**
  * Mount a list view over the given issues.
  *
@@ -137,7 +95,7 @@ async function mountList(issues, store) {
   document.body.innerHTML = '<aside id="mount" class="panel"></aside>';
   const mount = /** @type {HTMLElement} */ (document.getElementById('mount'));
   const issue_stores = createTestIssueStores();
-  issue_stores.getStore('tab:issues').applyPush({
+  issue_stores.storeOf('tab:issues').applyPush({
     type: 'snapshot',
     id: 'tab:issues',
     revision: 1,

@@ -1,11 +1,11 @@
 /**
- * @import { SettableStatus } from '../protocol.js'
  * @import { DisplayOptions } from '../state.js'
  */
 import { html } from 'lit-html';
 import { DEFAULT_DISPLAY } from '../state.js';
 import { avatar, dueChip, labelChip } from '../utils/badges.js';
 import { formatDateValue, timeAgo } from '../utils/dates.js';
+import { errorText } from '../utils/errors.js';
 import { icon } from '../utils/icons.js';
 import {
   prioritySelect,
@@ -13,11 +13,25 @@ import {
   typeSelect
 } from '../utils/inline-selects.js';
 import { issueId } from '../utils/issue-id.js';
+import { showToast } from '../utils/toast.js';
 import { leaseBadge, phaseBadge } from '../utils/workgraph-badge.js';
 
 /**
  * @typedef {{ id: string, title?: string, status?: string, priority?: number, issue_type?: string, assignee?: string, labels?: string[], due_at?: string, created_at?: number, updated_at?: number, dependency_count?: number, dependent_count?: number, metadata?: Record<string, unknown> | null }} IssueRowData
  */
+
+/**
+ * The request that saves each field a row can change.
+ *
+ * @type {Record<'title' | 'assignee' | 'status' | 'priority' | 'issue_type', (value: string) => [string, Record<string, unknown>]>}
+ */
+const UPDATES = {
+  title: (value) => ['edit-text', { field: 'title', value }],
+  assignee: (assignee) => ['update-assignee', { assignee }],
+  status: (status) => ['update-status', { status }],
+  priority: (value) => ['update-priority', { priority: Number(value) }],
+  issue_type: (type) => ['update-type', { type }]
+};
 
 /**
  * Create the row renderer shared by the Issues list and the Epics view. Every
@@ -26,7 +40,7 @@ import { leaseBadge, phaseBadge } from '../utils/workgraph-badge.js';
  * @param {{
  *   hrefFor: (id: string) => string,
  *   navigate: (id: string) => void,
- *   onUpdate: (id: string, patch: { title?: string, assignee?: string, status?: SettableStatus, priority?: number, issue_type?: string }) => Promise<void>,
+ *   send: (type: string, payload?: unknown) => Promise<unknown>,
  *   requestRender: () => void,
  *   getSelectedId?: () => string | null,
  *   getDisplay?: () => DisplayOptions,
@@ -37,12 +51,27 @@ export function createIssueRowRenderer(options) {
   const {
     hrefFor,
     navigate,
-    onUpdate,
+    send,
     requestRender,
     getSelectedId = () => null,
     getDisplay = () => DEFAULT_DISPLAY,
     row_class = 'issue-row'
   } = options;
+
+  /**
+   * @param {string} id
+   * @param {keyof typeof UPDATES} field
+   * @param {string} value
+   */
+  async function update(id, field, value) {
+    const [type, payload] = UPDATES[field](value);
+    try {
+      await send(type, { id, ...payload });
+    } catch (err) {
+      showToast(errorText(err, 'The change was not saved'), 'error');
+      requestRender();
+    }
+  }
 
   /** The cell being typed in, as `<id>:<field>`. */
   let editing = '';
@@ -80,7 +109,7 @@ export function createIssueRowRenderer(options) {
       }
       const next = input.value.trim();
       if (next !== value && (field === 'assignee' || next)) {
-        await onUpdate(id, { [field]: next });
+        await update(id, field, next);
       }
       if (editing === cell) {
         setEditing('');
@@ -112,10 +141,12 @@ export function createIssueRowRenderer(options) {
    * @returns {(ev: Event) => Promise<void>}
    */
   function onSelect(id, key) {
-    return async (ev) => {
-      const { value } = /** @type {HTMLSelectElement} */ (ev.currentTarget);
-      await onUpdate(id, { [key]: key === 'priority' ? Number(value) : value });
-    };
+    return (ev) =>
+      update(
+        id,
+        key,
+        /** @type {HTMLSelectElement} */ (ev.currentTarget).value
+      );
   }
 
   /**
