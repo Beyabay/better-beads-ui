@@ -1,13 +1,14 @@
-# beads-ui Architecture (v2)
+# Architecture of Better Beads UI
 
 Note (2025-10-26)
 
-- beads-ui has migrated to a push‑only protocol for lists and details. The
-  server no longer implements legacy read RPCs `list-issues` and `epic-status`.
-  For the normative protocol reference, see `docs/protocol/issues-push-v2.md`.
+- Better Beads UI uses a push‑only protocol for lists and details. The server no
+  longer implements legacy read RPCs `list-issues` and `epic-status`. For the
+  normative protocol reference, see `docs/protocol/issues-push-v2.md`.
 
-This document describes the high‑level architecture of beads‑ui and the v2
-push‑only data flow used between the browser SPA and the local Node.js server.
+This document describes the high‑level architecture of Better Beads UI and the
+v2 push‑only data flow used between the browser SPA and the local Node.js
+server.
 
 ## Overview
 
