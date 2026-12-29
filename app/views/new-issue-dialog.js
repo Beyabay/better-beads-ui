@@ -44,10 +44,21 @@ export function createNewIssueDialog(
 
   let is_busy = false;
   let error = '';
-  let parent = '';
 
+  // What was typed stays in the form, for the next time it opens.
   function close() {
     closeDialog(dialog);
+  }
+
+  function clear() {
+    error = '';
+    doRender();
+    /** @type {HTMLFormElement} */ (dialog.querySelector('form')).reset();
+  }
+
+  function cancel() {
+    close();
+    clear();
   }
 
   /**
@@ -99,6 +110,7 @@ export function createNewIssueDialog(
       window.localStorage.setItem(TYPE_KEY, text('type'));
       window.localStorage.setItem(PRIORITY_KEY, text('priority'));
       close();
+      clear();
       if (result?.id) {
         router.gotoIssue(result.id);
       }
@@ -185,12 +197,10 @@ export function createNewIssueDialog(
           ? html`<label class="field">
               <span>Epic</span>
               <select id="new-parent" name="parent">
-                <option value="" ?selected=${parent === ''}>None</option>
+                <option value="">None</option>
                 ${epics.map(
                   (it) =>
-                    html`<option value=${it.id} ?selected=${it.id === parent}>
-                      ${it.title || it.id}
-                    </option>`
+                    html`<option value=${it.id}>${it.title || it.id}</option>`
                 )}
               </select>
             </label>`
@@ -223,7 +233,7 @@ export function createNewIssueDialog(
         </label>
       </div>
       <footer class="new-issue__actions">
-        <button type="button" class="btn" id="btn-cancel" @click=${close}>
+        <button type="button" class="btn" id="btn-cancel" @click=${cancel}>
           Cancel
         </button>
         <button
@@ -252,14 +262,9 @@ export function createNewIssueDialog(
   });
 
   return {
-    /**
-     * @param {string} [parent_id] - The epic to start with.
-     */
-    open(parent_id = '') {
-      parent = parent_id;
+    open() {
       error = '';
       doRender();
-      /** @type {HTMLFormElement} */ (dialog.querySelector('form')).reset();
       openDialog(dialog);
       /** @type {HTMLElement} */ (dialog.querySelector('#new-title')).focus();
     },

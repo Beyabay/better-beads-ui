@@ -3,9 +3,8 @@ import { createNewIssueDialog } from './new-issue-dialog.js';
 
 /**
  * @param {(type: string, payload?: unknown) => Promise<unknown>} send
- * @param {string} [parent_id]
  */
-function setup(send, parent_id) {
+function setup(send) {
   document.body.innerHTML = '<main></main>';
   const gotoIssue = vi.fn();
   const issue_stores = {
@@ -19,7 +18,7 @@ function setup(send, parent_id) {
     { gotoIssue },
     issue_stores
   );
-  dialog.open(parent_id);
+  dialog.open();
   return { dialog, gotoIssue };
 }
 
@@ -111,16 +110,6 @@ describe('views/new-issue-dialog', () => {
       /** @type {HTMLInputElement} */ (document.querySelector('[name="title"]'))
         .value
     ).toBe('Login');
-  });
-
-  test('starts with the epic it was opened for', () => {
-    setup(async () => null, 'UI-1');
-
-    expect(
-      /** @type {HTMLSelectElement} */ (
-        document.querySelector('[name="parent"]')
-      ).value
-    ).toBe('UI-1');
   });
 
   test('keeps what was typed when it closes, unless it is cancelled', () => {
