@@ -1,5 +1,22 @@
 # Changes
 
+## 1.1.0
+
+### New
+
+- In a wide window the filters are in the page, next to the name of the view.
+  Phones keep the Filter button.
+- Lists that open look like the rest of the page, not like the system. This
+  includes the suggestions for people, labels and issues. A phone keeps its own
+  picker.
+- Pick more than one label with suggestions when you create an issue.
+- The filters of the epics look at the issues in them too.
+
+### Fixed
+
+- Every epic shows its progress in the same way: how many issues have each
+  status. Before, only epics with 12 issues or fewer had beads.
+
 ## 1.0.0
 
 The first version of Better Beads UI. It is made from beads-ui 0.12.6. All views
