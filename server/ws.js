@@ -28,7 +28,6 @@ import { Workspaces } from './workspaces.js';
 import { WRITES, runWrite } from './writes.js';
 
 const log = debug('ws');
-/** Far more than the longest text that `bd` can store. */
 const MAX_MESSAGE_BYTES = 4 * 1024 * 1024;
 
 /**
