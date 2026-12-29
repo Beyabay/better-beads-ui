@@ -308,6 +308,43 @@ describe('watchDb with embedded Dolt', () => {
     handle.close();
   });
 
+  test('finds a database that is created later', () => {
+    fake_files.clear();
+    const onChange = vi.fn();
+    const handle = watchDb(root_dir, onChange);
+    fake_files.set(
+      path.join(beads_dir, 'metadata.json'),
+      JSON.stringify({ dolt_mode: 'embedded', dolt_database: 'demo' })
+    );
+    fake_files.set(manifest_path, 'root-1');
+    vi.advanceTimersByTime(5000);
+    expect(onChange).toHaveBeenCalledTimes(1);
+
+    fake_files.set(manifest_path, 'root-2');
+    vi.advanceTimersByTime(5000);
+
+    expect(onChange).toHaveBeenCalledTimes(2);
+    handle.close();
+  });
+
+  /**
+   * `bd init` writes the metadata before the database itself.
+   */
+  test('watches the manifest once it follows the metadata', () => {
+    fake_files.delete(manifest_path);
+    const onChange = vi.fn();
+    const handle = watchDb(root_dir, onChange);
+    fake_files.set(manifest_path, 'root-1');
+    vi.advanceTimersByTime(5000);
+    onChange.mockClear();
+
+    fake_files.set(manifest_path, 'root-2');
+    vi.advanceTimersByTime(5000);
+
+    expect(onChange).toHaveBeenCalledTimes(1);
+    handle.close();
+  });
+
   /**
    * A closed watcher must not leave its timer running.
    */
