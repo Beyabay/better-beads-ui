@@ -278,4 +278,42 @@ describe('views/epics', () => {
 
     expect(mount.textContent).toContain('No epics yet');
   });
+
+  test('J and K go through the epics and their issues, as they are shown', async () => {
+    const { mount, push, goto_issue } = await setup([
+      EPIC,
+      { ...EPIC, id: 'UI-5', title: 'Epic Five' }
+    ]);
+    toggleOf(mount, 'UI-1').click();
+    await push('epic:UI-1', [CHILD, { ...CHILD, id: 'UI-3', priority: 2 }]);
+    /**
+     * @param {string} key
+     */
+    const press = (key) => {
+      document.activeElement?.dispatchEvent(
+        new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true })
+      );
+      return document.activeElement?.getAttribute('data-issue-id');
+    };
+    /** @type {HTMLElement} */ (
+      mount.querySelector('a[data-issue-id="UI-1"]')
+    ).focus();
+
+    expect(['j', 'j', 'j', 'j'].map(press)).toEqual([
+      'UI-2',
+      'UI-3',
+      'UI-5',
+      'UI-5'
+    ]);
+    expect(press('k')).toBe('UI-3');
+
+    press('Enter');
+
+    expect(goto_issue).toHaveBeenCalledWith('UI-3');
+
+    toggleOf(mount, 'UI-1').focus();
+
+    expect(press('ArrowDown')).toBe('UI-2');
+    expect(press('ArrowUp')).toBe('UI-1');
+  });
 });
