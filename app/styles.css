@@ -1619,8 +1619,9 @@ dialog {
   box-shadow: var(--shadow-pop);
 }
 
+/* The page sinks into its own ground, so the sheet still lies on the page. */
 dialog::backdrop {
-  background: var(--scrim);
+  background: color-mix(in srgb, var(--page) 72%, transparent);
 }
 
 dialog[open] {
@@ -1640,21 +1641,32 @@ dialog[open]::backdrop {
 
 .delete-confirm,
 .fatal-error {
-  padding: 22px 24px;
+  padding: 32px;
+}
+
+.fatal-error img {
+  display: block;
+  margin-bottom: 20px;
 }
 
 .delete-confirm__title,
-.fatal-error__title,
-.new-issue__header h2 {
-  font-size: 17px;
-  font-weight: 650;
+.fatal-error__title {
+  font-size: 23px;
+  font-weight: 700;
+  line-height: 1.2;
 }
 
 .delete-confirm__message,
 .fatal-error__message {
-  margin: 8px 0 20px;
+  margin: 10px 0 28px;
   color: var(--ink-soft);
+  line-height: 1.5;
   overflow-wrap: anywhere;
+}
+
+.delete-confirm__message strong {
+  color: var(--ink);
+  font-weight: 600;
 }
 
 .delete-confirm__actions,
@@ -1664,14 +1676,23 @@ dialog[open]::backdrop {
   justify-content: flex-end;
 }
 
+.delete-confirm .btn.danger {
+  color: var(--on-accent);
+  background: var(--danger);
+}
+
+.delete-confirm .btn.danger:hover {
+  background: color-mix(in srgb, var(--danger) 86%, var(--ink));
+}
+
 .fatal-error__detail {
   max-height: 40vh;
-  padding: 12px;
-  margin: 0 0 20px;
+  padding: 14px 16px;
+  margin: 0 0 28px;
   overflow: auto;
   background: var(--sunken);
   border-radius: var(--radius);
-  font: 12px/1.5 var(--mono);
+  font: 13px/1.5 var(--mono);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
