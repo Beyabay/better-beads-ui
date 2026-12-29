@@ -372,9 +372,8 @@ describes. [CHANGES.md](CHANGES.md) says what is new.
 ## Credit and licence
 
 Maximilian Antoni wrote [beads-ui](https://github.com/mantoni/beads-ui) together
-with its contributors. This project would not exist without their work. The
-fonts are Schibsted Grotesk and Commit Mono, under the SIL Open Font License in
-[app/fonts](app/fonts).
+with its contributors. This project would not exist without their work. The font
+is Gabarito, under the SIL Open Font License in [app/fonts](app/fonts).
 
 Better Beads UI is a separate project. The makers of Beads and beads-ui neither
 run nor support it.

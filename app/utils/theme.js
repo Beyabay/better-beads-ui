@@ -1,7 +1,7 @@
 const KEY = 'beads-ui.theme';
 
 /** The colour of the browser's own bars on a phone, per theme. */
-const BAR_COLORS = { light: '#f5f6f9', dark: '#13161c' };
+const BAR_COLORS = { light: '#dccbd0', dark: '#2a2029' };
 
 /**
  * @param {'light' | 'dark'} theme
