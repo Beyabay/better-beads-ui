@@ -9,19 +9,15 @@ export function createFatalErrorDialog(mount_element) {
   const dialog = document.createElement('dialog');
   dialog.id = 'fatal-error-dialog';
   dialog.setAttribute('role', 'alertdialog');
-  dialog.setAttribute('aria-modal', 'true');
+  dialog.setAttribute('aria-labelledby', 'fatal-error-title');
   dialog.innerHTML = `
     <div class="fatal-error">
-      <div class="fatal-error__icon" aria-hidden="true">!</div>
-      <div class="fatal-error__body">
-        <p class="fatal-error__eyebrow">Critical</p>
-        <h2 class="fatal-error__title" id="fatal-error-title">Command failed</h2>
-        <p class="fatal-error__message" id="fatal-error-message"></p>
-        <pre class="fatal-error__detail" id="fatal-error-detail"></pre>
-        <div class="fatal-error__actions">
-          <button type="button" class="btn primary" id="fatal-error-reload">Reload</button>
-          <button type="button" class="btn" id="fatal-error-close">Dismiss</button>
-        </div>
+      <h2 class="fatal-error__title" id="fatal-error-title"></h2>
+      <p class="fatal-error__message" id="fatal-error-message"></p>
+      <pre class="fatal-error__detail" id="fatal-error-detail" tabindex="0"></pre>
+      <div class="fatal-error__actions">
+        <button type="button" class="btn" id="fatal-error-close">Dismiss</button>
+        <button type="button" class="btn primary" id="fatal-error-reload">Reload</button>
       </div>
     </div>`;
   mount_element.appendChild(dialog);
@@ -50,10 +46,10 @@ export function createFatalErrorDialog(mount_element) {
    */
   const open = (title, message, detail = '') => {
     if (title_el) {
-      title_el.textContent = title || 'Unexpected Error';
+      title_el.textContent = title || 'Something went wrong';
     }
     if (message_el) {
-      message_el.textContent = message || 'An unrecoverable error occurred.';
+      message_el.textContent = message || 'Reload the page to try again.';
     }
 
     const detail_text = typeof detail === 'string' ? detail.trim() : '';
