@@ -32,18 +32,3 @@ export function matchesLabel(issue, label) {
   const labels = /** @type {{ labels?: unknown }} */ (issue).labels;
   return Array.isArray(labels) && labels.includes(label);
 }
-
-/**
- * Keep the issues that pass the label filter.
- *
- * @template {object} T
- * @param {T[]} issues
- * @param {string} label
- * @returns {T[]}
- */
-export function filterByLabel(issues, label) {
-  if (label === '') {
-    return issues;
-  }
-  return issues.filter((it) => matchesLabel(it, label));
-}

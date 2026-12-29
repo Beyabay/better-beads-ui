@@ -183,16 +183,6 @@ export function builtInStatusFilters(selected) {
 }
 
 /**
- * Whether two status filter selections are equal.
- *
- * @param {readonly StatusFilter[]} a
- * @param {readonly StatusFilter[]} b
- */
-export function sameStatusFilters(a, b) {
-  return a.length === b.length && a.every((s, i) => s === b[i]);
-}
-
-/**
  * Map a status to its display label. Unknown values are title-cased rather
  * than defaulted to a known status: a status bdui has never heard of must not
  * masquerade as `Open`.
