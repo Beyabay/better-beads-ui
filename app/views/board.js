@@ -16,6 +16,12 @@ import { createStore, normalizeClosedFilter } from '../state.js';
 import { statusBead } from '../utils/badges.js';
 import { daysAgo } from '../utils/dates.js';
 import { errorText } from '../utils/errors.js';
+import {
+  freshFroggorPicture,
+  froggorPicture,
+  lengthOf,
+  takeMoment
+} from '../utils/froggor.js';
 import { bead, icon } from '../utils/icons.js';
 import { isUrgent, issueDetails, issueFacts } from '../utils/issue-facts.js';
 import { applyFilters } from '../utils/issue-filters.js';
@@ -23,7 +29,7 @@ import { debug } from '../utils/logging.js';
 import { openCustomStatuses, statusLabel } from '../utils/status.js';
 import { showToast } from '../utils/toast.js';
 import { hasLiveLease, workgraphMeta } from '../utils/workgraph-badge.js';
-import { emptyState, froggor, skeletonRows } from './empty-state.js';
+import { emptyState, missingList } from './empty-state.js';
 import { NO_FILTERS, activeFilters, filterBar } from './filters.js';
 
 /**
@@ -176,6 +182,32 @@ export function createBoardView(
    * @type {{ issue: IssueLite, lane_id: string } | null}
    */
   let move = null;
+  /**
+   * What Froggor does while a card is dragged. Otherwise he sleeps in the first
+   * empty lane.
+   *
+   * @type {{ name: 'wait' | 'wait-over' | 'gulp', lane_id: string, picture: string } | null}
+   */
+  let froggor = null;
+
+  /**
+   * @param {'wait' | 'wait-over' | 'gulp'} name
+   * @param {string} lane_id
+   * @param {number} [length_ms] - After this he goes back to sleep.
+   */
+  function setFroggor(name, lane_id, length_ms) {
+    const now = { name, lane_id, picture: freshFroggorPicture(name) };
+    froggor = now;
+    doRender();
+    if (length_ms) {
+      setTimeout(() => {
+        if (froggor === now) {
+          froggor = null;
+          doRender();
+        }
+      }, length_ms);
+    }
+  }
 
   /**
    * @param {Lane} lane
@@ -275,9 +307,10 @@ export function createBoardView(
     const is_loaded = !lanes.some(isLaneLoading);
     const is_filtered = activeFilters({ ...state, view: 'board' }).length > 0;
     // He sleeps in one lane only, and does not hop while the lists arrive.
-    const froggor_lane = is_loaded
+    const empty_lane = is_loaded
       ? lanes.find((lane) => by_lane.get(lane.id)?.length === 0)
       : undefined;
+    const froggor_lane_id = froggor?.lane_id ?? empty_lane?.id;
     return html`
       <div class="panel__header">
         ${filterBar({ store, issue_stores, count })}
@@ -295,7 +328,7 @@ export function createBoardView(
                 (lane) => lane.id,
                 (lane) =>
                   laneTemplate(lane, by_lane.get(lane.id) || [], lanes, {
-                    has_froggor: lane === froggor_lane,
+                    has_froggor: lane.id === froggor_lane_id,
                     is_filtered
                   })
               )}
@@ -354,6 +387,16 @@ export function createBoardView(
           </h2>
           ${lane === CLOSED_LANE ? closedFilterTemplate() : null}
         </header>
+        ${has_froggor
+          ? html`<div class="board-column__froggor">
+              <img
+                class="froggor"
+                src=${froggor?.picture ?? froggorPicture('sleep')}
+                alt=""
+                draggable="false"
+              />
+            </div>`
+          : null}
         <div class="board-column__body">
           <div
             class="board-column__cards"
@@ -378,12 +421,17 @@ export function createBoardView(
                 Show ${Math.min(CARD_PAGE_SIZE, items.length - limit)} more
               </button>`
             : null}
-          ${is_loading ? skeletonRows(3) : null}
+          ${is_loading
+            ? missingList(
+                issue_stores,
+                lane.list ? [lane.list, CATALOG_ID] : [CATALOG_ID],
+                3
+              )
+            : null}
           ${is_empty
-            ? html`<div class="board-column__empty">
-                ${has_froggor ? froggor(3) : null}
-                <p>${is_filtered ? 'Nothing matches here' : lane.empty}</p>
-              </div>`
+            ? html`<p class="board-column__empty">
+                ${is_filtered ? 'Nothing matches here' : lane.empty}
+              </p>`
             : null}
         </div>
       </section>
@@ -551,6 +599,9 @@ export function createBoardView(
     const lane = boardLanes().find((it) => it.status === new_status);
     if (issue && lane) {
       move = { issue, lane_id: lane.id };
+      if (froggor?.name === 'wait' && froggor.lane_id === lane.id) {
+        setFroggor('gulp', lane.id, takeMoment('gulp'));
+      }
       doRender();
     }
     const this_move = move;
@@ -752,6 +803,12 @@ export function createBoardView(
       drop_target?.classList.remove('board-column--drag-over');
       column?.classList.add('board-column--drag-over');
       drop_target = column;
+      if (froggor?.name === 'wait') {
+        setFroggor('wait-over', froggor.lane_id, lengthOf('wait-over'));
+      }
+      if (column?.matches('.board-column--empty:has(.froggor)')) {
+        setFroggor('wait', column.id);
+      }
     }
   }
 
@@ -773,7 +830,6 @@ export function createBoardView(
 
   mount_element.addEventListener('drop', (ev) => {
     ev.preventDefault();
-    setDropTarget(null);
     const target = /** @type {HTMLElement} */ (ev.target);
     const new_status = target
       .closest('.board-column')
@@ -781,9 +837,11 @@ export function createBoardView(
     const issue_id = ev.dataTransfer?.getData('text/plain');
     if (!new_status || !issue_id) {
       log('drop outside a column or without an issue');
+      setDropTarget(null);
       return;
     }
     void moveIssue(issue_id, new_status);
+    setDropTarget(null);
   });
 
   /**

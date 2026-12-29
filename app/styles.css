@@ -533,6 +533,7 @@ input[type='radio'] {
 
 .app-mark {
   flex: none;
+  margin-top: -6px;
   image-rendering: pixelated;
 }
 
@@ -1303,19 +1304,13 @@ input[type='radio'] {
 
 /* ---------- Empty and loading ---------- */
 
+/* His pictures are 64 by 48 pixels: one of his is three of ours. The upper part
+   is air to jump in. */
 .froggor {
   display: block;
-}
-
-.froggor img {
-  display: block;
-  image-rendering: pixelated;
-  transform-origin: bottom;
-  animation: breathe 5s infinite ease-in-out;
-}
-
-.froggor__awake {
-  display: none !important;
+  width: 192px;
+  height: 144px;
+  margin-top: -48px;
 }
 
 .empty-state {
@@ -1451,18 +1446,28 @@ input[type='radio'] {
 }
 
 .board-column__empty {
-  display: grid;
-  gap: 16px;
-  justify-items: center;
-  padding-top: 88px;
+  padding: 4px 10px;
   color: var(--ink-faint);
-  text-align: center;
 }
 
-.board-column__empty:not(:has(.froggor)) {
-  padding-top: 4px;
-  padding-left: 10px;
-  justify-items: start;
+/* He takes no room, so he stays where he is when a card lands above him. */
+.board-column__froggor {
+  position: relative;
+  z-index: 1;
+  height: 0;
+  pointer-events: none;
+}
+
+.board-column__froggor .froggor {
+  position: absolute;
+  top: 64px;
+  left: calc(50% - 96px);
+  margin: 0;
+}
+
+.board-column__froggor + .board-column__body > .board-column__empty {
+  padding-top: 224px;
+  text-align: center;
 }
 
 .board-column--drag-over .board-column__body {
@@ -1474,15 +1479,6 @@ input[type='radio'] {
 .board-column--empty.board-column--drag-over .board-column__body {
   background: color-mix(in srgb, var(--surface) 45%, transparent);
   outline: none;
-}
-
-/* A card over his lane wakes him up. */
-.board-column--drag-over .froggor__asleep {
-  display: none;
-}
-
-.board-column--drag-over .froggor__awake {
-  display: block !important;
 }
 
 .is-dragging .board-column__body {
@@ -1724,9 +1720,10 @@ dialog[open]::backdrop {
   padding: 32px;
 }
 
-.fatal-error img {
-  display: block;
+/* He stands 13 of his pixels from the edge of his picture. */
+.fatal-error .froggor {
   margin-bottom: 20px;
+  margin-left: -39px;
 }
 
 .delete-confirm__title,
@@ -2799,6 +2796,61 @@ textarea.new-issue__title {
   background: var(--danger);
 }
 
+/* ---------- Froggor for a moment ---------- */
+
+.froggor-moment,
+.offline-sign {
+  position: fixed;
+  inset: auto 0 0;
+  margin: 0 auto;
+  overflow: visible;
+  color: var(--ink);
+  background: none;
+  border: 0;
+  pointer-events: none;
+}
+
+.froggor-moment {
+  width: 192px;
+  padding: 0;
+}
+
+.froggor-moment img {
+  display: block;
+  width: 192px;
+  height: 144px;
+}
+
+.offline-sign {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  bottom: 24px;
+  width: max-content;
+  height: 56px;
+  padding: 0 24px 0 16px;
+  color: var(--page);
+  background: var(--ink);
+  border-radius: 28px;
+  box-shadow: var(--shadow-pop);
+  font-weight: 700;
+}
+
+.offline-sign[hidden] {
+  display: none;
+}
+
+.offline-sign img {
+  width: 64px;
+  height: 48px;
+  margin-top: -6px;
+}
+
+.load-failed {
+  padding: 8px 10px;
+  color: var(--ink-faint);
+}
+
 /* ---------- Smaller screens ---------- */
 
 @media (max-width: 1180px) {
@@ -3136,6 +3188,12 @@ textarea.new-issue__title {
   .palette__words {
     font-size: 15px;
     line-height: 20px;
+  }
+
+  /* Words under a title are to read. They are too small to press, so a press
+     opens the issue, and the issue has large ones. */
+  .table td:not(.cell-title, .cell-status) :is(button, select, .editable) {
+    pointer-events: none;
   }
 
   /* One lane fills the screen. */
@@ -3544,7 +3602,8 @@ textarea.new-issue__title {
     text-wrap: pretty;
   }
 
-  .toast {
+  .toast,
+  .offline-sign {
     bottom: calc(var(--bottom-bar) + 8px);
   }
 }
@@ -3625,12 +3684,6 @@ textarea.new-issue__title {
   from {
     opacity: 0;
     transform: translateX(32px);
-  }
-}
-
-@keyframes breathe {
-  50% {
-    transform: scaleY(1.03);
   }
 }
 

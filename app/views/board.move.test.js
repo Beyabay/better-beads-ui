@@ -201,6 +201,44 @@ describe('views/board: empty lanes', () => {
       'Nothing in progress'
     );
   });
+
+  test('Froggor waits with an open mouth and swallows a dropped card', async () => {
+    vi.useFakeTimers();
+    const transport = vi.fn(async () => null);
+    const { mount } = await setup(transport);
+    const lane = /** @type {HTMLElement} */ (
+      mount.querySelector('#blocked-col')
+    );
+    const picture = () =>
+      mount
+        .querySelector('.froggor')
+        ?.getAttribute('src')
+        ?.replace(/.*\/|\.svg.*/g, '');
+    const drag = (
+      /** @type {string} */ type,
+      /** @type {Element | null} */ over
+    ) =>
+      over?.dispatchEvent(
+        Object.assign(new Event(type, { bubbles: true, cancelable: true }), {
+          dataTransfer: { getData: () => 'UI-1' }
+        })
+      );
+
+    expect(picture()).toBe('sleep');
+    drag('dragover', lane);
+    expect(picture()).toBe('wait');
+    drag('dragover', mount.querySelector('#ready-col'));
+    expect(picture()).toBe('wait-over');
+    drag('dragover', lane);
+    drag('drop', lane);
+    expect(picture()).toBe('gulp');
+    expect(lane.querySelector('.board-card')).not.toBeNull();
+
+    vi.advanceTimersByTime(4000);
+    expect(lane.querySelector('.froggor')).toBeNull();
+    expect(picture()).toBe('sleep');
+    vi.useRealTimers();
+  });
 });
 
 describe('views/board: lane tabs', () => {
