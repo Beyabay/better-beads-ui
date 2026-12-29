@@ -235,6 +235,9 @@ export function createPalette(
    * @param {KeyboardEvent} ev
    */
   function onKeydown(ev) {
+    if (ev.isComposing) {
+      return;
+    }
     if (ev.key === 'ArrowDown' || ev.key === 'ArrowUp') {
       ev.preventDefault();
       active += ev.key === 'ArrowDown' ? 1 : -1;

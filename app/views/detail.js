@@ -392,6 +392,9 @@ export function createDetailView(
    */
   function onDraftKeydown(is_multiline) {
     return (ev) => {
+      if (ev.isComposing) {
+        return;
+      }
       if (ev.key === 'Escape') {
         ev.preventDefault();
         ev.stopPropagation();
