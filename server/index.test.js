@@ -7,8 +7,9 @@ import fs from 'node:fs';
 import { createServer } from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
-import { afterEach, beforeEach, describe, expect, test } from 'vitest';
+import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { WebSocket } from 'ws';
+import { freePort } from '../test/free-port.js';
 
 const SERVER_URL = new URL('./index.js', import.meta.url).href;
 
@@ -58,19 +59,28 @@ afterEach(async () => {
   fs.rmSync(folder, { recursive: true, force: true });
 });
 
-/** @returns {Promise<number>} A port that is free at this moment. */
-async function freePort() {
-  const probe = createServer().listen(0, '127.0.0.1');
-  await once(probe, 'listening');
-  const { port } = /** @type {import('node:net').AddressInfo} */ (
-    probe.address()
-  );
-  probe.close();
-  await once(probe, 'close');
-  return port;
-}
-
 describe('server process', () => {
+  test('offers a workspace that is created after the start', async () => {
+    const port = await freePort();
+    const server = startServer(String(port));
+    await once(/** @type {any} */ (server.stdout), 'data');
+    const readWorkspaces = async () => {
+      const res = await fetch(`http://127.0.0.1:${port}/api/workspaces`);
+      const { workspaces } = await res.json();
+      return workspaces.map((/** @type {{ path: string }} */ w) => w.path);
+    };
+    const before = await readWorkspaces();
+
+    fs.mkdirSync(path.join(folder, '.beads'));
+    fs.writeFileSync(path.join(folder, '.beads', 'metadata.json'), '{}');
+
+    expect(before).toEqual([]);
+    await vi.waitFor(
+      async () => expect(await readWorkspaces()).toEqual([folder]),
+      { timeout: 4000, interval: 200 }
+    );
+  });
+
   test.each(['SIGINT', 'SIGTERM'])(
     'disconnects its clients and exits on %s',
     async (signal) => {
@@ -105,6 +115,6 @@ describe('server process', () => {
     other.close();
 
     expect(code).toBe(1);
-    expect(stderr).toContain('EADDRINUSE');
+    expect(stderr).toMatch(/^The server could not start: .*EADDRINUSE.*\n$/);
   });
 });

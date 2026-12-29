@@ -5,6 +5,7 @@ import express from 'express';
 import fs from 'node:fs';
 import path from 'node:path';
 import { refuseHost } from './access.js';
+import { APP_NAME } from './config.js';
 import {
   getAvailableWorkspaces,
   registerWorkspace
@@ -22,6 +23,9 @@ export function createApp(config) {
   // Basic hardening and config
   app.disable('x-powered-by');
   app.use((req, res, next) => {
+    // Another website must not show the UI in a frame and catch clicks on it.
+    res.setHeader('X-Frame-Options', 'DENY');
+    res.setHeader('Content-Security-Policy', "frame-ancestors 'none'");
     const refusal = refuseHost(req.headers.host, config.host);
     if (refusal) {
       res.status(403).type('text/plain').send(refusal);
@@ -30,14 +34,15 @@ export function createApp(config) {
     next();
   });
 
-  // Health endpoint
+  // Health endpoint. The CLI checks the name and process id before it stops
+  // a process.
   /**
    * @param {Request} _req
    * @param {Response} res
    */
   app.get('/healthz', (_req, res) => {
     res.type('application/json');
-    res.status(200).send({ ok: true });
+    res.status(200).send({ ok: true, name: APP_NAME, pid: process.pid });
   });
 
   // Enable JSON body parsing for API endpoints

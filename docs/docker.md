@@ -37,6 +37,8 @@ For a folder that does not use Beads yet, create the database first:
 docker compose exec better-beads-ui bd init
 ```
 
+The UI finds the new database within a few seconds. Reload the page then.
+
 ## Settings
 
 | Variable             | Use                                               |
@@ -48,8 +50,38 @@ docker compose exec better-beads-ui bd init
 | `BD_DISABLE_METRICS` | Set to `1` to stop `bd` sending usage numbers     |
 
 IP addresses and `localhost` are always allowed. If you open the UI under
-another name, for example behind a reverse proxy, add that name to
-`BDUI_ALLOWED_HOSTS`. A proxy that others can reach needs its own login.
+another name, add that name to `BDUI_ALLOWED_HOSTS`.
+
+## Behind a reverse proxy
+
+Set `BDUI_ALLOWED_HOSTS` to the name in the address bar of the browser, without
+a port. `*` is not enough here: live updates need the name itself. The proxy has
+to pass on WebSockets. A proxy that others can reach needs its own login.
+
+An example for nginx, with `BDUI_ALLOWED_HOSTS=beads.example.com`:
+
+```nginx
+map $http_upgrade $connection_upgrade {
+  default upgrade;
+  '' close;
+}
+
+server {
+  listen 80;
+  server_name beads.example.com;
+
+  location / {
+    proxy_pass http://127.0.0.1:3000;
+    proxy_http_version 1.1;
+    proxy_set_header Host $host;
+    proxy_set_header Upgrade $http_upgrade;
+    proxy_set_header Connection $connection_upgrade;
+  }
+}
+```
+
+Use it under a name of its own, not under a path such as `/beads/`. No website
+can show the UI in a frame.
 
 ## Jira
 

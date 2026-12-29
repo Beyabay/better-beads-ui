@@ -89,6 +89,17 @@ export function getLogFilePath() {
 }
 
 /**
+ * @returns {string} Empty while there is no log.
+ */
+export function readLog() {
+  try {
+    return readOwnFile(getLogFilePath());
+  } catch {
+    return '';
+  }
+}
+
+/**
  * Read a file that this user wrote. `BDUI_RUNTIME_DIR` may be a folder that
  * other users can write to.
  *
@@ -355,6 +366,9 @@ function sleep(ms) {
  * @returns {number | null}
  */
 export function detectListeningPort(pid) {
+  if (process.platform === 'win32') {
+    return null;
+  }
   try {
     const output = execFileSync(
       'lsof',

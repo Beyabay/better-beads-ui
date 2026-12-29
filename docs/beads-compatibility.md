@@ -1,9 +1,11 @@
 # Beads compatibility
 
-The compatibility target is **Beads (`bd`) 1.3.1**, the latest stable release
-verified on 2026-10-22. Use Node.js 22 or later. CI runs the real CLI/Dolt
-integration on Node.js 24 in addition to the regular unit suite on both
-versions.
+CI tests the UI against **Beads (`bd`) 1.4.2**, the version in the Docker image.
+The integration suite below runs with `bd` 1.3.1 and later. The UI shows a
+warning for a `bd` older than 1.0.0.
+
+Use Node.js 22 or later. CI runs the integration suite on Node.js 24, and the
+unit suite on Node.js 22 and 24.
 
 ## Issue types
 
@@ -19,12 +21,12 @@ CLI's default type. Omitting the type retains the CLI default.
 
 ```sh
 npm ci
-npm install --global @beads/bd@1.3.1
+npm install --global @beads/bd@1.4.2
 npm run test:beads
 ```
 
-Set `BD_BIN` if the exact binary is installed elsewhere. The runner refuses
-other CLI versions. Git must be available. It always creates its own two
+Set `BD_BIN` to use another `bd` than the one on the `PATH`. The runner refuses
+versions before 1.3.1. Git must be available. It always creates its own two
 temporary git/Dolt workspaces and isolated home directory; it accepts no target
 workspace. All mutations affect disposable fixtures, not the repository's
 issues. It needs a local loopback socket but no external service or network.

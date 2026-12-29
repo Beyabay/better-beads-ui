@@ -1,8 +1,9 @@
+import { EventEmitter } from 'node:events';
 import path from 'node:path';
 import { beforeEach, describe, expect, test, vi } from 'vitest';
 import { watchDb } from './watcher.js';
 
-/** @type {{ dir: string, cb: (event: string, filename?: string) => void, w: { close: () => void } }[]} */
+/** @type {{ dir: string, cb: (event: string, filename?: string) => void, fail: (err: Error) => void, close: import('vitest').Mock }[]} */
 const watchers = [];
 /**
  * The files that the mocked `node:fs` sees: path to content.
@@ -17,15 +18,16 @@ const fake_files = new Map();
  */
 vi.mock('node:fs', () => {
   const watch = vi.fn((dir, _opts, cb) => {
-    // Minimal event emitter interface for FSWatcher
-    const handlers = /** @type {{ close: Array<() => void> }} */ ({
-      close: []
-    });
-    const w = {
-      close: () => handlers.close.forEach((fn) => fn())
+    const watcher = Object.assign(new EventEmitter(), { close: vi.fn() });
+    const fail = (/** @type {Error} */ err) => watcher.emit('error', err);
+    /** @type {typeof watchers[number]['cb']} */
+    const send = (event, filename) => {
+      if (watcher.close.mock.calls.length === 0) {
+        cb(event, filename);
+      }
     };
-    watchers.push({ dir, cb, w });
-    return /** @type {any} */ (w);
+    watchers.push({ dir, cb: send, fail, close: watcher.close });
+    return watcher;
   });
   /**
    * Return the content of a fake file, or throw like a missing file does.
@@ -54,6 +56,8 @@ vi.mock('node:fs', () => {
     statSync,
     // only has to throw when the file is missing
     accessSync: readFileSync,
+    existsSync: (/** @type {string} */ file_path) =>
+      fake_files.has(file_path) || statSync(file_path).isDirectory(),
     constants: { F_OK: 0 }
   };
   return { default: mocked, ...mocked };
@@ -65,11 +69,17 @@ vi.mock('node:fs', () => {
 beforeEach(() => {
   watchers.length = 0;
   fake_files.clear();
+  vi.unstubAllEnvs();
   vi.useFakeTimers();
   vi.spyOn(console, 'warn').mockImplementation(() => {});
 });
 
 describe('watchDb', () => {
+  beforeEach(() => {
+    fake_files.set(path.normalize('/repo/.beads/ui.db'), '');
+    fake_files.set(path.normalize('/other/.beads/alt.db'), '');
+  });
+
   test('debounces rapid change events', () => {
     const calls = [];
     const handle = watchDb('/repo', () => calls.push(null), {
@@ -137,30 +147,85 @@ describe('watchDb', () => {
     handle.close();
   });
 
-  test('ignores changes during cooldown window', () => {
-    const calls = [];
-    const handle = watchDb('/repo', () => calls.push(null), {
+  test('reports a change made during the cooldown after it ends', () => {
+    const onChange = vi.fn();
+    const handle = watchDb('/repo', onChange, {
       debounce_ms: 10,
       cooldown_ms: 100,
       explicit_db: '/repo/.beads/ui.db'
     });
     const { cb } = watchers[0];
-
     cb('change', 'ui.db');
     vi.advanceTimersByTime(10);
-    expect(calls.length).toBe(1);
 
     cb('change', 'ui.db');
-    vi.advanceTimersByTime(10);
-    expect(calls.length).toBe(1);
+    vi.advanceTimersByTime(99);
+    expect(onChange).toHaveBeenCalledTimes(1);
+    vi.advanceTimersByTime(1);
 
-    vi.advanceTimersByTime(100);
-    cb('change', 'ui.db');
-    vi.advanceTimersByTime(10);
-    expect(calls.length).toBe(2);
-
+    expect(onChange).toHaveBeenCalledTimes(2);
     handle.close();
   });
+
+  /**
+   * Windows sends this event again and again until the watcher is closed.
+   */
+  test('closes the watcher when its folder is deleted', () => {
+    const handle = watchDb('/repo', () => {}, {
+      explicit_db: '/repo/.beads/ui.db'
+    });
+    const [{ cb, close }] = watchers;
+
+    fake_files.clear();
+    cb('rename', '\\\\?\\C:\\repo\\.beads');
+
+    expect(close).toHaveBeenCalledTimes(1);
+    handle.close();
+  });
+
+  test('watches again after the watcher failed', () => {
+    const onChange = vi.fn();
+    const handle = watchDb('/repo', onChange, {
+      explicit_db: '/repo/.beads/ui.db'
+    });
+
+    watchers[0].fail(new Error('EPERM'));
+    vi.advanceTimersByTime(3000);
+
+    expect(watchers[0].close).toHaveBeenCalledTimes(1);
+    expect(watchers).toHaveLength(2);
+    expect(onChange).toHaveBeenCalledTimes(1);
+    handle.close();
+  });
+});
+
+describe('watchDb with a Dolt server', () => {
+  /**
+   * The server writes these files when somebody only reads, so every refresh
+   * would cause the next one.
+   */
+  test.each(['dolt-server.log', 'dolt-server.activity', 'dolt.gate.lock'])(
+    'ignores %s',
+    (file) => {
+      vi.stubEnv('BEADS_DB', '');
+      const root_dir = path.resolve('/server-repo');
+      fake_files.set(
+        path.join(root_dir, '.beads', 'metadata.json'),
+        JSON.stringify({ dolt_mode: 'server' })
+      );
+      const onChange = vi.fn();
+      const handle = watchDb(root_dir, onChange);
+
+      watchers[0].cb('change', file);
+      vi.advanceTimersByTime(1000);
+      expect(onChange).not.toHaveBeenCalled();
+      watchers[0].cb('change', 'last-touched');
+      vi.advanceTimersByTime(1000);
+
+      expect(onChange).toHaveBeenCalledTimes(1);
+      handle.close();
+    }
+  );
 });
 
 /**
@@ -274,6 +339,43 @@ describe('watchDb with embedded Dolt', () => {
     handle.close();
   });
 
+  test('finds a database that is created later', () => {
+    fake_files.clear();
+    const onChange = vi.fn();
+    const handle = watchDb(root_dir, onChange);
+    fake_files.set(
+      path.join(beads_dir, 'metadata.json'),
+      JSON.stringify({ dolt_mode: 'embedded', dolt_database: 'demo' })
+    );
+    fake_files.set(manifest_path, 'root-1');
+    vi.advanceTimersByTime(5000);
+    expect(onChange).toHaveBeenCalledTimes(1);
+
+    fake_files.set(manifest_path, 'root-2');
+    vi.advanceTimersByTime(5000);
+
+    expect(onChange).toHaveBeenCalledTimes(2);
+    handle.close();
+  });
+
+  /**
+   * `bd init` writes the metadata before the database itself.
+   */
+  test('watches the manifest once it follows the metadata', () => {
+    fake_files.delete(manifest_path);
+    const onChange = vi.fn();
+    const handle = watchDb(root_dir, onChange);
+    fake_files.set(manifest_path, 'root-1');
+    vi.advanceTimersByTime(5000);
+    onChange.mockClear();
+
+    fake_files.set(manifest_path, 'root-2');
+    vi.advanceTimersByTime(5000);
+
+    expect(onChange).toHaveBeenCalledTimes(1);
+    handle.close();
+  });
+
   /**
    * A closed watcher must not leave its timer running.
    */
@@ -292,6 +394,7 @@ describe('watchDb with embedded Dolt', () => {
    * After switching workspaces, writes to the old one are of no interest.
    */
   test('stops checking the previous workspace after rebind', () => {
+    fake_files.set(path.normalize('/other/.beads/ui.db'), '');
     const onChange = vi.fn();
     const handle = watchDb(root_dir, onChange);
 

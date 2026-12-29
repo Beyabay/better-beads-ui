@@ -32,22 +32,6 @@ jobs:
           path: '*.tgz'
           if-no-files-found: error
 
-  github-release:
-    needs: pack
-    runs-on: ubuntu-latest
-    permissions:
-      contents: write
-    steps:
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: package
-      - name: Attach the package to a GitHub release
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          gh release create "$GITHUB_REF_NAME" ./*.tgz \
-            --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes
-
   image:
     needs: pack
     runs-on: ubuntu-latest
@@ -90,7 +74,13 @@ jobs:
         id: token
         env:
           NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
-        run: echo "present=${NPM_TOKEN:+yes}" >> "$GITHUB_OUTPUT"
+        run: |
+          echo "present=${NPM_TOKEN:+yes}" >> "$GITHUB_OUTPUT"
+          if [ -z "$NPM_TOKEN" ]; then
+            message="$GITHUB_REF_NAME was not published to npm: the secret NPM_TOKEN is not set."
+            echo "::warning title=Not on npm::$message"
+            echo "$message" >> "$GITHUB_STEP_SUMMARY"
+          fi
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         if: steps.token.outputs.present == 'yes'
         with:
@@ -105,3 +95,22 @@ jobs:
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
         run: npm publish ./*.tgz --provenance --access public
+
+  # Last, so that a release only appears when everything in it is published.
+  github-release:
+    needs: [image, npm]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: package
+      - name: Copy the package to a name that is the same in every release
+        run: cp better-beads-ui-*.tgz better-beads-ui.tgz
+      - name: Attach the package to a GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" ./*.tgz \
+            --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes

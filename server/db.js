@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { findMainProject } from './git-worktree.js';
 
 /**
  * Resolve the SQLite DB path used by beads according to precedence:
@@ -64,7 +65,7 @@ export function resolveWorkspaceDatabase(options = {}) {
   }
 
   const cwd = options.cwd ? path.resolve(options.cwd) : process.cwd();
-  const metadata_path = findNearestBeadsMetadata(cwd);
+  const metadata_path = findNearestBeadsMetadata(findMainProject(cwd) ?? cwd);
   if (metadata_path) {
     return {
       path: path.dirname(metadata_path),

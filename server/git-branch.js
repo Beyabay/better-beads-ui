@@ -27,7 +27,7 @@ export function readGitBranch(dir) {
  * @param {string} start
  * @returns {string | null}
  */
-function findDotGit(start) {
+export function findDotGit(start) {
   const dot_git = path.join(start, '.git');
   if (fs.existsSync(dot_git)) {
     return dot_git;
@@ -42,7 +42,7 @@ function findDotGit(start) {
  * @param {string} dot_git
  * @returns {string}
  */
-function resolveGitDir(dot_git) {
+export function resolveGitDir(dot_git) {
   if (fs.statSync(dot_git).isDirectory()) {
     return dot_git;
   }

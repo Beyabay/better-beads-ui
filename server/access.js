@@ -13,9 +13,7 @@ const LOCAL_SUFFIXES = ['.localhost', '.local', '.ts.net'];
  */
 export function refuseHost(host_header, configured_host) {
   const host = hostName(host_header || '');
-  const allowed = (process.env.BDUI_ALLOWED_HOSTS || '')
-    .split(',')
-    .map((name) => hostName(name.trim()));
+  const allowed = allowedHosts();
   if (
     allowed.includes('*') ||
     (host.length > 0 &&
@@ -33,6 +31,8 @@ export function refuseHost(host_header, configured_host) {
 /**
  * Check that a WebSocket was opened by a page this server delivered. Browsers
  * let any website open a WebSocket to localhost, but always send its Origin.
+ * Behind a reverse proxy the Host may be another one, or lack the port, so a
+ * page under a name in BDUI_ALLOWED_HOSTS is fine too.
  *
  * @param {string | undefined} origin - Absent for clients that are no browser.
  * @param {string | undefined} host_header
@@ -45,13 +45,26 @@ export function refuseOrigin(origin, host_header) {
   try {
     const page = new URL(origin);
     // The same scheme on both sides drops the default port from both.
-    if (page.host === new URL(`${page.protocol}//${host_header}`).host) {
+    if (
+      allowedHosts().includes(hostName(page.host)) ||
+      page.host === new URL(`${page.protocol}//${host_header}`).host
+    ) {
       return null;
     }
   } catch {
     // An opaque origin such as "null" is never ours.
   }
   return `The website "${origin}" is not allowed to connect to this server.`;
+}
+
+/**
+ * @returns {string[]} The names in BDUI_ALLOWED_HOSTS.
+ */
+function allowedHosts() {
+  return (process.env.BDUI_ALLOWED_HOSTS || '')
+    .split(',')
+    .map((name) => hostName(name.trim()))
+    .filter((name) => name.length > 0);
 }
 
 /**

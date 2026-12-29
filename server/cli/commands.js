@@ -1,10 +1,12 @@
-import { getConfig } from '../config.js';
+import { getConfig, getServerUrl } from '../config.js';
 import { resolveWorkspaceDatabase } from '../db.js';
 import {
   detectListeningPort,
   findAvailablePort,
+  getLogFilePath,
   isProcessRunning,
   printServerUrl,
+  readLog,
   readPidFile,
   readServerAddress,
   removePidFile,
@@ -13,21 +15,20 @@ import {
 } from './daemon.js';
 import {
   fetchWorkspacesFromServer,
+  isServerProcess,
   openUrl,
-  registerWorkspaceWithServer,
-  waitForServer
+  registerWorkspaceWithServer
 } from './open.js';
 
-const RESTART_SERVER_READY_MS = 400;
-
-const STARTUP_SETTLE_MS = 200;
+const STARTUP_LIMIT_MS = 10000;
+const STARTUP_CHECK_MS = 50;
 const REGISTER_RETRY_ATTEMPTS = 5;
 const REGISTER_RETRY_DELAY_MS = 150;
 
 /**
  * Handle `start` command. Idempotent when already running.
  * - Spawns a detached server process, writes PID file, returns 0.
- * - If already running (PID file present and process alive), prints URL and returns 0.
+ * - If already running (see findRunningServer), prints URL and returns 0.
  *
  * @param {{ open?: boolean, is_debug?: boolean, host?: string, port?: number }} [options]
  * @returns {Promise<number>} Exit code (0 on success)
@@ -46,11 +47,10 @@ export async function handleStart(options) {
     process.env.PORT = String(options.port);
   }
 
-  const existing_pid = readPidFile();
-  if (existing_pid && isProcessRunning(existing_pid)) {
+  const running = await findRunningServer();
+  if (running) {
     // Server is already running - register this workspace dynamically
-    useAddressOfServer(existing_pid);
-    const { url } = getConfig();
+    const { url } = running;
     const registered = await registerCurrentWorkspace(url, cwd);
     if (registered) {
       console.log('Workspace registered: %s', cwd);
@@ -62,12 +62,8 @@ export async function handleStart(options) {
     }
     return 0;
   }
-  if (existing_pid && !isProcessRunning(existing_pid)) {
-    // stale PID file
-    removePidFile();
-  }
 
-  const { port: config_port, host: config_host } = getConfig();
+  const { port: config_port, host: config_host, url: config_url } = getConfig();
 
   // When the user did not pass an explicit --port, check whether the default
   // port is already in use. If something is already listening, try to register
@@ -86,13 +82,12 @@ export async function handleStart(options) {
     }
     if (available !== config_port) {
       // Default port is busy — try to register with whatever is there.
-      const existing_url = `http://${config_host}:${config_port}`;
-      const registered = await registerCurrentWorkspace(existing_url, cwd);
+      const registered = await registerCurrentWorkspace(config_url, cwd);
       if (registered) {
         console.log('Workspace registered with existing server: %s', cwd);
-        console.log('beads ui   listening on %s', existing_url);
+        console.log('beads ui   listening on %s', config_url);
         if (should_open) {
-          await openUrl(existing_url);
+          await openUrl(config_url);
         }
         return 0;
       }
@@ -107,6 +102,7 @@ export async function handleStart(options) {
     process.env.PORT = String(effective_port);
   }
   const { url } = getConfig();
+  const old_log = readLog();
 
   const started = startDaemon({
     is_debug: options?.is_debug,
@@ -114,10 +110,7 @@ export async function handleStart(options) {
     port: effective_port
   });
   if (started && started.pid > 0) {
-    // Give the spawned daemon a brief moment to fail fast (for example EADDRINUSE).
-    await sleep(STARTUP_SETTLE_MS);
-
-    if (!isProcessRunning(started.pid)) {
+    if (!(await waitUntilStarted(url, started.pid))) {
       removePidFile();
 
       // If another server is already running at the configured URL, register this
@@ -131,6 +124,9 @@ export async function handleStart(options) {
         console.log('beads ui   listening on %s', url);
         return 0;
       }
+      const reason = readLog().slice(old_log.length).trim();
+      console.error(reason || 'The server stopped without a message.');
+      console.error('Log file: %s', getLogFilePath());
       return 1;
     }
 
@@ -141,8 +137,6 @@ export async function handleStart(options) {
     printServerUrl();
     // Auto-open the browser once for a fresh daemon start
     if (should_open) {
-      // Wait briefly for the server to accept connections (single retry window)
-      await waitForServer(url, 600);
       // Best-effort open; ignore result
       await openUrl(url);
     }
@@ -153,21 +147,48 @@ export async function handleStart(options) {
 }
 
 /**
- * Make getConfig() describe the running server, which may listen on another
- * port than the default one.
+ * The process and address that an earlier start saved, while that process
+ * runs. The address is a guess when only the process id is known.
  *
- * @param {number} pid
+ * @returns {{ pid: number, host: string, port: number, url: string } | null}
  */
-function useAddressOfServer(pid) {
+function readSavedServer() {
+  const pid = readPidFile();
+  if (!pid || !isProcessRunning(pid)) {
+    return null;
+  }
   const address = readServerAddress();
-  const port = address?.port ?? detectListeningPort(pid);
-  if (address) {
-    process.env.HOST = address.host;
+  const config = getConfig();
+  const host = address?.host ?? config.host;
+  const port = address?.port ?? detectListeningPort(pid) ?? config.port;
+  return { pid, host, port, url: getServerUrl(host, port) };
+}
+
+/**
+ * The server that an earlier start left running. Its process id may belong to
+ * another program by now, so the server has to confirm it.
+ */
+async function findRunningServer() {
+  const saved = readSavedServer();
+  return saved && (await isServerProcess(saved.url, saved.pid)) ? saved : null;
+}
+
+/**
+ * Wait until a new server answers.
+ *
+ * @param {string} url
+ * @param {number} pid
+ * @returns {Promise<boolean>} False when the process ended instead.
+ */
+async function waitUntilStarted(url, pid) {
+  const deadline = Date.now() + STARTUP_LIMIT_MS;
+  while (isProcessRunning(pid) && Date.now() < deadline) {
+    if (await isServerProcess(url, pid)) {
+      return true;
+    }
+    await sleep(STARTUP_CHECK_MS);
   }
-  if (port) {
-    process.env.PORT = String(port);
-  }
-  return { host: address?.host, port: port ?? undefined };
+  return isProcessRunning(pid);
 }
 
 /**
@@ -223,23 +244,27 @@ async function registerCurrentWorkspaceWithRetry(url, cwd) {
 /**
  * Handle `stop` command.
  * - Sends SIGTERM and waits for exit (with SIGKILL fallback), removes PID file.
- * - Returns 2 if not running.
+ * - Returns 2 if not running, or when the process is not our server.
  *
  * @returns {Promise<number>} Exit code
  */
 export async function handleStop() {
-  const existing_pid = readPidFile();
-  if (!existing_pid) {
-    return 2;
-  }
-
-  if (!isProcessRunning(existing_pid)) {
-    // stale PID file
+  const saved = readSavedServer();
+  if (!saved) {
     removePidFile();
     return 2;
   }
+  const { pid, url } = saved;
+  if (!(await isServerProcess(url, pid))) {
+    console.error(
+      'Process %d was not stopped: it does not answer as Better Beads UI on %s.',
+      pid,
+      url
+    );
+    return 2;
+  }
 
-  const terminated = await terminateProcess(existing_pid, 5000);
+  const terminated = await terminateProcess(pid, 5000);
   if (terminated) {
     removePidFile();
     return 0;
@@ -262,16 +287,10 @@ export async function handleStop() {
  */
 export async function handleRestart(options) {
   // Capture state from the running server before stopping it.
-  /** @type {{ host?: string, port?: number }} */
-  let address = {};
-  /** @type {Array<{ path: string, database: string }>} */
-  let saved_workspaces = [];
-  const existing_pid = readPidFile();
-  if (existing_pid && isProcessRunning(existing_pid)) {
-    address = useAddressOfServer(existing_pid);
-    const { url } = getConfig();
-    saved_workspaces = await fetchWorkspacesFromServer(url);
-  }
+  const running = await findRunningServer();
+  const saved_workspaces = running
+    ? await fetchWorkspacesFromServer(running.url)
+    : [];
 
   const stop_code = await handleStop();
   // 0 = stopped, 2 = not running; both are acceptable to proceed
@@ -281,8 +300,8 @@ export async function handleRestart(options) {
 
   const start_code = await handleStart({
     ...options,
-    host: options?.host ?? address.host,
-    port: options?.port ?? address.port
+    host: options?.host ?? running?.host,
+    port: options?.port ?? running?.port
   });
   if (start_code !== 0) {
     return 1;
@@ -291,7 +310,6 @@ export async function handleRestart(options) {
   // Re-register workspaces from the previous server.
   if (saved_workspaces.length > 0) {
     const { url } = getConfig();
-    await waitForServer(url, RESTART_SERVER_READY_MS);
     for (const ws of saved_workspaces) {
       if (ws.path && ws.database) {
         await registerWorkspaceWithServer(url, {

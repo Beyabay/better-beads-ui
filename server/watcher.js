@@ -3,6 +3,18 @@ import path from 'node:path';
 import { findEmbeddedDoltManifest, resolveWorkspaceDatabase } from './db.js';
 import { debug } from './logging.js';
 
+const log = debug('watcher');
+
+/** The time between two checks where the database is. */
+const LOOKUP_MS = 2000;
+
+/** Files that a Dolt server run by `bd` also writes when no issue changes. */
+const NOISE = /^dolt-server\.|\.lock$/;
+
+/**
+ * @typedef {{ db_path: string, manifest_path: string | null }} Target
+ */
+
 /**
  * Watch the resolved workspace database target and invoke a callback after a
  * debounce window.
@@ -11,6 +23,8 @@ import { debug } from './logging.js';
  * by file name. For embedded Dolt this compares the content of the database
  * manifest, because `bd` touches files in `.beads` even when it only reads. For
  * other backends this watches the workspace `.beads` directory.
+ *
+ * A database that is created, moved or removed later is noticed too.
  *
  * With embedded Dolt, `debounce_ms` is the time between two checks.
  *
@@ -22,31 +36,35 @@ import { debug } from './logging.js';
 export function watchDb(root_dir, onChange, options = {}) {
   const debounce_ms = options.debounce_ms ?? 250;
   const cooldown_ms = options.cooldown_ms ?? 1000;
-  const log = debug('watcher');
 
   /** @type {ReturnType<typeof setTimeout> | undefined} */
   let timer;
-  /** @type {fs.FSWatcher | undefined} */
-  let watcher;
-  /** @type {ReturnType<typeof setInterval> | undefined} */
-  let manifest_timer;
+  /** @type {Target | null} */
+  let watched = null;
+  let stopWatching = () => {};
   let cooldown_until = 0;
-  let current_path = '';
-  let current_dir = '';
-  let current_file = '';
+  let current_root = root_dir;
+  let current_explicit = options.explicit_db;
+
+  const report = () => {
+    onChange();
+    cooldown_until = Date.now() + cooldown_ms;
+  };
 
   /**
-   * Schedule the debounced onChange callback.
+   * Report a change after the debounce window and not before the cooldown ends.
    */
   const schedule = () => {
-    if (timer) {
-      clearTimeout(timer);
-    }
-    timer = setTimeout(() => {
-      onChange();
-      cooldown_until = Date.now() + cooldown_ms;
-    }, debounce_ms);
+    clearTimeout(timer);
+    const cooldown_left = cooldown_until - Date.now();
+    timer = setTimeout(report, Math.max(debounce_ms, cooldown_left));
     timer.unref();
+  };
+
+  const unwatch = () => {
+    stopWatching();
+    stopWatching = () => {};
+    watched = null;
   };
 
   /**
@@ -57,7 +75,7 @@ export function watchDb(root_dir, onChange, options = {}) {
    */
   const watchManifest = (manifest_path) => {
     let last_manifest = readManifest(manifest_path);
-    manifest_timer = setInterval(() => {
+    const manifest_timer = setInterval(() => {
       if (Date.now() < cooldown_until) {
         return;
       }
@@ -67,84 +85,98 @@ export function watchDb(root_dir, onChange, options = {}) {
       }
       last_manifest = manifest;
       log('dolt manifest changed');
-      onChange();
-      cooldown_until = Date.now() + cooldown_ms;
+      report();
     }, debounce_ms);
     manifest_timer.unref();
+    return () => clearInterval(manifest_timer);
   };
 
   /**
-   * Attach a watcher to the directory containing the resolved DB path.
+   * Report the changes in the folder of the database.
    *
-   * @param {string} base_dir
-   * @param {string | undefined} explicit_db
+   * @param {string} db_path
    */
-  const bind = (base_dir, explicit_db) => {
-    const resolved = resolveWorkspaceDatabase({ cwd: base_dir, explicit_db });
-    current_path = resolved.path;
-    if (pathIsDirectory(current_path)) {
-      current_dir = current_path;
-      current_file = '';
-    } else {
-      current_dir = path.dirname(current_path);
-      current_file = path.basename(current_path);
-    }
-    if (!resolved.exists) {
-      log(
-        'resolved workspace database missing: %s – Hint: set --db, export BEADS_DB, or run `bd init` in your workspace.',
-        current_path
-      );
-    }
-
-    const manifest_path =
-      findEmbeddedDoltManifest(current_dir) ??
-      // BEADS_DB may name the folder of the database inside `.beads`.
-      findEmbeddedDoltManifest(path.dirname(current_dir));
-    if (manifest_path) {
-      watchManifest(manifest_path);
-      return;
-    }
-
-    // (Re)create watcher
-    try {
-      watcher = fs.watch(
-        current_dir,
-        { persistent: true },
-        (event_type, filename) => {
-          if (current_file && filename && String(filename) !== current_file) {
-            return;
-          }
-          if (event_type === 'change' || event_type === 'rename') {
-            if (Date.now() < cooldown_until) {
-              return;
-            }
-            log('fs %s %s', event_type, filename || '');
-            schedule();
-          }
-        }
-      );
-    } catch (err) {
-      log('unable to watch directory %s %o', current_dir, err);
-    }
+  const watchFolder = (db_path) => {
+    const is_folder = pathIsDirectory(db_path);
+    const dir = is_folder ? db_path : path.dirname(db_path);
+    const file = is_folder ? '' : path.basename(db_path);
+    const watcher = fs.watch(dir, { persistent: true }, (type, filename) => {
+      // Windows repeats this event without end once the folder is deleted.
+      if (type === 'rename' && !pathIsDirectory(dir)) {
+        log('%s is gone', dir);
+        unwatch();
+        return;
+      }
+      const name = String(filename ?? '');
+      if ((file && name && name !== file) || NOISE.test(name)) {
+        return;
+      }
+      log('fs %s %s', type, name);
+      schedule();
+    });
+    watcher.on('error', (err) => {
+      log('lost the watcher of %s %o', dir, err);
+      unwatch();
+    });
+    return () => watcher.close();
   };
 
-  // initial bind
-  bind(root_dir, options.explicit_db);
+  /**
+   * Watch the database where it is now.
+   *
+   * @returns {boolean} Whether this is another database than before.
+   */
+  const lookup = () => {
+    const target = findTarget(current_root, current_explicit);
+    if (
+      target?.db_path === watched?.db_path &&
+      target?.manifest_path === watched?.manifest_path
+    ) {
+      return false;
+    }
+    unwatch();
+    if (!target) {
+      log('the database of %s is gone', current_root);
+      return false;
+    }
+    try {
+      stopWatching = target.manifest_path
+        ? watchManifest(target.manifest_path)
+        : watchFolder(target.db_path);
+    } catch (err) {
+      log('unable to watch %s %o', target.db_path, err);
+      return false;
+    }
+    log('watching %s', target.db_path);
+    watched = target;
+    return true;
+  };
+
+  lookup();
+  if (!watched) {
+    log(
+      'no workspace database for %s – Hint: set --db, export BEADS_DB, or run `bd init` in your workspace.',
+      root_dir
+    );
+  }
+  const lookup_timer = setInterval(() => {
+    if (lookup()) {
+      schedule();
+    }
+  }, LOOKUP_MS);
+  lookup_timer.unref();
 
   return {
     get path() {
-      return current_path;
+      return watched?.db_path ?? '';
     },
     /**
      * Stop watching and drop a change that was not reported yet.
      */
     close() {
-      if (timer) {
-        clearTimeout(timer);
-        timer = undefined;
-      }
-      clearInterval(manifest_timer);
-      watcher?.close();
+      clearTimeout(timer);
+      clearInterval(lookup_timer);
+      unwatch();
     },
     /**
      * Re-resolve and reattach watcher when root_dir or explicit_db changes.
@@ -152,22 +184,31 @@ export function watchDb(root_dir, onChange, options = {}) {
      * @param {{ root_dir?: string, explicit_db?: string }} [opts]
      */
     rebind(opts = {}) {
-      const next_root = opts.root_dir ? String(opts.root_dir) : root_dir;
-      const next_explicit = opts.explicit_db ?? options.explicit_db;
-      const next_resolved = resolveWorkspaceDatabase({
-        cwd: next_root,
-        explicit_db: next_explicit
-      });
-      const next_path = next_resolved.path;
-      if (next_path !== current_path) {
-        // swap watcher
-        clearInterval(manifest_timer);
-        watcher?.close();
+      current_root = opts.root_dir ?? root_dir;
+      current_explicit = opts.explicit_db ?? options.explicit_db;
+      if (lookup()) {
         cooldown_until = 0;
-        bind(next_root, next_explicit);
       }
     }
   };
+}
+
+/**
+ * @param {string} root_dir
+ * @param {string | undefined} explicit_db
+ * @returns {Target | null} Null while there is no database.
+ */
+function findTarget(root_dir, explicit_db) {
+  const { path: db_path, exists } = resolveWorkspaceDatabase({
+    cwd: root_dir,
+    explicit_db
+  });
+  const dir = pathIsDirectory(db_path) ? db_path : path.dirname(db_path);
+  const manifest_path =
+    findEmbeddedDoltManifest(dir) ??
+    // BEADS_DB may name the folder of the database inside `.beads`.
+    findEmbeddedDoltManifest(path.dirname(dir));
+  return exists || manifest_path ? { db_path, manifest_path } : null;
 }
 
 /**

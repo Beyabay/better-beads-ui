@@ -5,6 +5,7 @@ import {
   afterAll,
   afterEach,
   beforeAll,
+  beforeEach,
   describe,
   expect,
   test,
@@ -17,7 +18,7 @@ import * as open from './open.js';
 // Mock open.js to avoid external effects
 vi.mock('./open.js', () => ({
   openUrl: async () => true,
-  waitForServer: async () => {},
+  isServerProcess: vi.fn(async () => true),
   fetchWorkspacesFromServer: vi.fn(async () => []),
   registerWorkspaceWithServer: vi.fn(async () => true)
 }));
@@ -34,15 +35,6 @@ vi.mock('../db.js', () => ({
     source: 'metadata',
     exists: true
   })
-}));
-
-// Mock config - mirrors real getConfig() so env var overrides are testable
-vi.mock('../config.js', () => ({
-  getConfig: () => {
-    const port = Number.parseInt(process.env.PORT || '', 10) || 3000;
-    const host = process.env.HOST || '127.0.0.1';
-    return { host, port, url: `http://${host}:${port}` };
-  }
 }));
 
 /** @type {string} */
@@ -211,6 +203,34 @@ describe('handleStart (unit)', () => {
   });
 });
 
+describe('handleStart when the server exits early', () => {
+  beforeEach(() => {
+    vi.spyOn(daemon, 'readPidFile').mockReturnValue(null);
+    vi.spyOn(daemon, 'startDaemon').mockReturnValue({ pid: 7777 });
+    vi.spyOn(daemon, 'isProcessRunning').mockReturnValue(false);
+    vi.mocked(open.registerWorkspaceWithServer).mockResolvedValue(false);
+  });
+
+  afterEach(() => {
+    vi.mocked(open.registerWorkspaceWithServer).mockResolvedValue(true);
+  });
+
+  test('prints what this server wrote to the log, and where', async () => {
+    vi.spyOn(daemon, 'readLog')
+      .mockReturnValueOnce('an old error\n')
+      .mockReturnValueOnce('an old error\nport 3210 is taken\n');
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+
+    const code = await handleStart({ port: 3210 });
+
+    expect(code).toBe(1);
+    expect(error.mock.calls).toEqual([
+      ['port 3210 is taken'],
+      ['Log file: %s', path.join(runtime_dir, 'daemon.log')]
+    ]);
+  });
+});
+
 describe('handleStop (unit)', () => {
   test('returns 2 when not running and no PID file', async () => {
     vi.spyOn(daemon, 'readPidFile').mockReturnValue(null);
@@ -330,7 +350,7 @@ describe('handleRestart (unit)', () => {
     );
   });
 
-  test('falls back to default when port detection fails', async () => {
+  test('keeps the default port when port detection fails', async () => {
     vi.spyOn(daemon, 'readPidFile')
       .mockReturnValueOnce(3333)
       .mockReturnValueOnce(3333)
@@ -351,9 +371,8 @@ describe('handleRestart (unit)', () => {
     const code = await handleRestart();
 
     expect(code).toBe(0);
-    // port should not be set — falls through to default
-    expect(start_daemon.mock.calls[0]?.[0]).toEqual(
-      expect.not.objectContaining({ port: expect.any(Number) })
+    expect(start_daemon).toHaveBeenCalledWith(
+      expect.objectContaining({ port: 3000 })
     );
   });
 
@@ -445,6 +464,24 @@ describe('port auto-increment (unit)', () => {
     expect(code).toBe(0);
     // Should NOT have started a new daemon — reused existing
     expect(start_daemon).not.toHaveBeenCalled();
+  });
+
+  test('asks an IPv6 address with a busy port for its server', async () => {
+    process.env.HOST = '::1';
+    const register_workspace = vi
+      .mocked(open.registerWorkspaceWithServer)
+      .mockResolvedValueOnce(true);
+    vi.spyOn(daemon, 'readPidFile').mockReturnValue(null);
+    vi.spyOn(daemon, 'findAvailablePort').mockResolvedValue(3001);
+    vi.spyOn(console, 'log').mockImplementation(() => {});
+
+    const code = await handleStart();
+
+    expect(code).toBe(0);
+    expect(register_workspace).toHaveBeenCalledWith(
+      'http://[::1]:3000',
+      expect.anything()
+    );
   });
 
   test('does not auto-increment when explicit port is given', async () => {

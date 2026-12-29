@@ -188,6 +188,33 @@ describe('WebSocket origin check', () => {
     expect(status).toBe(403);
   });
 
+  test.each([
+    ['its own address as host', '127.0.0.1:3000', 'https://board.example'],
+    ['the host without its port', 'board.example', 'http://board.example:8080']
+  ])('accepts a listed name when a proxy sends %s', async (_, host, origin) => {
+    vi.stubEnv('BDUI_ALLOWED_HOSTS', 'Board.example');
+    const port = await startServer();
+
+    const status = await wsStatus(port, { Host: host, Origin: origin });
+
+    expect(status).toBe(101);
+  });
+
+  test.each([
+    'https://evil.example',
+    'https://board.example.evil.example',
+    'https://board.example@evil.example',
+    'file://',
+    'null'
+  ])('refuses the origin %s next to a listed name', async (origin) => {
+    vi.stubEnv('BDUI_ALLOWED_HOSTS', 'board.example,');
+    const port = await startServer();
+
+    const status = await wsStatus(port, { Origin: origin });
+
+    expect(status).toBe(403);
+  });
+
   test('refuses a rebound host with a matching origin', async () => {
     const port = await startServer();
 

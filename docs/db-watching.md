@@ -15,6 +15,9 @@ The DB path is resolved to match beads CLI precedence:
    file, for example one on Dolt
 5. `~/.beads/default.db` fallback
 
+In a git worktree, step 4 looks in the main project, as `bd` does. A worktree
+with a database of its own (`.beads/embeddeddolt`) keeps using that one.
+
 `bd` runs in the folder of the workspace. A SQLite file found by step 3 is
 passed on in `BEADS_DB`, so the watcher and `bd` use the same database.
 
@@ -26,15 +29,16 @@ server watches the manifest of the database
 which only a write changes. This also works when `BEADS_DB` names `.beads`, the
 folder `.beads/embeddeddolt` or a `beads.db` in `.beads`.
 
-## Behavior When Missing
+## Dolt server
 
-If no database exists at the resolved path (e.g., before `bd init`), the server
-will still attempt to bind a watcher on the containing directory and log a clear
-warning. Initialize a database with one of:
+When `bd` uses a Dolt server, the server watches the files in `.beads`, except
+`dolt-server.*` and `*.lock`, which also change when nothing was edited. `bd`
+touches a file there when an issue is created, updated or closed. A comment or
+label that is added outside the UI shows up with the next such change.
 
-- `bd --db /path/to/file.db init`
-- `export BEADS_DB=/path/to/file.db && bd init`
-- `bd init` in a workspace with a `.beads/` directory
+## When the database is missing
 
-After initialization, changes will be detected without restarting the server.
-The watcher can rebind when the workspace or configuration changes at runtime.
+The server looks for the database every two seconds. It finds one that is
+created, moved or replaced after the start, for example by `bd init`, and then
+refreshes the open lists. When the folder of the database is deleted, the server
+stops watching it and looks again.
