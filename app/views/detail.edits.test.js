@@ -160,8 +160,8 @@ describe('views/detail edits', () => {
     /** @type {HTMLButtonElement} */ (
       mount.querySelector('[aria-label="Edit title"]')
     ).click();
-    const title_input = /** @type {HTMLInputElement} */ (
-      mount.querySelector('h2 input')
+    const title_input = /** @type {HTMLTextAreaElement} */ (
+      mount.querySelector('h2 textarea')
     );
     const save_button = /** @type {HTMLButtonElement} */ (
       mount.querySelector('.detail-title .btn.primary')

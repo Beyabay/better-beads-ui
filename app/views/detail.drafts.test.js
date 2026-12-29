@@ -315,3 +315,75 @@ test('Enter that accepts a word of the keyboard does not save', async () => {
   expect(send.mock.calls.map(([sent]) => sent)).not.toContain('edit-text');
   expect(named('Title').value).toBe('日本');
 });
+
+test('a title pasted from several lines is saved as one line', async () => {
+  const { send } = await openFirst();
+  named('Edit title').click();
+  type('Title', 'One\n  and a half');
+
+  press('Enter');
+  await settle();
+
+  expect(send).toHaveBeenCalledWith('edit-text', {
+    id: 'UI-1',
+    field: 'title',
+    value: 'One and a half'
+  });
+});
+
+describe('a folded form', () => {
+  const fold = () =>
+    /** @type {HTMLDetailsElement} */ (
+      named('Issue this one waits for').closest('details')
+    );
+
+  test('opens with the focus in its field', async () => {
+    await openFirst();
+
+    fold().querySelector('summary')?.click();
+
+    expect(fold().open).toBe(true);
+    expect(document.activeElement).toBe(named('Issue this one waits for'));
+  });
+
+  test('closes with Escape, and leaves the panel open', async () => {
+    await openFirst();
+    fold().open = true;
+    const escape = new KeyboardEvent('keydown', {
+      key: 'Escape',
+      bubbles: true,
+      cancelable: true
+    });
+
+    named('Issue this one waits for').dispatchEvent(escape);
+
+    expect(fold().open).toBe(false);
+    expect(escape.defaultPrevented).toBe(true);
+  });
+
+  test('does not open the form beside it when its link is saved', async () => {
+    await openFirst(async () => ({
+      ...ISSUES[0],
+      dependencies: [{ id: 'UI-7' }]
+    }));
+    fold().open = true;
+    named('Issue this one waits for').value = 'UI-7';
+
+    named('Issue this one waits for').form?.requestSubmit();
+    await settle();
+
+    expect(mount.textContent).toContain('UI-7');
+    expect(mount.querySelector('details[open]')).toBeNull();
+  });
+
+  test('is closed and empty for the next issue', async () => {
+    const { open } = await openFirst();
+    fold().open = true;
+    named('Issue this one waits for').value = 'UI-7';
+
+    await open('UI-2');
+
+    expect(fold().open).toBe(false);
+    expect(named('Issue this one waits for').value).toBe('');
+  });
+});

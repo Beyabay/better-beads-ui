@@ -26,8 +26,8 @@ export function createDeleteDialog(onConfirm) {
             Delete this issue?
           </h2>
           <p class="delete-confirm__message" id="delete-confirm-message">
-            <strong>${id}</strong> <strong>${title || '(no title)'}</strong> is
-            deleted for everyone. This cannot be undone.
+            <strong>${id}</strong>, <strong>${title || '(no title)'}</strong>,
+            will be gone for everyone. You cannot undo this.
           </p>
           <div class="delete-confirm__actions">
             <button

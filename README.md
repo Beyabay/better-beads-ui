@@ -118,7 +118,7 @@ its spinner adds another 32 px.
 | **Issues**         | One list in the order you pick. Change a row in place. Show open work, only what is ready, everything, or the statuses and types you pick.                                           |
 | **Epics**          | Every epic with a bead for each issue. Open one to see and edit its issues. The page remembers which ones you opened.                                                                |
 | **One issue**      | Edit the title, texts, status, priority, type, assignee, due date, labels and links. Write comments in Markdown.                                                                     |
-| **New issue**      | All fields at once, also the epic, the assignee, the labels and the due date.                                                                                                        |
+| **New issue**      | Type a title and press Enter. The epic, assignee, labels and due date unfold below.                                                                                                  |
 | **Search**         | <kbd>Ctrl</kbd> <kbd>K</kbd> finds issues by id, title, label, person or description, and runs commands.                                                                             |
 | **Filters**        | Words, label, person and epic. They stay when you change the view or reload.                                                                                                         |
 | **Columns**        | Show or hide labels, due dates, the last change and the creation date.                                                                                                               |
