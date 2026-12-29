@@ -101,12 +101,22 @@ export function watchDb(root_dir, onChange, options = {}) {
     const dir = is_folder ? db_path : path.dirname(db_path);
     const file = is_folder ? '' : path.basename(db_path);
     const watcher = fs.watch(dir, { persistent: true }, (type, filename) => {
+      // Windows repeats this event without end once the folder is deleted.
+      if (type === 'rename' && !pathIsDirectory(dir)) {
+        log('%s is gone', dir);
+        unwatch();
+        return;
+      }
       const name = String(filename ?? '');
       if ((file && name && name !== file) || NOISE.test(name)) {
         return;
       }
       log('fs %s %s', type, name);
       schedule();
+    });
+    watcher.on('error', (err) => {
+      log('lost the watcher of %s %o', dir, err);
+      unwatch();
     });
     return () => watcher.close();
   };
