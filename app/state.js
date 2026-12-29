@@ -3,7 +3,7 @@
  */
 import { normalizeLabelFilter } from './utils/label-filter.js';
 import { debug } from './utils/logging.js';
-import { normalizeStatusFilters, sameStatusFilters } from './utils/status.js';
+import { normalizeStatusFilters } from './utils/status.js';
 
 /**
  * @import { CustomStatus } from './protocol.js'
@@ -11,11 +11,20 @@ import { normalizeStatusFilters, sameStatusFilters } from './utils/status.js';
  */
 
 /**
- * The status filter is a selection, not a single value: either exactly
- * `['ready']` or a subset of the stored statuses. An empty selection means
- * "all issues". The label filter is one label, or the empty string for any.
+ * What the lists are narrowed to. An empty value means no filter.
  *
- * @typedef {{ status: StatusFilter[], search: string, type: string, label: string }} Filters
+ * The status filter is exactly `['ready']`, exactly `['all']` (every issue,
+ * closed ones too) or a subset of the stored statuses. Empty means every open
+ * issue. `assignee` is a name, or `UNASSIGNED` for issues without one. `epic`
+ * is the id of an epic.
+ *
+ * @typedef {{ status: StatusFilter[], search: string, type: string[], label: string, assignee: string, epic: string }} Filters
+ */
+
+/**
+ * What a row or a card shows besides its title.
+ *
+ * @typedef {{ labels: boolean, due: boolean, updated: boolean, created: boolean }} DisplayOptions
  */
 
 /**
@@ -23,7 +32,7 @@ import { normalizeStatusFilters, sameStatusFilters } from './utils/status.js';
  */
 
 /**
- * @typedef {'today'|'3'|'7'} ClosedFilter
+ * @typedef {'today'|'3'|'7'|'30'} ClosedFilter
  */
 
 /**
@@ -36,6 +45,7 @@ import { normalizeStatusFilters, sameStatusFilters } from './utils/status.js';
  * @property {string} database - Path to the database file
  * @property {number} [pid] - Process ID of the daemon
  * @property {string} [version] - Version of beads
+ * @property {string} [branch] - Git branch the workspace is on
  */
 
 /**
@@ -46,16 +56,59 @@ import { normalizeStatusFilters, sameStatusFilters } from './utils/status.js';
 
 /**
  * `custom_statuses` mirrors the workspace's custom statuses registered in
- * utils/status.js, so views re-render when they arrive or change.
+ * utils/status.js, so views re-render when they arrive or change. `labels`
+ * holds every label the workspace uses.
  *
- * @typedef {{ selected_id: string | null, view: ViewName, filters: Filters, board: BoardState, workspace: WorkspaceState, custom_statuses: CustomStatus[] }} AppState
+ * @typedef {{ selected_id: string | null, view: ViewName, filters: Filters, display: DisplayOptions, board: BoardState, workspace: WorkspaceState, custom_statuses: CustomStatus[], labels: string[] }} AppState
  */
+
+/**
+ * @typedef {{ selected_id?: string | null, view?: ViewName, filters?: Partial<Record<keyof Filters, unknown>>, display?: Partial<DisplayOptions>, board?: Partial<BoardState>, workspace?: Partial<WorkspaceState>, custom_statuses?: CustomStatus[], labels?: string[] }} StatePatch
+ */
+
+/** @type {DisplayOptions} */
+export const DEFAULT_DISPLAY = {
+  labels: true,
+  due: true,
+  updated: true,
+  created: false
+};
+
+/** @type {readonly ClosedFilter[]} */
+export const CLOSED_FILTERS = ['today', '3', '7', '30'];
+
+/**
+ * Turn anything into valid filters: a patch, a saved value, or nothing.
+ *
+ * @param {Partial<Record<keyof Filters, unknown>>} [value]
+ * @returns {Filters}
+ */
+export function normalizeFilters(value = {}) {
+  const types = Array.isArray(value.type) ? value.type : [value.type];
+  return {
+    status: normalizeStatusFilters(value.status),
+    search: typeof value.search === 'string' ? value.search : '',
+    type: types.filter((t) => typeof t === 'string' && t !== ''),
+    label: normalizeLabelFilter(value.label),
+    assignee: normalizeLabelFilter(value.assignee),
+    epic: normalizeLabelFilter(value.epic)
+  };
+}
+
+/**
+ * @param {unknown} value
+ * @returns {ClosedFilter}
+ */
+export function normalizeClosedFilter(value) {
+  const known = CLOSED_FILTERS.find((f) => f === value);
+  return known || 'today';
+}
 
 /**
  * Create a simple store for application state.
  *
- * @param {Partial<Omit<AppState, 'filters'>> & { filters?: Partial<Filters> }} [initial]
- * @returns {{ getState: () => AppState, setState: (patch: { selected_id?: string | null, filters?: Partial<Filters>, workspace?: Partial<WorkspaceState>, custom_statuses?: CustomStatus[] }) => void, subscribe: (fn: (s: AppState) => void) => () => void }}
+ * @param {StatePatch} [initial]
+ * @returns {{ getState: () => AppState, setState: (patch: StatePatch) => void, subscribe: (fn: (s: AppState) => void) => () => void }}
  */
 export function createStore(initial = {}) {
   const log = debug('state');
@@ -63,26 +116,17 @@ export function createStore(initial = {}) {
   let state = {
     selected_id: initial.selected_id ?? null,
     view: initial.view ?? 'issues',
-    filters: {
-      status: normalizeStatusFilters(initial.filters?.status),
-      search: initial.filters?.search ?? '',
-      type:
-        typeof initial.filters?.type === 'string' ? initial.filters?.type : '',
-      label: normalizeLabelFilter(initial.filters?.label)
-    },
+    filters: normalizeFilters(initial.filters),
+    display: { ...DEFAULT_DISPLAY, ...initial.display },
     board: {
-      closed_filter:
-        initial.board?.closed_filter === '3' ||
-        initial.board?.closed_filter === '7' ||
-        initial.board?.closed_filter === 'today'
-          ? initial.board?.closed_filter
-          : 'today'
+      closed_filter: normalizeClosedFilter(initial.board?.closed_filter)
     },
     workspace: {
       current: initial.workspace?.current ?? null,
       available: initial.workspace?.available ?? []
     },
-    custom_statuses: initial.custom_statuses ?? []
+    custom_statuses: initial.custom_statuses ?? [],
+    labels: initial.labels ?? []
   };
 
   /** @type {Set<(s: AppState) => void>} */
@@ -92,8 +136,8 @@ export function createStore(initial = {}) {
     for (const fn of Array.from(subs)) {
       try {
         fn(state);
-      } catch {
-        // ignore
+      } catch (err) {
+        log('subscriber failed: %o', err);
       }
     }
   }
@@ -103,67 +147,27 @@ export function createStore(initial = {}) {
       return state;
     },
     /**
-     * Update state. Nested filters can be partial.
+     * Update state. Nested objects can be partial.
      *
-     * @param {{ selected_id?: string | null, filters?: Partial<Filters>, board?: Partial<BoardState>, workspace?: Partial<WorkspaceState>, custom_statuses?: CustomStatus[] }} patch
+     * @param {StatePatch} patch
      */
     setState(patch) {
       /** @type {AppState} */
       const next = {
         ...state,
         ...patch,
-        filters: {
-          ...state.filters,
-          ...(patch.filters || {}),
-          status:
-            patch.filters && 'status' in patch.filters
-              ? normalizeStatusFilters(patch.filters.status)
-              : state.filters.status,
-          label:
-            patch.filters && 'label' in patch.filters
-              ? normalizeLabelFilter(patch.filters.label)
-              : state.filters.label
-        },
-        board: { ...state.board, ...(patch.board || {}) },
-        workspace: {
-          current:
-            patch.workspace?.current !== undefined
-              ? patch.workspace.current
-              : state.workspace.current,
-          available:
-            patch.workspace?.available !== undefined
-              ? patch.workspace.available
-              : state.workspace.available
-        }
+        filters: patch.filters
+          ? normalizeFilters({ ...state.filters, ...patch.filters })
+          : state.filters,
+        display: { ...state.display, ...patch.display },
+        board: { ...state.board, ...patch.board },
+        workspace: { ...state.workspace, ...patch.workspace }
       };
-      // Avoid emitting if nothing changed (shallow compare)
-      const workspace_changed =
-        next.workspace.current?.path !== state.workspace.current?.path ||
-        next.workspace.available.length !== state.workspace.available.length;
-      const custom_statuses_changed =
-        JSON.stringify(next.custom_statuses) !==
-        JSON.stringify(state.custom_statuses);
-      if (
-        next.selected_id === state.selected_id &&
-        next.view === state.view &&
-        sameStatusFilters(next.filters.status, state.filters.status) &&
-        next.filters.search === state.filters.search &&
-        next.filters.type === state.filters.type &&
-        next.filters.label === state.filters.label &&
-        next.board.closed_filter === state.board.closed_filter &&
-        !workspace_changed &&
-        !custom_statuses_changed
-      ) {
+      if (JSON.stringify(next) === JSON.stringify(state)) {
         return;
       }
       state = next;
-      log('state change %o', {
-        selected_id: state.selected_id,
-        view: state.view,
-        filters: state.filters,
-        board: state.board,
-        workspace: state.workspace.current?.path
-      });
+      log('state change %o', state);
       emit();
     },
     subscribe(fn) {

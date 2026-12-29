@@ -129,9 +129,6 @@ export function createHashRouter(store) {
      *
      * @param {'issues'|'epics'|'board'} view
      */
-    /**
-     * @param {'issues'|'epics'|'board'} view
-     */
     gotoView(view) {
       const s = store.getState ? store.getState() : { selected_id: null };
       const id = s.selected_id;
