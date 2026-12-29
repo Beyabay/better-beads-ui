@@ -1,593 +1,272 @@
-import { describe, expect, test, vi } from 'vitest';
-import { createSubscriptionIssueStore } from '../data/subscription-issue-store.js';
-import { createSubscriptionStore } from '../data/subscriptions-store.js';
+import { beforeEach, describe, expect, test, vi } from 'vitest';
+import { createSubscriptionIssueStores } from '../data/subscription-issue-stores.js';
 import { createStore } from '../state.js';
 import { createEpicsView } from './epics.js';
 
-describe('views/epics', () => {
-  test('loads groups from store and expands to show non-closed children, navigates on click', async () => {
-    document.body.innerHTML = '<div id="m"></div>';
-    const mount = /** @type {HTMLElement} */ (document.getElementById('m'));
-    const data = {
-      updateIssue: vi.fn(),
-      getIssue: vi.fn(async (id) => ({ id }))
-    };
-    /** test issue stores */
-    const stores = new Map();
-    const listeners = new Set();
-    /** @param {string} id */
-    const getStore = (id) => {
-      let s = stores.get(id);
-      if (!s) {
-        s = createSubscriptionIssueStore(id);
-        stores.set(id, s);
-        s.subscribe(() => {
-          for (const fn of Array.from(listeners)) {
-            try {
-              fn();
-            } catch {
-              /* ignore */
-            }
-          }
-        });
-      }
-      return s;
-    };
-    const issueStores = {
-      getStore,
-      /** @param {string} id */
-      snapshotFor(id) {
-        return getStore(id).snapshot().slice();
-      },
-      /** @param {() => void} fn */
-      subscribe(fn) {
-        listeners.add(fn);
-        return () => listeners.delete(fn);
-      }
-    };
-    const subscriptions = createSubscriptionStore(async () => {});
-    // Seed epics list snapshot
-    issueStores.getStore('tab:epics').applyPush({
-      type: 'snapshot',
-      id: 'tab:epics',
-      revision: 1,
-      issues: [
-        {
-          id: 'UI-1',
-          title: 'Epic One',
-          issue_type: 'epic',
-          dependents: [{ id: 'UI-2' }, { id: 'UI-3' }]
-        }
-      ]
-    });
-    /** @type {string[]} */
-    const navCalls = [];
-    const view = createEpicsView(
-      mount,
-      /** @type {any} */ (data),
-      (id) => navCalls.push(id),
-      subscriptions,
-      /** @type {any} */ (issueStores)
-    );
-    await view.load();
-    // Register epic detail and push snapshot with dependents
-    issueStores.getStore('detail:UI-1');
-    issueStores.getStore('detail:UI-1').applyPush({
-      type: 'snapshot',
-      id: 'detail:UI-1',
-      revision: 1,
-      issues: [
-        {
-          id: 'UI-1',
-          title: 'Epic One',
-          issue_type: 'epic',
-          dependents: [
-            {
-              id: 'UI-2',
-              title: 'Alpha',
-              status: 'open',
-              priority: 1,
-              issue_type: 'task'
-            },
-            {
-              id: 'UI-3',
-              title: 'Beta',
-              status: 'closed',
-              priority: 2,
-              issue_type: 'task'
-            }
-          ]
-        }
-      ]
-    });
-    await view.load();
-    const header = mount.querySelector('.epic-header');
-    expect(header).not.toBeNull();
-    // After expansion, only non-closed child should be present
-    const rows = mount.querySelectorAll('tr.epic-row');
-    expect(rows.length).toBe(2);
-    rows[0].dispatchEvent(new MouseEvent('click', { bubbles: true }));
-    expect(navCalls[0]).toBe('UI-2');
-  });
-
-  test('sorts children by priority then created_at asc', async () => {
-    document.body.innerHTML = '<div id="m"></div>';
-    const mount = /** @type {HTMLElement} */ (document.getElementById('m'));
-    const data = {
-      updateIssue: vi.fn(),
-      getIssue: vi.fn(async (id) => ({ id }))
-    };
-    const stores2 = new Map();
-    const listeners2 = new Set();
-    /** @param {string} id */
-    const getStore2 = (id) => {
-      let s = stores2.get(id);
-      if (!s) {
-        s = createSubscriptionIssueStore(id);
-        stores2.set(id, s);
-        s.subscribe(() => {
-          for (const fn of Array.from(listeners2)) {
-            try {
-              fn();
-            } catch {
-              /* ignore */
-            }
-          }
-        });
-      }
-      return s;
-    };
-    const issueStores2 = {
-      getStore: getStore2,
-      /** @param {string} id */
-      snapshotFor(id) {
-        return getStore2(id).snapshot().slice();
-      },
-      /** @param {() => void} fn */
-      subscribe(fn) {
-        listeners2.add(fn);
-        return () => listeners2.delete(fn);
-      }
-    };
-    const subscriptions = createSubscriptionStore(async () => {});
-    // seed epics snapshot
-    issueStores2.getStore('tab:epics').applyPush({
-      type: 'snapshot',
-      id: 'tab:epics',
-      revision: 1,
-      issues: [
-        {
-          id: 'UI-10',
-          title: 'Epic Sort',
-          issue_type: 'epic',
-          dependents: [{ id: 'UI-11' }, { id: 'UI-12' }, { id: 'UI-13' }]
-        }
-      ]
-    });
-    const view = createEpicsView(
-      mount,
-      /** @type {any} */ (data),
-      () => {},
-      subscriptions,
-      /** @type {any} */ (issueStores2)
-    );
-    await view.load();
-    // Seed epic detail snapshot for UI-10 with out-of-order dependents
-    issueStores2.getStore('detail:UI-10');
-    issueStores2.getStore('detail:UI-10').applyPush({
-      type: 'snapshot',
-      id: 'detail:UI-10',
-      revision: 1,
-      issues: [
-        {
-          id: 'UI-10',
-          title: 'Epic Sort',
-          issue_type: 'epic',
-          dependents: [
-            {
-              id: 'UI-11',
-              title: 'Low priority, newest within p1',
-              status: 'open',
-              priority: 1,
-              issue_type: 'task',
-              created_at: '2025-10-22T10:00:00.000Z',
-              updated_at: '2025-10-22T10:00:00.000Z'
-            },
-            {
-              id: 'UI-12',
-              title: 'Low priority, older',
-              status: 'open',
-              priority: 1,
-              issue_type: 'task',
-              created_at: '2025-10-20T10:00:00.000Z',
-              updated_at: '2025-10-20T10:00:00.000Z'
-            },
-            {
-              id: 'UI-13',
-              title: 'Higher priority number (lower precedence)',
-              status: 'open',
-              priority: 2,
-              issue_type: 'task',
-              created_at: '2025-10-23T10:00:00.000Z',
-              updated_at: '2025-10-23T10:00:00.000Z'
-            }
-          ]
-        }
-      ]
-    });
-    await view.load();
-    const rows = Array.from(mount.querySelectorAll('tr.epic-row'));
-    const ids = rows.map((r) =>
-      /** @type {HTMLElement} */ (
-        r.querySelector('td.mono')
-      )?.textContent?.trim()
-    );
-    expect(ids).toEqual(['UI-12', 'UI-11', 'UI-13']);
-  });
-
-  test('clicking inputs/selects inside a row does not navigate', async () => {
-    document.body.innerHTML = '<div id="m"></div>';
-    const mount = /** @type {HTMLElement} */ (document.getElementById('m'));
-    const data = {
-      updateIssue: vi.fn(),
-      getIssue: vi.fn(async (id) => ({ id }))
-    };
-    const stores3 = new Map();
-    const listeners3 = new Set();
-    /** @param {string} id */
-    const getStore3 = (id) => {
-      let s = stores3.get(id);
-      if (!s) {
-        s = createSubscriptionIssueStore(id);
-        stores3.set(id, s);
-        s.subscribe(() => {
-          for (const fn of Array.from(listeners3)) {
-            try {
-              fn();
-            } catch {
-              /* ignore */
-            }
-          }
-        });
-      }
-      return s;
-    };
-    const issueStores3 = {
-      getStore: getStore3,
-      /** @param {string} id */
-      snapshotFor(id) {
-        return getStore3(id).snapshot().slice();
-      },
-      /** @param {() => void} fn */
-      subscribe(fn) {
-        listeners3.add(fn);
-        return () => listeners3.delete(fn);
-      }
-    };
-    const subscriptions = createSubscriptionStore(async () => {});
-    issueStores3.getStore('tab:epics').applyPush({
-      type: 'snapshot',
-      id: 'tab:epics',
-      revision: 1,
-      issues: [
-        {
-          id: 'UI-20',
-          title: 'Epic Click Guard',
-          issue_type: 'epic',
-          dependents: [{ id: 'UI-21' }]
-        }
-      ]
-    });
-    /** @type {string[]} */
-    const navCalls = [];
-    const view = createEpicsView(
-      mount,
-      /** @type {any} */ (data),
-      (id) => navCalls.push(id),
-      subscriptions,
-      /** @type {any} */ (issueStores3)
-    );
-    await view.load();
-    // Provide detail snapshot so a child row exists
-    issueStores3.getStore('detail:UI-20');
-    issueStores3.getStore('detail:UI-20').applyPush({
-      type: 'snapshot',
-      id: 'detail:UI-20',
-      revision: 1,
-      issues: [
-        {
-          id: 'UI-20',
-          title: 'Epic Click Guard',
-          issue_type: 'epic',
-          dependents: [
-            {
-              id: 'UI-21',
-              title: 'Row',
-              status: 'open',
-              priority: 2,
-              issue_type: 'task'
-            }
-          ]
-        }
-      ]
-    });
-    await view.load();
-    // Click a select inside the row; should not navigate
-    const sel = /** @type {HTMLSelectElement|null} */ (
-      mount.querySelector('tr.epic-row select')
-    );
-    sel?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
-    expect(navCalls.length).toBe(0);
-  });
-
-  test('shows Loading… while fetching children on manual expansion (no flicker)', async () => {
-    document.body.innerHTML = '<div id="m"></div>';
-    const mount = /** @type {HTMLElement} */ (document.getElementById('m'));
-    const data = {
-      updateIssue: vi.fn(),
-      getIssue: vi.fn(async (id) => ({ id }))
-    };
-    const stores4 = new Map();
-    const listeners4 = new Set();
-    /** @param {string} id */
-    const getStore4 = (id) => {
-      let s = stores4.get(id);
-      if (!s) {
-        s = createSubscriptionIssueStore(id);
-        stores4.set(id, s);
-        s.subscribe(() => {
-          for (const fn of Array.from(listeners4)) {
-            try {
-              fn();
-            } catch {
-              /* ignore */
-            }
-          }
-        });
-      }
-      return s;
-    };
-    const issueStores4 = {
-      getStore: getStore4,
-      /** @param {string} id */
-      snapshotFor(id) {
-        return getStore4(id).snapshot().slice();
-      },
-      /** @param {() => void} fn */
-      subscribe(fn) {
-        listeners4.add(fn);
-        return () => listeners4.delete(fn);
-      }
-    };
-    const subscriptions = createSubscriptionStore(async () => {});
-    issueStores4.getStore('tab:epics').applyPush({
-      type: 'snapshot',
-      id: 'tab:epics',
-      revision: 1,
-      issues: [
-        {
-          id: 'UI-40',
-          title: 'Auto Expanded',
-          issue_type: 'epic',
-          dependents: []
-        },
-        {
-          id: 'UI-41',
-          title: 'Manual Expand',
-          issue_type: 'epic',
-          dependents: [{ id: 'UI-42' }]
-        }
-      ]
-    });
-    const view = createEpicsView(
-      mount,
-      /** @type {any} */ (data),
-      () => {},
-      subscriptions,
-      /** @type {any} */ (issueStores4)
-    );
-    await view.load();
-    // Expand the second group manually
-    const groups = Array.from(mount.querySelectorAll('.epic-group'));
-    const manual = groups.find(
-      (g) => g.getAttribute('data-epic-id') === 'UI-41'
-    );
-    expect(manual).toBeDefined();
-    manual
-      ?.querySelector('.epic-header')
-      ?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
-
-    // Immediately after click, expect Loading…
-    const text = manual?.querySelector('.epic-children')?.textContent || '';
-    expect(text.includes('Loading…')).toBe(true);
-    // Provide epic detail snapshot (no rendering assertion here)
-    issueStores4.getStore('detail:UI-41');
-    issueStores4.getStore('detail:UI-41').applyPush({
-      type: 'snapshot',
-      id: 'detail:UI-41',
-      revision: 1,
-      issues: [
-        {
-          id: 'UI-41',
-          title: 'Epic Manual',
-          issue_type: 'epic',
-          dependents: [
-            {
-              id: 'UI-42',
-              title: 'Child',
-              status: 'open',
-              priority: 2,
-              issue_type: 'task'
-            }
-          ]
-        }
-      ]
-    });
-    // Verify mapping via store presence
-    const d = issueStores4.snapshotFor('detail:UI-41');
-    expect(d.length).toBe(1);
-    expect(d[0]?.id).toBe('UI-41');
-  });
-
-  test('clicking the editable title does not navigate and enters edit mode', async () => {
-    document.body.innerHTML = '<div id="m"></div>';
-    const mount = /** @type {HTMLElement} */ (document.getElementById('m'));
-    const data = {
-      updateIssue: vi.fn(),
-      getIssue: vi.fn(async (id) => ({ id }))
-    };
-    const stores5 = new Map();
-    const listeners5 = new Set();
-    /** @param {string} id */
-    const getStore5 = (id) => {
-      let s = stores5.get(id);
-      if (!s) {
-        s = createSubscriptionIssueStore(id);
-        stores5.set(id, s);
-        s.subscribe(() => {
-          for (const fn of Array.from(listeners5)) {
-            try {
-              fn();
-            } catch {
-              /* ignore */
-            }
-          }
-        });
-      }
-      return s;
-    };
-    const issueStores5 = {
-      getStore: getStore5,
-      /** @param {string} id */
-      snapshotFor(id) {
-        return getStore5(id).snapshot().slice();
-      },
-      /** @param {() => void} fn */
-      subscribe(fn) {
-        listeners5.add(fn);
-        return () => listeners5.delete(fn);
-      }
-    };
-    const subscriptions2 = createSubscriptionStore(async () => {});
-    issueStores5.getStore('tab:epics').applyPush({
-      type: 'snapshot',
-      id: 'tab:epics',
-      revision: 1,
-      issues: [
-        {
-          id: 'UI-30',
-          title: 'Epic Title Click',
-          issue_type: 'epic',
-          dependents: [{ id: 'UI-31' }]
-        }
-      ]
-    });
-    /** @type {string[]} */
-    const navCalls = [];
-    const view = createEpicsView(
-      mount,
-      /** @type {any} */ (data),
-      (id) => navCalls.push(id),
-      subscriptions2,
-      /** @type {any} */ (issueStores5)
-    );
-    await view.load();
-    issueStores5.getStore('detail:UI-30');
-    issueStores5.getStore('detail:UI-30').applyPush({
-      type: 'snapshot',
-      id: 'detail:UI-30',
-      revision: 1,
-      issues: [
-        {
-          id: 'UI-30',
-          title: 'Epic Title Click',
-          issue_type: 'epic',
-          dependents: [
-            {
-              id: 'UI-31',
-              title: 'Clickable Title',
-              status: 'open',
-              priority: 2,
-              issue_type: 'task'
-            }
-          ]
-        }
-      ]
-    });
-    await view.load();
-    const titleSpan = /** @type {HTMLElement|null} */ (
-      mount.querySelector('tr.epic-row td:nth-child(3) .editable')
-    );
-    expect(titleSpan).not.toBeNull();
-    titleSpan?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
-    // Should not have navigated
-    expect(navCalls.length).toBe(0);
-    // Should render an input for title now
-    const input = /** @type {HTMLInputElement|null} */ (
-      mount.querySelector('tr.epic-row td:nth-child(3) input[type="text"]')
-    );
-    expect(input).not.toBeNull();
-  });
-
-  test('shows only epics with the label', async () => {
-    const { epicIds } = await setupLabelledEpics('frontend');
-
-    const ids = epicIds();
-
-    expect(ids).toEqual(['UI-1']);
-  });
-
-  test('re-renders when the label filter changes', async () => {
-    const { store, epicIds } = await setupLabelledEpics('frontend');
-
-    store.setState({ filters: { label: 'backend' } });
-
-    expect(epicIds()).toEqual(['UI-2']);
-  });
-});
+/** Let the coalesced store notifications arrive. */
+async function settle() {
+  for (let i = 0; i < 4; i++) {
+    await Promise.resolve();
+  }
+}
 
 /**
- * Mount the Epics view over one `frontend` epic and one `backend` epic.
+ * Mount the Epics view over a list of epics.
  *
- * @param {string} label - Label filter to start with
+ * @param {any[]} epics
+ * @param {Parameters<typeof createStore>[0]} [state]
  */
-async function setupLabelledEpics(label) {
+async function setup(epics, state = {}) {
   document.body.innerHTML = '<div id="m"></div>';
   const mount = /** @type {HTMLElement} */ (document.getElementById('m'));
-  const epics_store = createSubscriptionIssueStore('tab:epics');
-  epics_store.applyPush({
-    type: 'snapshot',
-    id: 'tab:epics',
-    revision: 1,
-    issues: [
-      { id: 'UI-1', title: 'Front', issue_type: 'epic', labels: ['frontend'] },
-      { id: 'UI-2', title: 'Back', issue_type: 'epic', labels: ['backend'] }
-    ]
-  });
-  const issue_stores = {
-    /** @param {string} id */
-    snapshotFor(id) {
-      return id === 'tab:epics' ? epics_store.snapshot().slice() : [];
-    },
-    subscribe() {
-      return () => {};
-    }
+  const issue_stores = createSubscriptionIssueStores();
+  /** @type {Map<string, number>} */
+  const revisions = new Map();
+  /**
+   * @param {string} id
+   * @param {any[]} issues
+   */
+  const push = async (id, issues) => {
+    const revision = (revisions.get(id) || 0) + 1;
+    revisions.set(id, revision);
+    issue_stores
+      .getStore(id)
+      ?.applyPush({ type: 'snapshot', id, revision, issues });
+    await settle();
   };
-  const store = createStore({
-    filters: { status: [], search: '', type: '', label }
-  });
+  issue_stores.register('tab:epics', { type: 'epics' });
+  issue_stores.register('catalog', { type: 'all-issues' });
+  await push('tab:epics', epics);
+
+  const unsubscribe = vi.fn(async () => {});
+  const subscribeList = vi.fn(
+    /** @type {(id: string, spec: unknown) => Promise<() => Promise<void>>} */ (
+      async () => unsubscribe
+    )
+  );
+  const goto_issue = vi.fn();
+  const store = createStore({ view: 'epics', ...state });
   const view = createEpicsView(
     mount,
-    /** @type {any} */ ({ updateIssue: vi.fn() }),
-    () => {},
-    undefined,
-    /** @type {any} */ (issue_stores),
+    { updateIssue: vi.fn(async () => null) },
+    goto_issue,
+    { subscribeList },
+    issue_stores,
     store
   );
   await view.load();
-  const epicIds = () =>
-    Array.from(mount.querySelectorAll('.epic-group')).map((el) =>
-      el.getAttribute('data-epic-id')
-    );
-  return { store, epicIds };
+  return { mount, push, subscribeList, unsubscribe, goto_issue, store, view };
 }
+
+/**
+ * @param {HTMLElement} mount
+ * @param {string} epic_id
+ */
+function toggleOf(mount, epic_id) {
+  return /** @type {HTMLButtonElement} */ (
+    mount.querySelector(`[data-epic-id="${epic_id}"] [aria-expanded]`)
+  );
+}
+
+/**
+ * @param {HTMLElement} mount
+ */
+function epicIds(mount) {
+  return Array.from(mount.querySelectorAll('[data-epic-id]')).map((el) =>
+    el.getAttribute('data-epic-id')
+  );
+}
+
+/**
+ * @param {HTMLElement} mount
+ */
+function childIds(mount) {
+  return Array.from(mount.querySelectorAll('tr[data-issue-id]')).map((el) =>
+    el.getAttribute('data-issue-id')
+  );
+}
+
+const EPIC = { id: 'UI-1', title: 'Epic One', issue_type: 'epic' };
+
+const CHILD = {
+  id: 'UI-2',
+  title: 'Alpha',
+  status: 'open',
+  priority: 1,
+  issue_type: 'task'
+};
+
+/**
+ * Mount one epic, expanded, with one child.
+ */
+async function setupExpanded() {
+  const context = await setup([EPIC]);
+  toggleOf(context.mount, 'UI-1').click();
+  await context.push('epic:UI-1', [CHILD]);
+  return context;
+}
+
+describe('views/epics', () => {
+  beforeEach(() => {
+    window.localStorage.clear();
+  });
+
+  test('expands an epic to all its children and opens the one clicked', async () => {
+    const { mount, push, subscribeList, goto_issue } = await setup([EPIC]);
+
+    toggleOf(mount, 'UI-1').click();
+    await push('epic:UI-1', [
+      CHILD,
+      { ...CHILD, id: 'UI-3', status: 'closed', priority: 2 }
+    ]);
+
+    expect(subscribeList).toHaveBeenCalledWith('epic:UI-1', {
+      type: 'all-issues',
+      params: { closed: true, parent: 'UI-1' }
+    });
+    expect(childIds(mount)).toEqual(['UI-2', 'UI-3']);
+    /** @type {HTMLElement} */ (
+      mount.querySelector('tr[data-issue-id="UI-2"]')
+    ).click();
+    expect(goto_issue).toHaveBeenCalledWith('UI-2');
+  });
+
+  test('sorts children by priority then created_at asc', async () => {
+    const { mount, push } = await setup([EPIC]);
+    toggleOf(mount, 'UI-1').click();
+
+    await push('epic:UI-1', [
+      { ...CHILD, id: 'UI-11', priority: 1, created_at: 200 },
+      { ...CHILD, id: 'UI-12', priority: 1, created_at: 100 },
+      { ...CHILD, id: 'UI-13', priority: 2, created_at: 50 }
+    ]);
+
+    expect(childIds(mount)).toEqual(['UI-12', 'UI-11', 'UI-13']);
+  });
+
+  test('says the children are loading until they arrive', async () => {
+    const { mount, push } = await setup([EPIC]);
+
+    toggleOf(mount, 'UI-1').click();
+
+    expect(mount.querySelector('[role="status"].skeleton')).not.toBeNull();
+    await push('epic:UI-1', []);
+    expect(mount.querySelector('.skeleton')).toBeNull();
+    expect(mount.textContent).toContain('No issues found');
+  });
+
+  test('clicking a select inside a row does not navigate', async () => {
+    const { mount, goto_issue } = await setupExpanded();
+
+    /** @type {HTMLSelectElement} */ (
+      mount.querySelector('tr[data-issue-id] select')
+    ).click();
+
+    expect(goto_issue).not.toHaveBeenCalled();
+  });
+
+  test('the pencil edits the title and does not navigate', async () => {
+    const { mount, goto_issue } = await setupExpanded();
+
+    /** @type {HTMLButtonElement} */ (
+      mount.querySelector('[aria-label="Rename UI-2"]')
+    ).click();
+
+    const input = /** @type {HTMLInputElement} */ (
+      mount.querySelector('[aria-label="Edit title"]')
+    );
+    expect(input.value).toBe('Alpha');
+    expect(goto_issue).not.toHaveBeenCalled();
+  });
+
+  test('stops following the children of an epic that is closed again', async () => {
+    const { mount, unsubscribe } = await setupExpanded();
+
+    toggleOf(mount, 'UI-1').click();
+    await settle();
+
+    expect(childIds(mount)).toEqual([]);
+    expect(unsubscribe).toHaveBeenCalledTimes(1);
+  });
+
+  test('stops following children when the view is left, and follows them again', async () => {
+    const { mount, push, view, subscribeList, unsubscribe } =
+      await setupExpanded();
+
+    view.leave();
+    await settle();
+    expect(unsubscribe).toHaveBeenCalledTimes(1);
+
+    await view.load();
+    await push('epic:UI-1', [CHILD]);
+    expect(subscribeList).toHaveBeenCalledTimes(2);
+    expect(toggleOf(mount, 'UI-1').getAttribute('aria-expanded')).toBe('true');
+  });
+
+  test('keeps an epic open on the next visit', async () => {
+    await setupExpanded();
+
+    const { mount, subscribeList } = await setup([EPIC]);
+
+    expect(toggleOf(mount, 'UI-1').getAttribute('aria-expanded')).toBe('true');
+    expect(subscribeList).toHaveBeenCalledTimes(1);
+  });
+
+  test('puts started epics first and finished ones last', async () => {
+    const { mount } = await setup([
+      { ...EPIC, id: 'DONE', status: 'closed', priority: 0 },
+      { ...EPIC, id: 'NEW', status: 'open', priority: 0 },
+      {
+        ...EPIC,
+        id: 'STARTED',
+        status: 'open',
+        total_children: 3,
+        closed_children: 1
+      },
+      { ...EPIC, id: 'ACTIVE', status: 'in_progress', priority: 4 }
+    ]);
+
+    expect(epicIds(mount)).toEqual(['ACTIVE', 'STARTED', 'NEW', 'DONE']);
+  });
+
+  test('shows how much of an epic is done', async () => {
+    const { mount } = await setup([
+      { ...EPIC, total_children: 5, closed_children: 2 }
+    ]);
+
+    expect(mount.querySelector('[title="2 of 5 done"]')?.textContent).toContain(
+      '2/5'
+    );
+  });
+
+  test('shows only epics with the label, and follows the label filter', async () => {
+    const { mount, store } = await setup(
+      [
+        { ...EPIC, id: 'UI-1', labels: ['frontend'] },
+        { ...EPIC, id: 'UI-2', labels: ['backend'] }
+      ],
+      { filters: { label: 'frontend' } }
+    );
+    expect(epicIds(mount)).toEqual(['UI-1']);
+
+    store.setState({ filters: { label: 'backend' } });
+
+    expect(epicIds(mount)).toEqual(['UI-2']);
+  });
+
+  test('keeps the epics when an epic is picked as a filter in another view', async () => {
+    const { mount } = await setup([EPIC, { ...EPIC, id: 'UI-9' }], {
+      filters: { epic: 'UI-9' }
+    });
+
+    expect(epicIds(mount)).toEqual(['UI-1', 'UI-9']);
+  });
+
+  test('says there are no epics, whatever is filtered in the Issues view', async () => {
+    const { mount } = await setup([], {
+      filters: { status: ['open'], type: ['bug'] }
+    });
+
+    expect(mount.textContent).toContain('No epics yet');
+  });
+});
