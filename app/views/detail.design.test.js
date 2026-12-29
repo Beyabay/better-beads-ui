@@ -17,7 +17,9 @@ describe('detail view design section', () => {
       description: 'Some description',
       design: 'Some design',
       notes: 'Some notes',
-      acceptance_criteria: '- a' // also supports fallback field
+      acceptance_criteria: '- a', // also supports fallback field
+      dependencies: [{ id: 'UI-1' }],
+      dependents: [{ id: 'UI-2' }]
     };
     const storesA = {
       /** @param {string} id */

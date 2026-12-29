@@ -30,11 +30,12 @@ describe('detail deps UI (UI-47)', () => {
 
     await view.load('UI-100');
 
-    const text = mount.textContent || '';
+    const text = (mount.textContent || '').replace(/\s+/g, ' ');
     expect(text).toContain('Alpha');
     expect(text).toContain('Gamma');
-    const badges = mount.querySelectorAll('ul .type-badge');
-    expect(badges.length).toBeGreaterThanOrEqual(2);
+    expect(text).toContain('UI-1, feature');
+    expect(text).toContain('UI-2, bug');
+    expect(text).toContain('UI-3, task');
   });
 
   test('clicking a dependency row triggers navigation', async () => {
@@ -97,7 +98,7 @@ describe('detail deps UI (UI-47)', () => {
       mount.querySelector('[data-testid="add-dependency"]')
     );
     expect(input).toBeTruthy();
-    const prev = input.form?.previousElementSibling;
+    const prev = input.closest('details')?.previousElementSibling;
     // Expect the add controls to follow the list (ul)
     expect(prev && prev.tagName).toBe('UL');
   });

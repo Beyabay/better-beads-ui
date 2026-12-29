@@ -46,12 +46,19 @@ describe('views/detail dependencies', () => {
     ).map((item) => ({
       id: item.querySelector('.dependency-item__id')?.textContent,
       summary: item.querySelector('.dependency-item__summary')?.textContent,
-      status: item.querySelector('.status-badge')?.textContent?.trim()
+      facts: item
+        .querySelector('.dependency-item__facts')
+        ?.textContent?.trim()
+        .replace(/\s+/g, ' ')
     }));
     expect(linked_items).toEqual([
-      { id: 'UI-25', summary: 'Build the API', status: 'Closed' },
-      { id: 'UI-27', summary: 'Wire the client', status: 'In progress' },
-      { id: 'UI-34', summary: 'Release the feature', status: 'Unknown' }
+      { id: 'UI-25', summary: 'Build the API', facts: 'UI-25, task, closed' },
+      {
+        id: 'UI-27',
+        summary: 'Wire the client',
+        facts: 'UI-27, feature, in progress'
+      },
+      { id: 'UI-34', summary: 'Release the feature', facts: 'UI-34, unknown' }
     ]);
   });
 
