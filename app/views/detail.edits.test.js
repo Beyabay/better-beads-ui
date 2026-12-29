@@ -1,4 +1,5 @@
 import { describe, expect, test, vi } from 'vitest';
+import { createTestIssueStores } from '../test-stores.js';
 import { createDetailView } from './detail.js';
 
 /** @type {(impl: (type: string, payload?: unknown) => Promise<any>) => (type: string, payload?: unknown) => Promise<any>} */
@@ -310,5 +311,44 @@ describe('views/detail edits', () => {
       closed: false,
       hooked: true
     });
+  });
+
+  test('says that the issue is gone when it was deleted during a save', async () => {
+    document.body.innerHTML = '<div id="mount"></div>';
+    const mount = /** @type {HTMLElement} */ (document.getElementById('mount'));
+    const issue_stores = createTestIssueStores();
+    const id = 'detail:UI-9';
+    const store = issue_stores.storeOf(id);
+    store.applyPush({
+      type: 'snapshot',
+      id,
+      revision: 1,
+      issues: [held_issue]
+    });
+    /** @type {(err: Error) => void} */
+    let refuse = () => {};
+    const send = mockSend((type) =>
+      type === 'get-comments'
+        ? Promise.resolve([])
+        : new Promise((_, reject) => {
+            refuse = reject;
+          })
+    );
+    const view = createDetailView(mount, send, undefined, issue_stores);
+    await view.load('UI-9');
+    const status = /** @type {HTMLSelectElement} */ (
+      mount.querySelector('select[aria-label="Status"]')
+    );
+    status.value = 'in_progress';
+    status.dispatchEvent(new Event('change'));
+    await vi.waitFor(() => expect(send).toHaveBeenCalled());
+
+    store.applyPush({ type: 'delete', id, revision: 2, issue_id: 'UI-9' });
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    refuse(new Error('no issue found'));
+
+    await vi.waitFor(() =>
+      expect(mount.textContent).toContain('This issue does not exist')
+    );
   });
 });
