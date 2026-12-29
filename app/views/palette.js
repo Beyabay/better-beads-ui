@@ -2,6 +2,7 @@
  * @import { CatalogIssue } from '../data/catalog.js'
  */
 import { html, render } from 'lit-html';
+import { CATALOG_ID } from '../data/catalog.js';
 import { statusBadge, typeBadge } from '../utils/badges.js';
 import { closeDialog, closeOnBackdrop, openDialog } from '../utils/dialog.js';
 import { icon } from '../utils/icons.js';
@@ -54,14 +55,14 @@ export function scoreIssue(issue, words) {
  * @param {HTMLElement} mount_element
  * @param {{
  *   issue_stores: any,
- *   subscribeList: (client_id: string, spec: { type: string, params?: Record<string, string|number|boolean> }) => Promise<() => Promise<void>>,
+ *   lists: Pick<ReturnType<typeof import('../data/live-lists.js').createLiveLists>, 'sync'>,
  *   gotoIssue: (id: string) => void,
  *   getCommands: () => Command[]
  * }} options
  */
 export function createPalette(
   mount_element,
-  { issue_stores, subscribeList, gotoIssue, getCommands }
+  { issue_stores, lists, gotoIssue, getCommands }
 ) {
   const dialog = document.createElement('dialog');
   dialog.id = 'palette';
@@ -70,8 +71,6 @@ export function createPalette(
 
   let query = '';
   let active = 0;
-  /** @type {null | Promise<(() => Promise<void>) | null>} */
-  let subscription = null;
 
   function words() {
     return query.toLowerCase().split(/\s+/).filter(Boolean);
@@ -91,7 +90,7 @@ export function createPalette(
     /** @type {CatalogIssue[]} */
     const all = issue_stores.getStore(LIST_ID)?.hasSnapshot()
       ? issue_stores.snapshotFor(LIST_ID)
-      : issue_stores.snapshotFor('catalog');
+      : issue_stores.snapshotFor(CATALOG_ID);
     const scored = all.flatMap((issue) => {
       const score = scoreIssue(issue, terms);
       return score === null ? [] : [{ issue, score }];
@@ -101,6 +100,16 @@ export function createPalette(
       issues: scored.slice(0, MAX_ISSUES).map((s) => s.issue),
       commands
     };
+  }
+
+  /**
+   * Closed issues and descriptions can be megabytes, so they are only asked for
+   * once somebody searches.
+   */
+  function followEverything() {
+    lists.sync('palette', {
+      [LIST_ID]: { type: 'all-issues', params: { closed: true, full: true } }
+    });
   }
 
   function close() {
@@ -166,6 +175,9 @@ export function createPalette(
           @input=${(/** @type {Event} */ ev) => {
             query = /** @type {HTMLInputElement} */ (ev.currentTarget).value;
             active = 0;
+            if (words().length > 0) {
+              followEverything();
+            }
             doRender();
           }}
           @keydown=${onKeydown}
@@ -241,13 +253,8 @@ export function createPalette(
   }
 
   closeOnBackdrop(dialog, close);
-  // The full list is only followed while somebody searches.
-  dialog.addEventListener('close', () => {
-    void subscription?.then((unsubscribe) => unsubscribe?.()).catch(() => {});
-    subscription = null;
-    issue_stores.unregister(LIST_ID);
-  });
-  issue_stores.subscribeFor([LIST_ID, 'catalog'], doRender);
+  dialog.addEventListener('close', () => lists.sync('palette', {}));
+  issue_stores.subscribeFor([LIST_ID, CATALOG_ID], doRender);
 
   return {
     open() {
@@ -259,9 +266,6 @@ export function createPalette(
       openDialog(dialog);
       doRender();
       dialog.querySelector('input')?.focus();
-      const spec = { type: 'all-issues', params: { closed: true } };
-      issue_stores.register(LIST_ID, spec);
-      subscription = subscribeList(LIST_ID, spec).catch(() => null);
     },
     close
   };
