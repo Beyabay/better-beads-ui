@@ -153,6 +153,18 @@ function pushReadyIssue(id = 'A-1') {
   });
 }
 
+/**
+ * @param {string} path
+ */
+async function pickWorkspace(path) {
+  const select = /** @type {HTMLSelectElement} */ (
+    document.querySelector('.workspace-picker__select')
+  );
+  select.value = path;
+  select.dispatchEvent(new Event('change', { bubbles: true }));
+  await flush();
+}
+
 // Every bootstrap adds window listeners. Remove them after each test so the
 // app of one test does not answer the hash change of the next.
 /** @type {Array<[string, any]>} */
@@ -354,17 +366,44 @@ describe('workspace switch', () => {
   test('keeps the open dialog subscribed after a switch', async () => {
     start('#/board?issue=UI-2');
     await flush();
-    const select = /** @type {HTMLSelectElement} */ (
-      document.querySelector('.workspace-picker__select')
-    );
 
-    select.value = '/ws/a';
-    select.dispatchEvent(new Event('change', { bubbles: true }));
-    await flush();
+    await pickWorkspace('/ws/a');
 
     expect(sentFor('detail:UI-2').at(-1)).toBe('subscribe-list');
     expect(sent().lastIndexOf('detail:UI-2')).toBeGreaterThan(
       sent().indexOf('set-workspace')
     );
+  });
+
+  test('keeps a comment that is being typed in its own workspace', async () => {
+    start('#/board?issue=UI-2');
+    await flush();
+    const pushIssue = () =>
+      /** @type {any} */ (createWsClient())._trigger('snapshot', {
+        type: 'snapshot',
+        id: 'detail:UI-2',
+        revision: 1,
+        issues: [{ id: 'UI-2', title: 'Two', comments: [], comment_count: 0 }]
+      });
+    const comment = () =>
+      /** @type {HTMLTextAreaElement} */ (
+        document.querySelector('[aria-label="Write a comment"]')
+      );
+    pushIssue();
+    await flush();
+    comment().value = 'Only about project b';
+    comment().dispatchEvent(new Event('input'));
+
+    await pickWorkspace('/ws/a');
+    pushIssue();
+    await flush();
+
+    expect(comment().value).toBe('');
+
+    await pickWorkspace('/ws/b');
+    pushIssue();
+    await flush();
+
+    expect(comment().value).toBe('Only about project b');
   });
 });

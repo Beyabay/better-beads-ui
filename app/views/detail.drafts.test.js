@@ -1,0 +1,186 @@
+import { describe, expect, test, vi } from 'vitest';
+import { createTestIssueStores } from '../test-stores.js';
+import { createDetailView } from './detail.js';
+
+/** @type {HTMLElement} */
+let mount;
+
+const ISSUES = [
+  { id: 'UI-1', title: 'One', status: 'open', description: 'First' },
+  { id: 'UI-2', title: 'Two', status: 'open', description: 'Second' }
+];
+
+/**
+ * A view with UI-1 open. As in the app, the list of an issue starts after its
+ * panel opens, and ends when the panel leaves it.
+ *
+ * @param {(type: string, payload: any) => Promise<unknown>} [reply]
+ */
+async function openFirst(reply = async () => null) {
+  document.body.innerHTML = '<div id="mount"></div>';
+  mount = /** @type {HTMLElement} */ (document.getElementById('mount'));
+  const issue_stores = createTestIssueStores();
+  const send = vi.fn((type, payload) =>
+    type === 'get-comments' ? Promise.resolve([]) : reply(type, payload)
+  );
+  const view = createDetailView(mount, send, undefined, issue_stores);
+  let open_id = '';
+
+  /**
+   * @param {string} id
+   * @param {any} [issue]
+   */
+  const open = async (id, issue = ISSUES.find((it) => it.id === id)) => {
+    void view.load(id);
+    issue_stores.unregister(open_id);
+    open_id = `detail:${id}`;
+    issue_stores.storeOf(open_id).applyPush({
+      type: 'snapshot',
+      id: open_id,
+      revision: 1,
+      issues: [issue]
+    });
+    await settle();
+  };
+  await open('UI-1');
+  return { view, open, send, issue_stores };
+}
+
+/**
+ * @template {HTMLElement} [T=HTMLInputElement]
+ * @param {string} name - The accessible name.
+ */
+function named(name) {
+  return /** @type {T} */ (mount.querySelector(`[aria-label="${name}"]`));
+}
+
+/**
+ * @param {string} name
+ * @param {string} text
+ */
+function type(name, text) {
+  const field = named(name);
+  field.value = text;
+  field.dispatchEvent(new Event('input', { bubbles: true }));
+}
+
+/**
+ * @param {string} text
+ */
+function button(text) {
+  return /** @type {HTMLButtonElement} */ (
+    Array.from(mount.querySelectorAll('button')).find(
+      (it) => it.textContent?.trim() === text
+    )
+  );
+}
+
+function toasts() {
+  return Array.from(
+    document.querySelectorAll('.toast'),
+    (it) => it.textContent
+  );
+}
+
+const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+const KEPT = 'Your text in UI-1 is kept until you reload the page';
+
+describe('text typed into an issue', () => {
+  test('is there again after another issue was open', async () => {
+    const { open } = await openFirst();
+    named('Edit description').click();
+    type('Description', 'First, longer');
+    type('Write a comment', 'Half a thought');
+    type('Add label', 'web');
+
+    await open('UI-2');
+
+    expect(named('Description')).toBeNull();
+    expect(named('Write a comment').value).toBe('');
+    expect(named('Add label').value).toBe('');
+
+    await open('UI-1');
+
+    expect(named('Description').value).toBe('First, longer');
+    expect(named('Write a comment').value).toBe('Half a thought');
+    expect(named('Add label').value).toBe('web');
+  });
+
+  test('is there again after the panel was closed, which says so once', async () => {
+    const { view, open } = await openFirst();
+    named('Edit title').click();
+    type('Title', 'One and a half');
+    type('Write a comment', 'Half a thought');
+
+    view.clear();
+    view.clear();
+
+    expect(toasts()).toEqual([KEPT]);
+
+    await open('UI-1');
+
+    expect(named('Title').value).toBe('One and a half');
+  });
+
+  test('is not mentioned when nothing was changed', async () => {
+    const { view, open } = await openFirst();
+    named('Edit description').click();
+    type('Description', 'Changed');
+    type('Description', 'First');
+
+    view.clear();
+
+    expect(toasts()).toEqual([]);
+
+    await open('UI-1');
+
+    expect(named('Description')).toBeNull();
+  });
+
+  test('is not sent when it is the same as before the edit', async () => {
+    const { send, issue_stores } = await openFirst();
+    named('Edit description').click();
+    issue_stores.storeOf('detail:UI-1').applyPush({
+      type: 'upsert',
+      id: 'detail:UI-1',
+      revision: 2,
+      issue: { ...ISSUES[0], description: 'Changed by an agent' }
+    });
+    await settle();
+
+    button('Save').click();
+    await settle();
+
+    expect(send.mock.calls.map(([sent]) => sent)).not.toContain('edit-text');
+    expect(mount.textContent).toContain('Changed by an agent');
+  });
+
+  test('stays open when a save of another issue ends', async () => {
+    /** @type {(issue: unknown) => void} */
+    let answer = () => {};
+    const { open } = await openFirst(
+      () => new Promise((resolve) => (answer = resolve))
+    );
+    named('Edit description').click();
+    type('Description', 'First, saved late');
+    button('Save').click();
+    await settle();
+
+    await open('UI-2');
+    named('Edit description').click();
+    type('Description', 'Second, still typing');
+    answer({ ...ISSUES[0], description: 'First, saved late' });
+    await settle();
+
+    expect(named('Description').value).toBe('Second, still typing');
+    expect(button('Save').disabled).toBe(false);
+
+    await open('UI-1');
+
+    expect(named('Description')).toBeNull();
+    expect(toasts()).toEqual([
+      'Your text in UI-2 is kept until you reload the page'
+    ]);
+  });
+});
