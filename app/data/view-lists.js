@@ -1,13 +1,12 @@
 /**
  * @import { ViewName } from '../state.js'
- * @import { ListSpec, WantedList } from './tab-subscriptions.js'
+ * @import { ListSpec } from './subscription-issue-stores.js'
  */
-import {
-  isDoneStatus,
-  normalizeStatusFilters,
-  openCustomStatuses
-} from '../utils/status.js';
+import { daysAgo } from '../utils/dates.js';
+import { isDoneStatus, normalizeStatusFilters } from '../utils/status.js';
 import { CATALOG_ID } from './catalog.js';
+
+/** @typedef {{ spec: ListSpec, title: string }} WantedList */
 
 /**
  * The server list behind the Issues view.
@@ -42,12 +41,8 @@ export function issuesSpec(filters) {
 
 /**
  * The lists to follow, by client id: those of the active view, and the catalog
- * of open issues that the filters and suggestions are made of.
- *
- * The Blocked column has two sources: `bd blocked` reports only issues blocked
- * by a dependency, so issues whose stored status is `blocked` need a list of
- * their own. One list holds every open custom status; the Board splits it into
- * a column per status.
+ * of open issues. The filters, the suggestions and most columns of the Board are
+ * made of the catalog.
  *
  * @param {{ view: ViewName, filters: { status?: unknown } }} state
  * @returns {Record<string, WantedList>}
@@ -78,29 +73,13 @@ function listsForView(view, filters) {
       spec: { type: 'ready-issues' },
       title: 'board (Ready)'
     },
-    'tab:board:in-progress': {
-      spec: { type: 'in-progress-issues' },
-      title: 'board (In progress)'
-    },
     'tab:board:closed': {
-      spec: { type: 'closed-issues' },
+      spec: { type: 'closed-issues', params: { since: daysAgo(30) } },
       title: 'board (Closed)'
     },
     'tab:board:blocked': {
       spec: { type: 'blocked-issues' },
       title: 'board (Blocked)'
-    },
-    'tab:board:status-blocked': {
-      spec: { type: 'status-blocked-issues' },
-      title: 'board (Blocked)'
-    },
-    ...(openCustomStatuses().length > 0
-      ? {
-          'tab:board:custom': {
-            spec: { type: 'custom-status-issues' },
-            title: 'board (custom statuses)'
-          }
-        }
-      : {})
+    }
   };
 }

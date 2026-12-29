@@ -1,47 +1,7 @@
 import { describe, expect, test } from 'vitest';
-import { createSubscriptionIssueStore } from '../data/subscription-issue-store.js';
 import { createStore } from '../state.js';
+import { createTestIssueStores } from '../test-stores.js';
 import { createBoardView } from './board.js';
-
-function createTestIssueStores() {
-  /** @type {Map<string, any>} */
-  const stores = new Map();
-  /** @type {Set<() => void>} */
-  const listeners = new Set();
-  /**
-   * @param {string} id
-   * @returns {any}
-   */
-  function getStore(id) {
-    let s = stores.get(id);
-    if (!s) {
-      s = createSubscriptionIssueStore(id);
-      stores.set(id, s);
-      s.subscribe(() => {
-        for (const fn of Array.from(listeners)) {
-          try {
-            fn();
-          } catch {
-            /* ignore */
-          }
-        }
-      });
-    }
-    return s;
-  }
-  return {
-    getStore,
-    /** @param {string} id */
-    snapshotFor(id) {
-      return getStore(id).snapshot().slice();
-    },
-    /** @param {() => void} fn */
-    subscribe(fn) {
-      listeners.add(fn);
-      return () => listeners.delete(fn);
-    }
-  };
-}
 
 describe('views/board persisted closed filter via store', () => {
   test('applies persisted closed_filter and updates store on change', async () => {
@@ -57,7 +17,7 @@ describe('views/board persisted closed filter via store', () => {
       { id: 'C', closed_at: new Date(now).getTime() }
     ];
     const issueStores = createTestIssueStores();
-    issueStores.getStore('tab:board:closed').applyPush({
+    issueStores.storeOf('tab:board:closed').applyPush({
       type: 'snapshot',
       id: 'tab:board:closed',
       revision: 1,
@@ -69,7 +29,13 @@ describe('views/board persisted closed filter via store', () => {
       board: { closed_filter: '7' }
     });
 
-    const view = createBoardView(mount, null, () => {}, store, issueStores);
+    const view = createBoardView(
+      mount,
+      async () => null,
+      () => {},
+      store,
+      issueStores
+    );
     await view.load();
 
     // With persisted '7' days, B and C visible (A is 8 days old)

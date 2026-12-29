@@ -27,11 +27,10 @@ async function setup(transport, fields = {}) {
   const goto_issue = vi.fn();
   const view = createBoardView(
     mount,
-    null,
+    transport,
     goto_issue,
     undefined,
-    issue_stores,
-    transport
+    issue_stores
   );
   await view.load();
   return { mount, goto_issue };
@@ -102,7 +101,7 @@ describe('views/board: move an issue without dragging', () => {
 
     moveTo('Closed');
 
-    await vi.waitFor(() => expect(toastText()).toContain('Failed'));
+    await vi.waitFor(() => expect(toastText()).toContain('boom'));
     expect(moveSelect().selectedOptions[0].textContent?.trim()).toBe('Ready');
   });
 });

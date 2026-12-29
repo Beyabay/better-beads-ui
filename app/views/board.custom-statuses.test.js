@@ -1,34 +1,7 @@
 import { afterEach, beforeEach, describe, expect, test } from 'vitest';
-import { createSubscriptionIssueStore } from '../data/subscription-issue-store.js';
+import { createTestIssueStores } from '../test-stores.js';
 import { setCustomStatuses } from '../utils/status.js';
 import { createBoardView } from './board.js';
-
-function createTestIssueStores() {
-  /** @type {Map<string, any>} */
-  const stores = new Map();
-  /**
-   * @param {string} id
-   * @returns {any}
-   */
-  function getStore(id) {
-    let s = stores.get(id);
-    if (!s) {
-      s = createSubscriptionIssueStore(id);
-      stores.set(id, s);
-    }
-    return s;
-  }
-  return {
-    getStore,
-    /** @param {string} id */
-    snapshotFor(id) {
-      return getStore(id).snapshot().slice();
-    },
-    subscribe() {
-      return () => {};
-    }
-  };
-}
 
 /**
  * @param {string} id
@@ -58,21 +31,20 @@ async function mountBoard(snapshots) {
   const issue_stores = createTestIssueStores();
   for (const [id, issues] of Object.entries(snapshots)) {
     issue_stores
-      .getStore(id)
+      .storeOf(id)
       .applyPush({ type: 'snapshot', id, revision: 1, issues });
   }
   /** @type {Array<[string, unknown]>} */
   const calls = [];
   const view = createBoardView(
     mount,
-    null,
-    () => {},
-    undefined,
-    issue_stores,
     async (type, payload) => {
       calls.push([type, payload]);
       return null;
-    }
+    },
+    () => {},
+    undefined,
+    issue_stores
   );
   await view.load();
   return { mount, calls };
@@ -120,7 +92,7 @@ describe('views/board custom status columns', () => {
 
   test('places each custom status issue in its own column', async () => {
     const { mount } = await mountBoard({
-      'tab:board:custom': [
+      catalog: [
         issue('P-1', 'paused'),
         issue('W-2', 'awaiting-owner', 3),
         issue('W-1', 'awaiting-owner', 1)
@@ -134,7 +106,7 @@ describe('views/board custom status columns', () => {
   test('keeps custom status issues out of Ready', async () => {
     const { mount } = await mountBoard({
       'tab:board:ready': [issue('R-1', 'open'), issue('P-1', 'paused')],
-      'tab:board:custom': [issue('P-1', 'paused')]
+      catalog: [issue('P-1', 'paused')]
     });
 
     expect(cardIds(mount, 'ready-col')).toEqual(['R-1']);

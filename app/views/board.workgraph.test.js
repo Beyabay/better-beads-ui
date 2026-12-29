@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'vitest';
-import { createSubscriptionIssueStore } from '../data/subscription-issue-store.js';
+import { createTestIssueStores } from '../test-stores.js';
 import { createBoardView } from './board.js';
 
 describe('views/board workgraph metadata', () => {
@@ -77,17 +77,10 @@ async function setupBoard(metadata) {
   document.body.innerHTML = '<div id="m"></div>';
   const mount = /** @type {HTMLElement} */ (document.getElementById('m'));
 
-  const store = createSubscriptionIssueStore('tab:board:in-progress');
-  /** @type {Set<() => void>} */
-  const listeners = new Set();
-  store.subscribe(() => {
-    for (const fn of Array.from(listeners)) {
-      fn();
-    }
-  });
-  store.applyPush({
+  const issueStores = createTestIssueStores();
+  issueStores.storeOf('catalog').applyPush({
     type: 'snapshot',
-    id: 'tab:board:in-progress',
+    id: 'catalog',
     revision: 1,
     issues: [
       {
@@ -102,30 +95,18 @@ async function setupBoard(metadata) {
       }
     ]
   });
-  const issueStores = {
-    /** @param {string} id */
-    snapshotFor(id) {
-      return id === 'tab:board:in-progress' ? store.snapshot().slice() : [];
-    },
-    /** @param {() => void} fn */
-    subscribe(fn) {
-      listeners.add(fn);
-      return () => listeners.delete(fn);
-    }
-  };
 
   /** @type {Array<[string, unknown]>} */
   const calls = [];
   const view = createBoardView(
     mount,
-    null,
-    () => {},
-    undefined,
-    issueStores,
     async (type, payload) => {
       calls.push([type, payload]);
       return null;
-    }
+    },
+    () => {},
+    undefined,
+    issueStores
   );
   await view.load();
   return { mount, calls };

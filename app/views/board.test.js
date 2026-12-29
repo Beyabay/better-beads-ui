@@ -1,51 +1,7 @@
 import { describe, expect, test } from 'vitest';
-import { createSubscriptionIssueStore } from '../data/subscription-issue-store.js';
 import { createStore } from '../state.js';
+import { createTestIssueStores } from '../test-stores.js';
 import { createBoardView } from './board.js';
-
-function createTestIssueStores() {
-  /** @type {Map<string, any>} */
-  const stores = new Map();
-  /** @type {Set<() => void>} */
-  const listeners = new Set();
-  /**
-   * @param {string} id
-   * @returns {any}
-   */
-  function storeOf(id) {
-    let s = stores.get(id);
-    if (!s) {
-      s = createSubscriptionIssueStore(id);
-      stores.set(id, s);
-      s.subscribe(() => {
-        for (const fn of Array.from(listeners)) {
-          try {
-            fn();
-          } catch {
-            /* ignore */
-          }
-        }
-      });
-    }
-    return s;
-  }
-  return {
-    storeOf,
-    /** @param {string} id */
-    getStore(id) {
-      return stores.get(id) || null;
-    },
-    /** @param {string} id */
-    snapshotFor(id) {
-      return stores.get(id)?.snapshot().slice() || [];
-    },
-    /** @param {() => void} fn */
-    subscribe(fn) {
-      listeners.add(fn);
-      return () => listeners.delete(fn);
-    }
-  };
-}
 
 describe('views/board', () => {
   test('renders four columns (Blocked, Ready, In Progress, Closed) with sorted cards and navigates on click', async () => {
@@ -99,6 +55,7 @@ describe('views/board', () => {
       // In progress
       {
         id: 'P-1',
+        status: 'in_progress',
         title: 'p1',
         created_at: new Date('2025-10-23T09:00:00.000Z').getTime(),
         updated_at: new Date('2025-10-23T09:00:00.000Z').getTime(),
@@ -106,6 +63,7 @@ describe('views/board', () => {
       },
       {
         id: 'P-2',
+        status: 'in_progress',
         title: 'p2',
         created_at: new Date('2025-10-22T09:00:00.000Z').getTime(),
         updated_at: new Date('2025-10-22T09:00:00.000Z').getTime(),
@@ -140,9 +98,9 @@ describe('views/board', () => {
       revision: 1,
       issues: issues.filter((i) => i.id.startsWith('R-'))
     });
-    issueStores.storeOf('tab:board:in-progress').applyPush({
+    issueStores.storeOf('catalog').applyPush({
       type: 'snapshot',
-      id: 'tab:board:in-progress',
+      id: 'catalog',
       revision: 1,
       issues: issues.filter((i) => i.id.startsWith('P-'))
     });
@@ -157,7 +115,7 @@ describe('views/board', () => {
     const navigations = [];
     const view = createBoardView(
       mount,
-      null,
+      async () => null,
       (id) => {
         navigations.push(id);
       },
@@ -254,13 +212,14 @@ describe('views/board', () => {
         }
       ]
     });
-    issueStores.storeOf('tab:board:in-progress').applyPush({
+    issueStores.storeOf('catalog').applyPush({
       type: 'snapshot',
-      id: 'tab:board:in-progress',
+      id: 'catalog',
       revision: 1,
       issues: [
         {
           id: 'P-1',
+          status: 'in_progress',
           title: 'progress 1',
           created_at: now,
           updated_at: now,
@@ -283,7 +242,13 @@ describe('views/board', () => {
       ]
     });
 
-    const view = createBoardView(mount, null, () => {}, undefined, issueStores);
+    const view = createBoardView(
+      mount,
+      async () => null,
+      () => {},
+      undefined,
+      issueStores
+    );
 
     await view.load();
 
@@ -326,6 +291,7 @@ describe('views/board', () => {
       },
       {
         id: 'X-2',
+        status: 'in_progress',
         title: 'x2',
         priority: 1,
         created_at: '2025-10-23T09:00:00.000Z',
@@ -340,14 +306,20 @@ describe('views/board', () => {
       revision: 1,
       issues: issues
     });
-    issueStores.storeOf('tab:board:in-progress').applyPush({
+    issueStores.storeOf('catalog').applyPush({
       type: 'snapshot',
-      id: 'tab:board:in-progress',
+      id: 'catalog',
       revision: 1,
       issues: issues.filter((i) => i.id.startsWith('X-2'))
     });
 
-    const view = createBoardView(mount, null, () => {}, undefined, issueStores);
+    const view = createBoardView(
+      mount,
+      async () => null,
+      () => {},
+      undefined,
+      issueStores
+    );
 
     await view.load();
 
@@ -385,19 +357,31 @@ describe('views/board label filter', () => {
         { id: 'R-2', title: 'r2', priority: 1, labels: ['backend'] }
       ]
     });
-    issueStores.storeOf('tab:board:in-progress').applyPush({
+    issueStores.storeOf('catalog').applyPush({
       type: 'snapshot',
-      id: 'tab:board:in-progress',
+      id: 'catalog',
       revision: 1,
       issues: [
-        { id: 'P-1', title: 'p1', priority: 1, labels: ['frontend'] },
-        { id: 'P-2', title: 'p2', priority: 1 }
+        {
+          id: 'P-1',
+          status: 'in_progress',
+          title: 'p1',
+          priority: 1,
+          labels: ['frontend']
+        },
+        { id: 'P-2', status: 'in_progress', title: 'p2', priority: 1 }
       ]
     });
     const store = createStore({
       filters: { status: [], search: '', type: '', label }
     });
-    const view = createBoardView(mount, null, () => {}, store, issueStores);
+    const view = createBoardView(
+      mount,
+      async () => null,
+      () => {},
+      store,
+      issueStores
+    );
     await view.load();
     return { mount, store };
   }
@@ -440,9 +424,9 @@ describe('views/board Blocked lane union', () => {
     const issueStores = createTestIssueStores();
     // Stored-status blocked issues never appear in `bd blocked`; they arrive
     // on their own subscription.
-    issueStores.storeOf('tab:board:status-blocked').applyPush({
+    issueStores.storeOf('catalog').applyPush({
       type: 'snapshot',
-      id: 'tab:board:status-blocked',
+      id: 'catalog',
       revision: 1,
       issues: [
         {
@@ -457,7 +441,13 @@ describe('views/board Blocked lane union', () => {
       ]
     });
 
-    const view = createBoardView(mount, null, () => {}, undefined, issueStores);
+    const view = createBoardView(
+      mount,
+      async () => null,
+      () => {},
+      undefined,
+      issueStores
+    );
     await view.load();
 
     const blocked_ids = Array.from(
@@ -489,7 +479,13 @@ describe('views/board Blocked lane union', () => {
       ]
     });
 
-    const view = createBoardView(mount, null, () => {}, undefined, issueStores);
+    const view = createBoardView(
+      mount,
+      async () => null,
+      () => {},
+      undefined,
+      issueStores
+    );
     await view.load();
 
     const blocked_ids = Array.from(
@@ -518,14 +514,20 @@ describe('views/board Blocked lane union', () => {
       revision: 1,
       issues: [both]
     });
-    issueStores.storeOf('tab:board:status-blocked').applyPush({
+    issueStores.storeOf('catalog').applyPush({
       type: 'snapshot',
-      id: 'tab:board:status-blocked',
+      id: 'catalog',
       revision: 1,
       issues: [{ ...both }]
     });
 
-    const view = createBoardView(mount, null, () => {}, undefined, issueStores);
+    const view = createBoardView(
+      mount,
+      async () => null,
+      () => {},
+      undefined,
+      issueStores
+    );
     await view.load();
 
     const cards = mount.querySelectorAll(
@@ -540,14 +542,14 @@ describe('views/board Blocked lane union', () => {
     expect(count).toBe('1');
   });
 
-  test('does not fall back to the legacy fetch when only stored-blocked issues exist', async () => {
+  test('shows an issue whose own status is blocked without a blocking issue', async () => {
     document.body.innerHTML = '<div id="m"></div>';
     const mount = /** @type {HTMLElement} */ (document.getElementById('m'));
 
     const issueStores = createTestIssueStores();
-    issueStores.storeOf('tab:board:status-blocked').applyPush({
+    issueStores.storeOf('catalog').applyPush({
       type: 'snapshot',
-      id: 'tab:board:status-blocked',
+      id: 'catalog',
       revision: 1,
       issues: [
         {
@@ -562,33 +564,15 @@ describe('views/board Blocked lane union', () => {
       ]
     });
 
-    /** @type {string[]} */
-    const fetched = [];
-    const data = {
-      async getReady() {
-        fetched.push('ready');
-        return [];
-      },
-      async getBlocked() {
-        fetched.push('blocked');
-        return [{ id: 'LEGACY-1', title: 'legacy', updated_at: 1 }];
-      },
-      async getInProgress() {
-        fetched.push('in-progress');
-        return [];
-      },
-      async getClosed() {
-        fetched.push('closed');
-        return [];
-      }
-    };
-
-    const view = createBoardView(mount, data, () => {}, undefined, issueStores);
+    const view = createBoardView(
+      mount,
+      async () => null,
+      () => {},
+      undefined,
+      issueStores
+    );
     await view.load();
 
-    // The stored-blocked subscription has items, so the legacy fallback must
-    // not run and must not overwrite the lane.
-    expect(fetched).toEqual([]);
     const blocked_ids = Array.from(
       mount.querySelectorAll('#blocked-col .board-card .mono')
     ).map((el) => el.textContent?.trim());
@@ -643,7 +627,13 @@ describe('views/board Blocked lane union', () => {
         { id: 'UI-3', title: 'Three', priority: 2, updated_at: 1 }
       ]
     });
-    const view = createBoardView(mount, null, () => {}, undefined, issueStores);
+    const view = createBoardView(
+      mount,
+      async () => null,
+      () => {},
+      undefined,
+      issueStores
+    );
     await view.load();
     const existing_card = mount.querySelector('[data-issue-id="UI-2"]');
 
@@ -680,9 +670,9 @@ async function setupDropBoard() {
   const mount = /** @type {HTMLElement} */ (document.getElementById('m'));
 
   const issueStores = createTestIssueStores();
-  issueStores.storeOf('tab:board:status-blocked').applyPush({
+  issueStores.storeOf('catalog').applyPush({
     type: 'snapshot',
-    id: 'tab:board:status-blocked',
+    id: 'catalog',
     revision: 1,
     issues: [
       {
@@ -701,14 +691,13 @@ async function setupDropBoard() {
   const calls = [];
   const view = createBoardView(
     mount,
-    null,
-    () => {},
-    undefined,
-    issueStores,
     async (type, payload) => {
       calls.push([type, payload]);
       return null;
-    }
+    },
+    () => {},
+    undefined,
+    issueStores
   );
   await view.load();
   return { mount, calls };
