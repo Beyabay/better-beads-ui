@@ -47,3 +47,19 @@ test('says once that a list could not be refreshed', () => {
   expect(toasts).toHaveLength(1);
   expect(toasts[0].textContent).toContain('database is locked');
 });
+
+test('says in the panel why its issue could not be loaded', () => {
+  window.location.hash = '#/board?issue=UI-1';
+  document.body.innerHTML = '<main id="app"></main>';
+  const client = /** @type {any} */ (createWsClient());
+  bootstrap(/** @type {HTMLElement} */ (document.getElementById('app')));
+
+  client.trigger('list-error', {
+    id: 'detail:UI-1',
+    error: { code: 'bd_error', message: 'database is locked' }
+  });
+
+  expect(document.querySelector('#issue-dialog')?.textContent).toContain(
+    'database is locked'
+  );
+});
