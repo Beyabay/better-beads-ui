@@ -76,6 +76,13 @@ a generated `id`.
   epic, it holds only the children of that epic.
 - `list-labels` payload: `{}`. Reply payload is the labels in use in the current
   workspace, sorted: `string[]`.
+- `list-workspaces` payload: `{}`. Reply payload:
+  `{ workspaces: Workspace[], current }` where `Workspace` is
+  `{ path: string, database: string, pid: number, version: string, branch?: string }`.
+- `get-workspace` payload: `{}`. Reply payload, also the `current` above:
+  `{ root_dir: string, db_path: string, branch?: string }`. `branch` is the git
+  branch checked out in the folder. It is absent outside a git repository and
+  for a detached HEAD.
 
 ## Mapping to `bd` CLI
 

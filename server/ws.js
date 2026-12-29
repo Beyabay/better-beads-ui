@@ -18,6 +18,7 @@ import { refuseHost, refuseOrigin } from './access.js';
 import { getBdCapabilities, getGitUserName, runBd, runBdJson } from './bd.js';
 import { resolveWorkspaceDatabase } from './db.js';
 import { updateDue } from './due.js';
+import { readGitBranch } from './git-branch.js';
 import { jiraPull, jiraPush, jiraStatus } from './jira.js';
 import { fetchListForSubscription } from './list-adapters.js';
 import { debug } from './logging.js';
@@ -579,6 +580,15 @@ function applyClosedIssuesFilter(spec, items) {
     }
   }
   return out;
+}
+
+function currentWorkspaceWithBranch() {
+  return (
+    CURRENT_WORKSPACE && {
+      ...CURRENT_WORKSPACE,
+      branch: readGitBranch(CURRENT_WORKSPACE.root_dir)
+    }
+  );
 }
 
 /**
@@ -1672,12 +1682,15 @@ export async function handleMessage(ws, data) {
   // list-workspaces: returns all available workspaces from the registry
   if (req.type === 'list-workspaces') {
     log('list-workspaces');
-    const workspaces = getAvailableWorkspaces();
+    const workspaces = getAvailableWorkspaces().map((workspace) => ({
+      ...workspace,
+      branch: readGitBranch(workspace.path)
+    }));
     ws.send(
       JSON.stringify(
         makeOk(req, {
           workspaces,
-          current: CURRENT_WORKSPACE
+          current: currentWorkspaceWithBranch()
         })
       )
     );
@@ -1708,7 +1721,7 @@ export async function handleMessage(ws, data) {
   // get-workspace: returns the current workspace
   if (req.type === 'get-workspace') {
     log('get-workspace');
-    ws.send(JSON.stringify(makeOk(req, CURRENT_WORKSPACE)));
+    ws.send(JSON.stringify(makeOk(req, currentWorkspaceWithBranch())));
     return;
   }
 
