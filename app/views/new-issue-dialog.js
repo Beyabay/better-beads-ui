@@ -242,7 +242,7 @@ export function createNewIssueDialog(
                 name="assignee"
                 type="text"
                 autocomplete="off"
-                list="known-assignees"
+                data-suggest="assignees"
                 placeholder="Nobody yet"
               />
             </label>
@@ -253,7 +253,7 @@ export function createNewIssueDialog(
                 name="labels"
                 type="text"
                 autocomplete="off"
-                list="known-labels"
+                data-suggest="labels"
                 placeholder="Separate by comma"
               />
             </label>

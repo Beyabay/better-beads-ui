@@ -154,7 +154,7 @@ export function createIssueRowRenderer(options) {
       type="text"
       class="inline-edit"
       aria-label="Edit ${field}"
-      list=${field === 'assignee' ? 'known-assignees' : ''}
+      data-suggest=${field === 'assignee' ? 'assignees' : ''}
       .value=${text_before}
       @click=${(/** @type {Event} */ ev) => ev.stopPropagation()}
       @keydown=${(/** @type {KeyboardEvent} */ ev) => {
