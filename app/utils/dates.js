@@ -87,6 +87,15 @@ function startOfDay(date) {
 }
 
 /**
+ * @param {Date} date
+ * @param {number} now
+ */
+function daysUntil(date, now) {
+  const ms = startOfDay(date).getTime() - startOfDay(new Date(now)).getTime();
+  return Math.round(ms / DAY_MS);
+}
+
+/**
  * The due date of an issue in words, and how urgent it is.
  *
  * @param {DateValue} value
@@ -99,9 +108,7 @@ export function describeDue(value, is_done, now = Date.now()) {
   if (!date) {
     return null;
   }
-  const days = Math.round(
-    (startOfDay(date).getTime() - startOfDay(new Date(now)).getTime()) / DAY_MS
-  );
+  const days = daysUntil(date, now);
   const names = new Map([
     [-1, 'Yesterday'],
     [0, 'Today'],
@@ -115,6 +122,62 @@ export function describeDue(value, is_done, now = Date.now()) {
     return { text, urgency: 'late' };
   }
   return { text, urgency: days <= 1 ? 'soon' : 'later' };
+}
+
+/**
+ * A day without a comma, because it stands in a line of words with commas.
+ *
+ * @param {Date} date
+ * @param {number} now
+ */
+function dayInWords(date, now) {
+  const is_near = Math.abs(date.getTime() - now) < 300 * DAY_MS;
+  return date.toLocaleDateString(undefined, {
+    month: 'short',
+    ...(is_near ? { day: 'numeric' } : { year: 'numeric' })
+  });
+}
+
+/**
+ * When an issue is due, for a line of words.
+ *
+ * @param {DateValue} value
+ * @param {boolean} is_done - Finished work is never late.
+ * @param {number} [now]
+ * @returns {string} For example `due Jan 18`, `due today` or `2 days late`.
+ */
+export function dueWords(value, is_done, now = Date.now()) {
+  const date = toDate(value);
+  if (!date) {
+    return '';
+  }
+  const days = daysUntil(date, now);
+  if (days < 0 && !is_done) {
+    return days === -1 ? '1 day late' : `${-days} days late`;
+  }
+  if (days === 0) {
+    return 'due today';
+  }
+  return `due ${days === 1 ? 'tomorrow' : dayInWords(date, now)}`;
+}
+
+/**
+ * How long ago something happened, for a line of words.
+ *
+ * @param {DateValue} value
+ * @param {number} [now]
+ * @returns {string} For example `just now`, `3h ago` or `Nov 29`.
+ */
+export function agoWords(value, now = Date.now()) {
+  const date = toDate(value);
+  if (!date) {
+    return '';
+  }
+  if (now - date.getTime() > 30 * DAY_MS) {
+    return dayInWords(date, now);
+  }
+  const ago = timeAgo(value, now);
+  return ago === 'now' ? 'just now' : `${ago} ago`;
 }
 
 /**

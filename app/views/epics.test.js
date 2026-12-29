@@ -52,7 +52,7 @@ async function setup(epics, state = {}) {
     store
   );
   await view.load();
-  return { mount, push, send, goto_issue, store, view };
+  return { mount, push, send, goto_issue, issue_stores, store, view };
 }
 
 /**
@@ -154,6 +154,21 @@ describe('views/epics', () => {
     expect(childIds(mount)).toEqual(['UI-12', 'UI-11', 'UI-13']);
   });
 
+  test('counts the epics only once they have arrived', async () => {
+    const { mount, push, issue_stores, view } = await setup([EPIC]);
+    const title = () =>
+      mount.querySelector('h2')?.textContent?.replace(/\s+/g, ' ').trim();
+    expect(title()).toBe('Epics 1');
+
+    issue_stores.unregister('tab:epics');
+    issue_stores.register('tab:epics', { type: 'epics' });
+    await view.load();
+    expect(title()).toBe('Epics');
+
+    await push('tab:epics', []);
+    expect(title()).toBe('Epics 0');
+  });
+
   test('says the children are loading until they arrive', async () => {
     const { mount, push } = await setup([EPIC]);
 
@@ -243,14 +258,25 @@ describe('views/epics', () => {
       { ...EPIC, total_children: 5, closed_children: 2 }
     ]);
 
-    expect(mount.querySelector('[title="2 of 5 done"]')?.textContent).toContain(
-      '2/5'
-    );
+    expect(mount.textContent).toContain('2 of 5 closed');
+    expect(mount.querySelectorAll('.epic-beads .bead')).toHaveLength(5);
+    expect(mount.querySelectorAll('.epic-beads .bead--done')).toHaveLength(2);
+  });
+
+  test('gives only the number when an epic has many issues', async () => {
+    const { mount } = await setup([
+      { ...EPIC, total_children: 40, closed_children: 7 }
+    ]);
+
+    expect(mount.textContent).toContain('7 of 40 closed');
+    expect(mount.querySelector('.epic-beads')).toBeNull();
   });
 
   test('shows the labels of an epic and of its issues', async () => {
     const labels = ['web', 'api'];
-    const { mount, push } = await setup([{ ...EPIC, labels }]);
+    const { mount, push } = await setup([{ ...EPIC, labels }], {
+      display: { labels: true }
+    });
     toggleOf(mount, 'UI-1').click();
     await push('epic:UI-1', [{ ...CHILD, labels }]);
 

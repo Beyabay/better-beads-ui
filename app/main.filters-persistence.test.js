@@ -233,7 +233,7 @@ describe('issues view — status filter persistence', () => {
         checked.map((el) => el.parentElement?.textContent?.trim().toLowerCase())
       ).toEqual([type]);
       const select = /** @type {HTMLSelectElement} */ (
-        document.querySelector('tr.issue-row select')
+        document.querySelector('tr.issue-row .badge--type')
       );
       expect(select.value).toBe(type);
     }

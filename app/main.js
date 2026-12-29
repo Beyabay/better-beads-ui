@@ -709,32 +709,27 @@ export function bootstrap(root_element) {
         {
           title: 'New issue',
           hint: 'C',
-          glyph: 'plus',
           run: () => new_issue_dialog.open()
         },
         {
           title: 'Go to Issues',
           hint: '1',
-          glyph: 'list',
           run: () => router.gotoView('issues')
         },
         {
           title: 'Go to Board',
           hint: '2',
-          glyph: 'board',
           run: () => router.gotoView('board')
         },
         {
           title: 'Go to Epics',
           hint: '3',
-          glyph: 'epics',
           run: () => router.gotoView('epics')
         },
         ...(has_jira
           ? [
               {
                 title: 'Get issues from Jira',
-                glyph: /** @type {const} */ ('arrow_down'),
                 run: () => void pullFromJira()
               }
             ]
@@ -742,13 +737,11 @@ export function bootstrap(root_element) {
         {
           title: 'Switch between light and dark',
           hint: 'T',
-          glyph: 'moon',
           run: toggleTheme
         },
         {
           title: 'Keyboard shortcuts',
           hint: '?',
-          glyph: 'keyboard',
           run: () => shortcuts_dialog.open()
         }
       ]
