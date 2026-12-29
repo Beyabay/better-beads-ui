@@ -536,23 +536,14 @@ export function bootstrap(root_element) {
       return index === -1 ? null : ids[index + step] || null;
     }
 
-    /**
-     * @param {'issues' | 'epics' | 'board'} view
-     */
-    function closeIssue(view) {
-      // The router keeps a selected issue in the address.
-      store.setState({ selected_id: null });
-      router.gotoView(view);
-    }
-
     const dialog = createIssueDialog(detail_mount, {
-      onClose: () => closeIssue(store.getState().view),
+      onClose: () => router.closeIssue(store.getState().view),
       canStep: (step) =>
         neighbourOf(store.getState().selected_id, step) !== null,
       onStep(step) {
         const id = neighbourOf(store.getState().selected_id, step);
         if (id) {
-          router.gotoIssue(id);
+          router.gotoIssue(id, { is_step: true });
         }
       },
       linkFor(id) {
@@ -592,7 +583,7 @@ export function bootstrap(root_element) {
         if (id) {
           router.gotoIssue(id);
         } else {
-          closeIssue(parseView(hash));
+          router.closeIssue(parseView(hash));
         }
       },
       sub_issue_stores

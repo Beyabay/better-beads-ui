@@ -68,7 +68,8 @@ describe('router', () => {
   });
 
   test('goes back past the issues it opened when the panel closes', async () => {
-    window.history.replaceState(null, '', '#/board');
+    window.history.pushState(null, '', '#/epics');
+    window.history.pushState(null, '', '#/board');
     const store = createStore();
     const router = createHashRouter(store);
     router.start();
@@ -87,7 +88,7 @@ describe('router', () => {
     expect(store.getState().selected_id).toBeNull();
     window.history.back();
     await settle();
-    expect(window.location.hash).not.toContain('issue=');
+    expect(window.location.hash).toBe('#/epics');
     router.stop();
   });
 
