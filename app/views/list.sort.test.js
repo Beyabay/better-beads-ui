@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, test } from 'vitest';
+import { SORT_COLUMNS } from '../data/sort.js';
 import { createStore } from '../state.js';
 import { createTestIssueStores } from '../test-stores.js';
 import { createListView } from './list.js';
@@ -55,16 +56,33 @@ function header(mount, label) {
 }
 
 /**
- * Click a column header's sort button.
+ * @param {HTMLElement} mount
+ */
+function sortSelect(mount) {
+  return /** @type {HTMLSelectElement} */ (
+    mount.querySelector('select[aria-label="Sort by"]')
+  );
+}
+
+/**
+ * Pick what the list is sorted by.
  *
  * @param {HTMLElement} mount
- * @param {string} label
+ * @param {string} column
  */
-function clickHeader(mount, label) {
-  const button = /** @type {HTMLButtonElement} */ (
-    header(mount, label).querySelector('button')
-  );
-  button.click();
+function sortBy(mount, column) {
+  const select = sortSelect(mount);
+  select.value = column;
+  select.dispatchEvent(new Event('change', { bubbles: true }));
+}
+
+/**
+ * @param {HTMLElement} mount
+ */
+function turnAround(mount) {
+  /** @type {HTMLButtonElement} */ (
+    mount.querySelector('[aria-label="Turn the order around"]')
+  ).click();
 }
 
 const ISSUES = [
@@ -73,7 +91,7 @@ const ISSUES = [
   { id: 'UI-3', title: 'Gamma', status: 'blocked', priority: 2, created_at: 2 }
 ];
 
-describe('views/list: sorting by column', () => {
+describe('views/list: sorting', () => {
   beforeEach(() => {
     window.localStorage.clear();
   });
@@ -87,59 +105,86 @@ describe('views/list: sorting by column', () => {
     }
   });
 
-  test('a click sorts ascending, a second descending, a third goes back to the default', async () => {
+  test('sorts by what is picked, and turns the order around', async () => {
     const { mount } = await mountList(ISSUES);
 
-    clickHeader(mount, 'Title');
+    sortBy(mount, 'title');
     expect(rowIds(mount)).toEqual(['UI-2', 'UI-1', 'UI-3']);
     expect(header(mount, 'Title').getAttribute('aria-sort')).toBe('ascending');
 
-    clickHeader(mount, 'Title');
+    turnAround(mount);
     expect(rowIds(mount)).toEqual(['UI-3', 'UI-1', 'UI-2']);
     expect(header(mount, 'Title').getAttribute('aria-sort')).toBe('descending');
 
-    clickHeader(mount, 'Title');
+    sortBy(mount, 'priority');
     expect(rowIds(mount)).toEqual(['UI-2', 'UI-1', 'UI-3']);
     expect(header(mount, 'Title').getAttribute('aria-sort')).toBe('none');
   });
 
-  test('clicking another column starts it ascending', async () => {
+  test('picking another column starts it in its usual order', async () => {
     const { mount } = await mountList(ISSUES);
 
-    clickHeader(mount, 'Title');
-    clickHeader(mount, 'Title');
-    clickHeader(mount, 'Status');
+    sortBy(mount, 'title');
+    turnAround(mount);
+    sortBy(mount, 'status');
 
     expect(rowIds(mount)).toEqual(['UI-1', 'UI-3', 'UI-2']);
     expect(header(mount, 'Status').getAttribute('aria-sort')).toBe('ascending');
     expect(header(mount, 'Title').getAttribute('aria-sort')).toBe('none');
   });
 
-  test('every column header can sort', async () => {
+  test('turns the default order around', async () => {
+    const { mount } = await mountList(ISSUES);
+
+    turnAround(mount);
+
+    expect(rowIds(mount)).toEqual(['UI-3', 'UI-1', 'UI-2']);
+  });
+
+  test('offers every column to sort by', async () => {
+    const { mount } = await mountList(ISSUES);
+
+    const columns = Array.from(sortSelect(mount).options, (o) => o.value);
+
+    expect(columns.sort()).toEqual([...SORT_COLUMNS].sort());
+  });
+
+  test('names every cell of a row in the header', async () => {
     const { mount } = await mountList(ISSUES);
 
     const labels = Array.from(mount.querySelectorAll('thead th')).map((th) =>
       (th.textContent || '').trim()
     );
+
     expect(labels).toEqual([
-      'ID',
-      'Type',
-      'Title',
       'Status',
-      'Assignee',
+      'Title',
+      'ID',
       'Priority',
-      'Links',
-      'Updated'
+      'Type',
+      'Details',
+      'Assignee'
     ]);
-    for (const th of Array.from(mount.querySelectorAll('thead th'))) {
-      expect(th.querySelector('button')).not.toBeNull();
-    }
+    expect(mount.querySelector('tbody tr')?.children).toHaveLength(7);
+  });
+
+  test('says when each issue changed while the list is sorted by that', async () => {
+    const { mount } = await mountList([
+      { id: 'UI-1', title: 'Old', updated_at: Date.now() - 7_200_000 },
+      { id: 'UI-2', title: 'New', updated_at: Date.now() - 3_600_000 }
+    ]);
+    const table = mount.querySelector('tbody');
+    expect(table?.textContent).not.toContain('changed');
+
+    sortBy(mount, 'updated');
+
+    expect(rowIds(mount)).toEqual(['UI-2', 'UI-1']);
+    expect(table?.textContent).toContain('changed 2h ago');
   });
 
   test('the sort survives a reload', async () => {
     const first = await mountList(ISSUES);
-    clickHeader(first.mount, 'Priority');
-    clickHeader(first.mount, 'Priority');
+    turnAround(first.mount);
     first.view.destroy();
 
     const { mount } = await mountList(ISSUES);
@@ -161,7 +206,7 @@ describe('views/list: sorting by column', () => {
     expect(rowIds(mount)).toEqual(['UI-2', 'UI-1', 'UI-3']);
   });
 
-  test('the closed list keeps newest closed first until a header is picked', async () => {
+  test('the closed list keeps newest closed first until an order is picked', async () => {
     const closed = [
       { id: 'C-1', title: 'Ant', status: 'closed', closed_at: 1 },
       { id: 'C-2', title: 'Zed', status: 'closed', closed_at: 3 },
@@ -172,7 +217,7 @@ describe('views/list: sorting by column', () => {
 
     expect(rowIds(mount)).toEqual(['C-2', 'C-3', 'C-1']);
 
-    clickHeader(mount, 'Title');
+    sortBy(mount, 'title');
     expect(rowIds(mount)).toEqual(['C-1', 'C-3', 'C-2']);
   });
 
@@ -180,52 +225,37 @@ describe('views/list: sorting by column', () => {
     const store = createStore({ filters: { search: 'a' } });
     const { mount } = await mountList(ISSUES, store);
 
-    clickHeader(mount, 'Title');
-    clickHeader(mount, 'Title');
+    sortBy(mount, 'title');
+    turnAround(mount);
 
     // "Beta", "alpha" and "Gamma" all contain an "a".
     expect(rowIds(mount)).toEqual(['UI-3', 'UI-1', 'UI-2']);
   });
 
-  test('Enter on a header sorts and opens no issue', async () => {
-    /** @type {string[]} */
-    const navigated = [];
-    const { mount } = await mountList(ISSUES, undefined, (hash) =>
-      navigated.push(hash)
+  test('the list is counted only once it has arrived', async () => {
+    document.body.innerHTML = '<aside id="mount" class="panel"></aside>';
+    const mount = /** @type {HTMLElement} */ (document.getElementById('mount'));
+    const issue_stores = createTestIssueStores();
+    const issues = issue_stores.storeOf('tab:issues');
+    const view = createListView(
+      mount,
+      async () => [],
+      undefined,
+      undefined,
+      issue_stores
     );
-    const button = /** @type {HTMLButtonElement} */ (
-      header(mount, 'Title').querySelector('button')
-    );
+    await view.load();
+    const title = () =>
+      mount.querySelector('h2')?.textContent?.replace(/\s+/g, ' ').trim();
+    expect(title()).toBe('Issues');
 
-    const ev = new KeyboardEvent('keydown', {
-      key: 'Enter',
-      bubbles: true,
-      cancelable: true
+    issues.applyPush({
+      type: 'snapshot',
+      id: 'tab:issues',
+      revision: 1,
+      issues: ISSUES
     });
-    button.dispatchEvent(ev);
-
-    // The browser turns an Enter the page didn't cancel into a click.
-    expect(ev.defaultPrevented).toBe(false);
-    expect(navigated).toEqual([]);
-  });
-
-  test('the sort select of the phone layout orders the rows', async () => {
-    const { mount } = await mountList(ISSUES);
-    const select = /** @type {HTMLSelectElement} */ (
-      mount.querySelector('.select-pill--sort select')
-    );
-    /** @param {string} value */
-    const pick = (value) => {
-      select.value = value;
-      select.dispatchEvent(new Event('change', { bubbles: true }));
-    };
-    const by_default = rowIds(mount);
-
-    pick('title:asc');
-    expect(rowIds(mount)).toEqual(['UI-2', 'UI-1', 'UI-3']);
-    expect(header(mount, 'Title').getAttribute('aria-sort')).toBe('ascending');
-
-    pick('');
-    expect(rowIds(mount)).toEqual(by_default);
+    await view.load();
+    expect(title()).toBe('Issues 3');
   });
 });

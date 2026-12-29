@@ -45,9 +45,9 @@ describe('views/list navigation', () => {
     );
     await view.load();
 
-    // Focus Title cell (3rd column) in first row
+    // Focus Title cell in first row
     const first_title = /** @type {HTMLElement} */ (
-      mount.querySelector('tbody tr.issue-row:nth-child(1) td:nth-child(3) a')
+      mount.querySelector('tbody tr.issue-row:nth-child(1) td.cell-title a')
     );
     first_title.focus();
     expect(document.activeElement).toBe(first_title);
@@ -58,7 +58,7 @@ describe('views/list navigation', () => {
     );
 
     const second_title = /** @type {HTMLElement} */ (
-      mount.querySelector('tbody tr.issue-row:nth-child(2) td:nth-child(3) a')
+      mount.querySelector('tbody tr.issue-row:nth-child(2) td.cell-title a')
     );
     expect(document.activeElement).toBe(second_title);
   });
@@ -106,7 +106,7 @@ describe('views/list navigation', () => {
     await view.load();
 
     const third_title = /** @type {HTMLElement} */ (
-      mount.querySelector('tbody tr.issue-row:nth-child(3) td:nth-child(3) a')
+      mount.querySelector('tbody tr.issue-row:nth-child(3) td.cell-title a')
     );
     third_title.focus();
     third_title.dispatchEvent(
@@ -114,7 +114,7 @@ describe('views/list navigation', () => {
     );
 
     const second_title = /** @type {HTMLElement} */ (
-      mount.querySelector('tbody tr.issue-row:nth-child(2) td:nth-child(3) a')
+      mount.querySelector('tbody tr.issue-row:nth-child(2) td.cell-title a')
     );
     expect(document.activeElement).toBe(second_title);
   });
@@ -154,10 +154,10 @@ describe('views/list navigation', () => {
     );
     await view.load();
 
-    // Focus Status select (4th column) in first row
+    // Focus Status select in first row
     const status_select = /** @type {HTMLSelectElement} */ (
       mount.querySelector(
-        'tbody tr.issue-row:nth-child(1) td:nth-child(4) select'
+        'tbody tr.issue-row:nth-child(1) td.cell-status select'
       )
     );
     status_select.focus();
@@ -205,9 +205,7 @@ describe('views/list navigation', () => {
     await view.load();
 
     const id_btn_row1 = /** @type {HTMLButtonElement} */ (
-      mount.querySelector(
-        'tbody tr.issue-row:nth-child(1) td:nth-child(1) button'
-      )
+      mount.querySelector('tbody tr.issue-row:nth-child(1) td.cell-id button')
     );
     id_btn_row1.focus();
     id_btn_row1.dispatchEvent(
@@ -215,9 +213,7 @@ describe('views/list navigation', () => {
     );
 
     const id_btn_row2 = /** @type {HTMLButtonElement} */ (
-      mount.querySelector(
-        'tbody tr.issue-row:nth-child(2) td:nth-child(1) button'
-      )
+      mount.querySelector('tbody tr.issue-row:nth-child(2) td.cell-id button')
     );
     expect(document.activeElement).toBe(id_btn_row2);
   });
