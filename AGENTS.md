@@ -1,55 +1,27 @@
 # Agents
 
-## Beads (bd) — Work Tracking
+## The project
 
-Use MCP `beads` (bd) as our dependency‑aware issue tracker. Run
-`beads/quickstart` to learn how to use it.
+Better Beads UI is a local web board for Beads. `bin/bdui.js` starts the server
+in `server/`, which runs the `bd` command and pushes lists to the browser app in
+`app/`. [docs/architecture.md](docs/architecture.md) explains the parts.
 
-### Issue Types
+- The project started as [beads-ui](https://github.com/mantoni/beads-ui) 0.12.6,
+  and its history is part of this repository.
+- Keep the `beads-ui.*` keys in `localStorage`. They keep the settings of people
+  who move from beads-ui.
+- Talk to Beads only through the `bd` command, never through its database.
 
-- `bug` - Something broken that needs fixing
-- `feature` - New functionality
-- `task` - Work item (tests, docs, refactoring)
-- `epic` - Large feature composed of multiple issues
-- `chore` - Maintenance work (dependencies, tooling)
+## Work
 
-### Priorities
-
-- `0` - Critical (security, data loss, broken builds)
-- `1` - High (major features, important bugs)
-- `2` - Medium (nice-to-have features, minor bugs)
-- `3` - Low (polish, optimization)
-- `4` - Backlog (future ideas)
-
-### Dependency Types
-
-- `blocks` - Hard dependency (issue X blocks issue Y)
-- `related` - Soft relationship (issues are connected)
-- `parent-child` - Epic/subtask relationship
-- `discovered-from` - Track issues discovered during work
-
-Only `blocks` dependencies affect the ready work queue.
-
-### Structured Fields and Labels
-
-- Use issue `type` and `priority` fields.
-- Use issue type "epic" and `parent-child` dependencies.
-- Use `related` or `discovered-from` dependencies.
-- Area pointers are labels, e.g.: `frontend`, `backend`
-
-### Agent Workflow
-
-If no issue is specified, run `bd ready` and claim an unblocked issue.
-
-1. Open issue with `bd show <id>` and read all linked docs.
-2. Assign to `agent`, update status as you work (`in_progress` → `closed`);
-   maintain dependencies, and attach notes/links for traceability.
-3. Discover new work? Create linked issue with dependency
-   `discovered-from:<parent-id>` and reference it in a code comment.
-4. Land the change; run tests/lint; update any referenced docs.
-5. Close the issue with `bd close <id>`.
-
-Never update `CHANGES.md`.
+- Work is tracked in the
+  [GitHub issues](https://github.com/Beyabay/better-beads-ui/issues) of this
+  repository. There is no Beads database here, and `.beads/` is ignored by git.
+- To try the UI, create a workspace with made-up issues outside this folder:
+  `node scripts/create-demo.js ../bdui-demo`. Never try changes on real issues.
+- Put one logical change in a commit.
+- Update the documents that describe what you change.
+- Do not edit `CHANGES.md`. It is written when a version is released.
 
 ## Coding Standards
 
@@ -106,9 +78,10 @@ Never update `CHANGES.md`.
 - Do not modify implementation code to make tests pass; adjust the test or fix
   the underlying issue instead.
 
-## Pre‑Handoff Validation
+## Before you hand over
 
-- Run type checks: `npm run tsc`
-- Run tests: `npm test`
-- Run eslint: `npm run lint`
-- Run prettier: `npm run prettier:write`
+- Run `npm run prettier:write` to fix the format.
+- Run `npm run all`. It runs eslint, the type checks, the tests and the format
+  check.
+- Run `npm run test:beads` when you change how the server calls `bd`. It needs
+  `bd` 1.3.1 or later and works in temporary folders.

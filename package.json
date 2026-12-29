@@ -1,12 +1,17 @@
 {
   "name": "better-beads-ui",
   "version": "1.0.0",
-  "description": "A fast, friendly web UI for Beads (bd) that works on your phone.",
+  "description": "A local web board for Beads (bd) that fits desktop, tablet and phone. Made from beads-ui.",
   "keywords": [
     "beads",
-    "agent",
+    "beads-ui",
+    "bd",
     "issue-tracker",
+    "kanban",
+    "board",
+    "mobile",
     "local-first",
+    "agent",
     "ai-tools"
   ],
   "homepage": "https://github.com/Beyabay/better-beads-ui#readme",
@@ -16,7 +21,7 @@
   "license": "MIT",
   "author": "Mustafa Badi",
   "contributors": [
-    "Maximilian Antoni <mail@maxantoni.de>"
+    "Maximilian Antoni (https://github.com/mantoni)"
   ],
   "type": "module",
   "bin": {

@@ -16,7 +16,7 @@ Owner: agent
 
 ## Scope
 
-- Server and client for `beads-ui`.
+- Server and client of Better Beads UI.
 - Uses `bd` CLI for data access; no DB schema changes.
 
 ## Subscription Types

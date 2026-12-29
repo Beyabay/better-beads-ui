@@ -1,5 +1,56 @@
 # Changes
 
+## 1.0.0
+
+The first version of Better Beads UI. It is made from beads-ui 0.12.6. All views
+are new, and the command is still `bdui`.
+
+**If you used beads-ui:** run `bdui stop` and `npm rm -g beads-ui` before you
+install this version. Your theme and filters stay.
+
+### New
+
+- The page fits phones and tablets. On a phone the navigation is at the bottom,
+  and you swipe between the columns of the board.
+- Search every issue from every view with Ctrl K, closed issues too.
+- Filter every view by words, label and person, and the board and the issues
+  also by epic.
+- Sort the issues by any column. Choose whether to show labels, due dates, the
+  last change and the creation date.
+- Set a due date. Late issues stand out.
+- Create an issue with its description, epic, assignee, labels and due date in
+  one step.
+- Move a card with a menu, so it works on a touch screen.
+- Your own statuses of `bd` get their own columns.
+- Linked issues show their status.
+- Copy a link that opens an issue in the right workspace.
+- See the git branch of a workspace, and which agent holds an issue.
+- Get issues from Jira, and send one issue to Jira.
+- Run it in Docker, with `bd` included.
+- Keyboard shortcuts. Press `?` to see them.
+
+### Fixed
+
+- On Windows the server starts the `bd` that npm installs.
+- Older versions of `bd` work. The page says so when yours is too old.
+- When another program has the database locked, the server tries again for about
+  three seconds.
+- Looking at an issue no longer changes files in `.beads`, so other tools stop
+  rebuilding.
+- The Ready and Closed lists no longer end at 1,000 issues.
+- `bdui start`, `bdui restart` and `bdui stop` find a server on another port.
+- The first epic no longer opens by itself.
+- Workspaces with the same folder name can be told apart.
+
+### Security
+
+- The server refuses requests from other websites and under unknown host names.
+  `BDUI_ALLOWED_HOSTS` adds names you trust.
+- An issue id that starts with a dash is refused, because `bd` would read it as
+  an option.
+
+The versions below are those of beads-ui.
+
 ## 0.12.6
 
 - [`45babcf`](https://github.com/mantoni/beads-ui/commit/45babcfcf61b9a26f6ccdc8236a56015a148caa3)
