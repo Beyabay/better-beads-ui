@@ -22,6 +22,9 @@ export function createApp(config) {
   // Basic hardening and config
   app.disable('x-powered-by');
   app.use((req, res, next) => {
+    // Another website must not show the UI in a frame and catch clicks on it.
+    res.setHeader('X-Frame-Options', 'DENY');
+    res.setHeader('Content-Security-Policy', "frame-ancestors 'none'");
     const refusal = refuseHost(req.headers.host, config.host);
     if (refusal) {
       res.status(403).type('text/plain').send(refusal);
