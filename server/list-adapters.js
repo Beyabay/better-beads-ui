@@ -99,7 +99,7 @@ export function mapSubscriptionToBdArgs(spec, custom_statuses = []) {
       ];
     }
     case 'ready-issues': {
-      return ['ready', '--limit', '1000', '--json'];
+      return ['ready', '--limit', '0', '--json'];
     }
     case 'in-progress-issues': {
       // `--limit 0` = unlimited. Without it, `bd list` caps at its default 50.
@@ -121,7 +121,7 @@ export function mapSubscriptionToBdArgs(spec, custom_statuses = []) {
         '--status',
         ['closed', ...done_custom].join(','),
         '--limit',
-        '1000'
+        '0'
       ];
     }
     case 'issue-detail': {

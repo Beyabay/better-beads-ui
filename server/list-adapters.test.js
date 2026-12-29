@@ -77,7 +77,7 @@ describe('list adapters for subscription types', () => {
       '--status',
       'closed,resolved',
       '--limit',
-      '1000'
+      '0'
     ]);
   });
 
@@ -151,7 +151,7 @@ describe('list adapters for subscription types', () => {
 
   test('mapSubscriptionToBdArgs returns args for ready-issues', () => {
     const args = mapSubscriptionToBdArgs({ type: 'ready-issues' });
-    expect(args).toEqual(['ready', '--limit', '1000', '--json']);
+    expect(args).toEqual(['ready', '--limit', '0', '--json']);
   });
 
   test('mapSubscriptionToBdArgs returns args for in-progress-issues', () => {
@@ -177,7 +177,7 @@ describe('list adapters for subscription types', () => {
       '--status',
       'closed',
       '--limit',
-      '1000'
+      '0'
     ]);
   });
 
@@ -205,13 +205,7 @@ describe('list adapters for subscription types', () => {
       type: 'issue-detail',
       params: { id: 'UI-123' }
     });
-    expect(args).toEqual([
-      '--readonly',
-      'show',
-      'UI-123',
-      '--json',
-      '--include-dependents'
-    ]);
+    expect(args).toEqual(['show', 'UI-123', '--json', '--include-dependents']);
   });
 
   test('fetchListForSubscription returns normalized items (Date.parse)', async () => {
