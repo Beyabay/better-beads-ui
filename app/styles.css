@@ -2346,19 +2346,18 @@ dialog[open]::backdrop {
   z-index: 20;
   width: max-content;
   max-width: min(520px, calc(100vw - 32px));
-  padding: 10px 16px;
+  padding: 12px 20px;
   color: var(--page);
   background: var(--ink);
-  border-radius: 9px;
-  font-weight: 500;
+  border-radius: var(--radius-large);
   overflow-wrap: anywhere;
   transform: translateX(-50%);
-  animation: appear 0.15s;
+  animation: appear 0.16s var(--ease);
 }
 
 .toast--error {
-  color: oklch(0.99 0.01 26);
-  background: oklch(0.48 0.175 26);
+  color: var(--on-accent);
+  background: var(--danger);
 }
 
 /* ---------- Smaller screens ---------- */
@@ -2952,7 +2951,50 @@ dialog[open]::backdrop {
   }
 
   .toast {
-    bottom: calc(var(--bottom-bar) + 12px);
+    bottom: calc(var(--bottom-bar) + 8px);
+  }
+}
+
+/* The smallest phones. */
+@media (max-width: 359px) {
+  :root {
+    --gutter: 14px;
+  }
+
+  .tab {
+    padding: 0 8px;
+    font-size: 16px;
+  }
+
+  .board-column__title {
+    font-size: 28px;
+  }
+}
+
+/* A finger cannot hover, so the way to move a card is always there. */
+@media (hover: none) {
+  .board-card__move {
+    right: 2px;
+    bottom: 0;
+    width: 44px;
+    height: 44px;
+    opacity: 1;
+  }
+
+  .board-card:hover:not(.board-card--open) {
+    background: none;
+  }
+
+  .board-card:active:not(.board-card--open) {
+    background: var(--hover);
+  }
+
+  .board-card:hover:not(:focus-visible) .has-details > .board-card__facts {
+    opacity: 1;
+  }
+
+  .board-card:hover:not(:focus-visible) .board-card__details {
+    opacity: 0;
   }
 }
 
