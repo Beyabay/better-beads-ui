@@ -1,5 +1,12 @@
 import { describe, expect, test } from 'vitest';
-import { describeDue, formatDateValue, timeAgo, toDateInput } from './dates.js';
+import {
+  agoWords,
+  describeDue,
+  dueWords,
+  formatDateValue,
+  timeAgo,
+  toDateInput
+} from './dates.js';
 
 const NOW = new Date(2026, 5, 15, 12).getTime();
 const MINUTE = 60_000;
@@ -84,5 +91,32 @@ describe('utils/dates', () => {
     expect(toDateInput(new Date(2026, 0, 5, 0, 30).getTime())).toBe(
       '2026-01-05'
     );
+  });
+});
+
+describe('utils/dates: words', () => {
+  const now = new Date(2026, 11, 29, 12).getTime();
+  /** @param {number} days */
+  const inDays = (days) => new Date(2026, 11, 29 + days, 9).getTime();
+
+  test.each([
+    [-3, '3 days late'],
+    [-1, '1 day late'],
+    [0, 'due today'],
+    [1, 'due tomorrow'],
+    [20, 'due Jan 18']
+  ])('says when work due in %i days is due', (days, words) => {
+    expect(dueWords(inDays(days), false, now)).toBe(words);
+  });
+
+  test('gives a far date without its day', () => {
+    expect(dueWords(inDays(500), false, now)).toBe('due May 2028');
+  });
+
+  test('says how long ago something happened', () => {
+    expect(agoWords(now, now)).toBe('just now');
+    expect(agoWords(inDays(-3), now)).toBe('3d ago');
+    expect(agoWords(inDays(-40), now)).toBe('Nov 19');
+    expect(agoWords(null, now)).toBe('');
   });
 });

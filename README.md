@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="media/readme/banner.svg" width="100%" alt="Better Beads UI. Your Beads issues, on every screen.">
+  <img src="media/readme/banner.svg" width="100%" alt="Better Beads UI, with Froggor, a round green bead whose hole is its mouth.">
 </p>
 
 <p align="center">
@@ -8,11 +8,11 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/Beyabay/better-beads-ui/releases/latest"><img src="https://img.shields.io/github/v/release/Beyabay/better-beads-ui?style=flat-square&labelColor=1d2433&color=2a4193&label=release" alt="Latest release"></a>
-  <a href="https://github.com/Beyabay/better-beads-ui/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/Beyabay/better-beads-ui/ci.yml?branch=main&style=flat-square&labelColor=1d2433&label=tests" alt="State of the tests"></a>
-  <img src="https://img.shields.io/badge/bd-1.0_or_newer-2a4193?style=flat-square&labelColor=1d2433" alt="Works with bd 1.0 or newer">
-  <img src="https://img.shields.io/badge/Node-22_or_newer-2a4193?style=flat-square&labelColor=1d2433" alt="Needs Node 22 or newer">
-  <a href="LICENSE"><img src="https://img.shields.io/badge/licence-MIT-2a4193?style=flat-square&labelColor=1d2433" alt="Licence: MIT"></a>
+  <a href="https://github.com/Beyabay/better-beads-ui/releases/latest"><img src="https://img.shields.io/github/v/release/Beyabay/better-beads-ui?style=flat-square&labelColor=12283a&color=1b6a66&label=release" alt="Latest release"></a>
+  <a href="https://github.com/Beyabay/better-beads-ui/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/Beyabay/better-beads-ui/ci.yml?branch=main&style=flat-square&labelColor=12283a&label=tests" alt="State of the tests"></a>
+  <img src="https://img.shields.io/badge/bd-1.0_or_newer-1b6a66?style=flat-square&labelColor=12283a" alt="Works with bd 1.0 or newer">
+  <img src="https://img.shields.io/badge/Node-22_or_newer-1b6a66?style=flat-square&labelColor=12283a" alt="Needs Node 22 or newer">
+  <a href="LICENSE"><img src="https://img.shields.io/badge/licence-MIT-1b6a66?style=flat-square&labelColor=12283a" alt="Licence: MIT"></a>
 </p>
 
 <p align="center">
@@ -27,7 +27,7 @@
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="media/readme/hero-dark.webp">
-    <img src="media/readme/hero-light.webp" width="100%" alt="The board on a desktop screen, with the columns Blocked, Ready, In progress and Closed. In front of it, a phone shows the same board one column at a time.">
+    <img src="media/readme/hero-light.webp" width="100%" alt="The board on a desktop screen, with the columns Blocked, Ready, In progress and Closed. Froggor sleeps in the empty Closed column. In front of it, a phone shows the same board one column at a time.">
   </picture>
 </p>
 
@@ -115,14 +115,14 @@ its spinner adds another 32 px.
 |                    |                                                                                                                                                                                      |
 | ------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | **Board**          | Blocked, Ready, In progress and Closed, plus a column for each of your own open statuses. Drag a card, or pick a column from its menu. A blocked card names the issues it waits for. |
-| **Issues**         | A table you can sort by any column and edit in place. Show open work, only what is ready, everything, or the statuses and types you pick.                                            |
-| **Epics**          | Every epic with its progress. Open one to see and edit its issues. The page remembers which ones you opened.                                                                         |
+| **Issues**         | One list in the order you pick. Change a row in place. Show open work, only what is ready, everything, or the statuses and types you pick.                                           |
+| **Epics**          | Every epic with a bead for each issue. Open one to see and edit its issues. The page remembers which ones you opened.                                                                |
 | **One issue**      | Edit the title, texts, status, priority, type, assignee, due date, labels and links. Write comments in Markdown.                                                                     |
-| **New issue**      | All fields at once, also the epic, the assignee, the labels and the due date.                                                                                                        |
+| **New issue**      | Type a title and press Enter. The epic, assignee, labels and due date unfold below.                                                                                                  |
 | **Search**         | <kbd>Ctrl</kbd> <kbd>K</kbd> finds issues by id, title, label, person or description, and runs commands.                                                                             |
-| **Filters**        | Words, label, person and epic. They stay when you change the view or reload.                                                                                                         |
-| **Columns**        | Show or hide labels, due dates, the last change and the creation date.                                                                                                               |
-| **Workspaces**     | Switch between projects. Two folders with the same name show their parent folder, and the git branch is next to the name.                                                            |
+| **Filters**        | One Filter button for words, label, person and epic. They stay when you change the view or reload.                                                                                   |
+| **Columns**        | Under Filter, show or hide labels, due dates, the last change and the creation date in the lists.                                                                                    |
+| **Workspaces**     | Switch between projects. Each browser tab keeps its own. Two folders with the same name show their parent folder, and pointing at the name shows the git branch.                     |
 | **Links**          | Copy a link that opens an issue in the right workspace.                                                                                                                              |
 | **Live**           | Changes from agents and the terminal appear without a reload.                                                                                                                        |
 | **Agents**         | See which agent holds an issue, if your tools write that into it. The board does not move an issue while an agent holds it.                                                          |
@@ -132,7 +132,7 @@ its spinner adds another 32 px.
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="media/readme/epics-dark.webp">
-    <img src="media/readme/epics-light.webp" width="100%" alt="The Epics view. Each epic shows its issues as beads on a thread, with the finished ones filled in. One epic is open and lists its issues.">
+    <img src="media/readme/epics-light.webp" width="100%" alt="The Epics view. Each epic shows its issues as a row of beads, with the finished ones filled in. One epic is open and lists its issues.">
   </picture>
 </p>
 
@@ -157,12 +157,32 @@ On a Mac, <kbd>Cmd</kbd> <kbd>K</kbd> works too.
 
 </details>
 
+## Froggor
+
+<table align="center">
+  <tr align="center">
+    <td><img src="media/readme/froggor-sleeps.svg" width="192" height="144" alt="Froggor sleeps."></td>
+    <td><img src="media/readme/froggor-eats.svg" width="192" height="144" alt="Froggor catches a bead with his mouth and swallows it."></td>
+    <td><img src="media/readme/froggor-all-done.svg" width="192" height="144" alt="Froggor balances a green bead on his head."></td>
+    <td><img src="media/readme/froggor-hiccup.svg" width="192" height="144" alt="Froggor has the hiccups, and a bead pops out."></td>
+  </tr>
+  <tr align="center">
+    <td>An empty column</td>
+    <td>You close an issue</td>
+    <td>You close the last one</td>
+    <td>You reopen one</td>
+  </tr>
+</table>
+
+He is a bead, and the hole is his mouth. If your system asks for less motion, he
+keeps still.
+
 ## On your phone
 
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="media/readme/phones-dark.webp">
-    <img src="media/readme/phones-light.webp" width="100%" alt="Four phone screens in a row: the board, the list of issues, an open issue and the epics. Each one fits the screen and has the navigation at the bottom.">
+    <img src="media/readme/phones-light.webp" width="100%" alt="Four phone screens in a row: the board, the list of issues, an open issue and the epics. Each one fits the screen.">
   </picture>
 </p>
 
@@ -181,8 +201,8 @@ On a Mac, <kbd>Cmd</kbd> <kbd>K</kbd> works too.
 
 2. Open `http://<address of your computer>:3000` on the phone.
 
-The navigation is at the bottom of the screen, and you swipe between the columns
-of the board.
+The board shows one column at a time. Swipe to the next one, or pick it at the
+bottom of the screen. Press Froggor to change the workspace.
 
 ## Docker
 
@@ -372,9 +392,8 @@ describes. [CHANGES.md](CHANGES.md) says what is new.
 ## Credit and licence
 
 Maximilian Antoni wrote [beads-ui](https://github.com/mantoni/beads-ui) together
-with its contributors. This project would not exist without their work. The
-fonts are Schibsted Grotesk and Commit Mono, under the SIL Open Font License in
-[app/fonts](app/fonts).
+with its contributors. This project would not exist without their work. The font
+is Gabarito, under the SIL Open Font License in [app/fonts](app/fonts).
 
 Better Beads UI is a separate project. The makers of Beads and beads-ui neither
 run nor support it.

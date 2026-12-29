@@ -18,13 +18,12 @@ const PATHS = {
   chevron_left: svg`<path d="m10 4-4 4 4 4" />`,
   arrow_up: svg`<path d="M8 13V3.5M4.5 7 8 3.5 11.5 7" />`,
   arrow_down: svg`<path d="M8 3v9.5M4.5 9 8 12.5 11.5 9" />`,
-  move: svg`<path d="M2.5 5.5h9M9 3l2.5 2.5L9 8M13.5 10.5h-9M7 8l-2.5 2.5L7 13" />`,
+  more: svg`<path d="M3.25 8h.01M8 8h.01M12.75 8h.01" stroke-width="2.25" />`,
   link: svg`<path d="M6.75 9.25a2.5 2.5 0 0 0 3.6.1l2.1-2.1a2.5 2.5 0 0 0-3.55-3.55l-.9.9" /><path d="M9.25 6.75a2.5 2.5 0 0 0-3.6-.1l-2.1 2.1A2.5 2.5 0 0 0 7.1 12.3l.9-.9" />`,
   trash: svg`<path d="M2.75 4.25h10.5M6 4.25V2.75h4v1.5M4 4.25l.6 9h6.8l.6-9M6.75 7v3.5M9.25 7v3.5" />`,
   calendar: svg`<rect x="2.5" y="3.5" width="11" height="10" rx="1.5" /><path d="M2.5 6.75h11M5.5 2v2.5M10.5 2v2.5" />`,
   comment: svg`<path d="M2.5 4.5a1.5 1.5 0 0 1 1.5-1.5h8a1.5 1.5 0 0 1 1.5 1.5v5A1.5 1.5 0 0 1 12 11H7l-3 2.5V11a1.5 1.5 0 0 1-1.5-1.5Z" />`,
   lock: svg`<rect x="3.5" y="7" width="9" height="6.5" rx="1.5" /><path d="M5.5 7V5a2.5 2.5 0 0 1 5 0v2" />`,
-  branch: svg`<circle cx="4.5" cy="3.75" r="1.5" /><circle cx="4.5" cy="12.25" r="1.5" /><circle cx="11.5" cy="5.25" r="1.5" /><path d="M4.5 5.25v5.5M11.5 6.75c0 2.5-4.5 1.75-7 3" />`,
   edit: svg`<path d="m3 13 .6-2.8 7-7a1.2 1.2 0 0 1 1.7 0l.5.5a1.2 1.2 0 0 1 0 1.7l-7 7Z" />`,
   sync: svg`<path d="M13 6.5A5.25 5.25 0 0 0 3.6 5M3 2.75V5.5h2.75M3 9.5A5.25 5.25 0 0 0 12.4 11M13 13.25V10.5h-2.75" />`,
   keyboard: svg`<rect x="1.75" y="4" width="12.5" height="8" rx="1.5" /><path d="M4.25 6.75h.01M6.75 6.75h.01M9.25 6.75h.01M11.75 6.75h.01M5.5 9.5h5" />`,
@@ -122,21 +121,22 @@ export function clampPriority(priority) {
 }
 
 /**
- * A status as a bead: hollow while open, half full in progress, full when
- * done. The shape carries the state, so it reads without colour.
+ * A status as a bead with a hole, like the mouth of Froggor. The hole is open
+ * while the work is, and fills up until the issue is done. The shape carries
+ * the state, so it reads without colour.
  *
  * @param {'open' | 'in_progress' | 'blocked' | 'deferred' | 'done' | 'pinned' | 'custom'} kind
  */
 export function bead(kind) {
-  const ring = svg`<circle cx="8" cy="8" r="5.75" />`;
+  const ring = svg`<circle cx="8" cy="8" r="4.75" />`;
   const shape = {
     open: ring,
-    in_progress: svg`${ring}<path d="M8 4.75a3.25 3.25 0 0 1 0 6.5Z" fill="currentColor" stroke="none" />`,
-    blocked: svg`${ring}<path d="M5.25 8h5.5" stroke-width="2" />`,
-    deferred: svg`<circle cx="8" cy="8" r="5.75" stroke-dasharray="2.2 2.3" />`,
-    done: svg`<circle cx="8" cy="8" r="6.5" fill="currentColor" stroke="none" /><path d="m5.25 8.25 2 2 3.5-4.25" class="bead__mark" />`,
-    pinned: svg`${ring}<circle cx="8" cy="8" r="2" fill="currentColor" stroke="none" />`,
-    custom: svg`${ring}<path d="M8 8V4.75A3.25 3.25 0 1 1 4.75 8Z" fill="currentColor" stroke="none" />`
+    in_progress: svg`${ring}<path d="M4.75 8.25h6.5a3.25 3.25 0 0 1-6.5 0Z" fill="currentColor" stroke="none" />`,
+    blocked: svg`${ring}<path d="M4.75 8h6.5" stroke-width="2.25" />`,
+    deferred: svg`<circle cx="8" cy="8" r="4.75" stroke-dasharray="3 1.97" stroke-linecap="butt" />`,
+    done: svg`<circle cx="8" cy="8" r="6.25" fill="currentColor" stroke="none" /><path d="m5.5 8.25 1.75 1.75 3.25-3.75" class="bead__mark" />`,
+    pinned: svg`${ring}<circle cx="8" cy="8" r="1.25" fill="currentColor" stroke="none" />`,
+    custom: svg`${ring}<path d="M8 4.75a3.25 3.25 0 0 1 0 6.5Z" fill="currentColor" stroke="none" />`
   }[kind];
   return html`<svg
     class="icon bead bead--${kind}"

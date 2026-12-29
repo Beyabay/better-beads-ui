@@ -1,7 +1,12 @@
 /**
  * @import { CustomStatus, Status } from '../protocol.js'
  */
-import { SETTABLE_STATUSES, STATUSES, isSettableStatus } from '../protocol.js';
+import {
+  SETTABLE_STATUSES,
+  STATUSES,
+  isSettableStatus,
+  parseCustomStatusList
+} from '../protocol.js';
 
 // Guiding rule: render everything, offer only what a human should set.
 // `STATUSES` is every status bd can emit, so all of them get a label and a
@@ -37,19 +42,7 @@ let custom_statuses = [];
  * @returns {boolean} Whether the registered statuses changed.
  */
 export function setCustomStatuses(value) {
-  /** @type {CustomStatus[]} */
-  const next = [];
-  /** @type {Set<string>} */
-  const seen = new Set(STATUSES);
-  for (const entry of Array.isArray(value) ? value : []) {
-    const name = typeof entry?.name === 'string' ? entry.name : '';
-    if (name.length === 0 || seen.has(name)) {
-      continue;
-    }
-    seen.add(name);
-    const category = typeof entry.category === 'string' ? entry.category : '';
-    next.push({ name, category });
-  }
+  const next = parseCustomStatusList(value);
   const changed = JSON.stringify(next) !== JSON.stringify(custom_statuses);
   custom_statuses = next;
   return changed;

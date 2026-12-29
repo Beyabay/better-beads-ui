@@ -1,11 +1,13 @@
-import { render } from 'lit-html';
+import { html, render } from 'lit-html';
 import { describe, expect, test } from 'vitest';
 import {
   avatar,
   dueChip,
   priorityBadge,
+  quietWords,
   statusBadge,
-  typeBadge
+  typeBadge,
+  waitsForWords
 } from './badges.js';
 
 /**
@@ -60,6 +62,21 @@ describe('utils/badges', () => {
   ])('shortens %s to %s', (name, initials) => {
     expect(rendered(avatar(name)).textContent?.trim()).toBe(initials);
     expect(nameOf(avatar(name))).toBe(`Assigned to ${name}`);
+  });
+
+  test('counts the issues it waits for when there are many', () => {
+    expect(waitsForWords('a-1', ['a-2'])).toBe('waits for 2');
+    expect(waitsForWords('a-1', ['a-2', 'a-3', 'a-4', 'a-5'])).toBe(
+      'waits for 2, 3 and 2 more'
+    );
+  });
+
+  test('joins what is there with commas', () => {
+    const mount = document.createElement('div');
+
+    render(html`${quietWords([null, 'one', '', html`<b>two</b>`])}`, mount);
+
+    expect(mount.textContent).toBe('one, two');
   });
 
   test('shows nothing for a missing person or due date', () => {

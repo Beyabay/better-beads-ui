@@ -1,9 +1,9 @@
 import { render } from 'lit-html';
-import { describe, expect, test, vi } from 'vitest';
+import { describe, expect, test } from 'vitest';
 import { createSubscriptionIssueStores } from '../data/subscription-issue-stores.js';
 import { createStore } from '../state.js';
 import { UNASSIGNED } from '../utils/issue-filters.js';
-import { filterBar } from './filters.js';
+import { connectFilterButton, filterBar } from './filters.js';
 
 const ISSUES = [
   { id: 'UI-1', title: 'Launch', issue_type: 'epic', labels: ['web'] },
@@ -14,7 +14,8 @@ const ISSUES = [
  * @param {{ filters?: any, labels?: string[], issues?: any[], count?: number }} [options]
  */
 function setup({ filters, labels = [], issues = ISSUES, count = 2 } = {}) {
-  document.body.innerHTML = '<div id="m"></div><button id="out"></button>';
+  document.body.innerHTML =
+    '<button id="filter-btn">Filter</button><section id="m" class="route"></section>';
   const mount = /** @type {HTMLElement} */ (document.getElementById('m'));
   const issue_stores = createSubscriptionIssueStores();
   issue_stores.register('catalog', { type: 'all-issues' });
@@ -25,7 +26,22 @@ function setup({ filters, labels = [], issues = ISSUES, count = 2 } = {}) {
   const draw = () => render(filterBar({ store, issue_stores, count }), mount);
   store.subscribe(draw);
   draw();
+  connectFilterButton(filterButton(), store);
   return { mount, store };
+}
+
+function filterButton() {
+  return /** @type {HTMLElement} */ (document.getElementById('filter-btn'));
+}
+
+function panel() {
+  return /** @type {HTMLDialogElement} */ (
+    document.querySelector('dialog.filters')
+  );
+}
+
+function note() {
+  return document.querySelector('.filters-note__words')?.textContent?.trim();
 }
 
 /**
@@ -159,84 +175,85 @@ describe('views/filters', () => {
     expect(store.getState().display.created).toBe(true);
   });
 
-  test('closes an open menu on Escape, and gives the focus back', () => {
-    const { mount } = setup();
-    const menu = /** @type {HTMLDetailsElement} */ (
-      mount.querySelector('details')
-    );
-    menu.open = true;
-    const box = /** @type {HTMLElement} */ (menu.querySelector('input'));
-    box.focus();
+  test('opens from the button in the header', () => {
+    setup();
+    expect(panel().open).toBe(false);
 
-    box.dispatchEvent(
-      new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })
-    );
+    filterButton().click();
 
-    expect(menu.open).toBe(false);
-    expect(document.activeElement).toBe(menu.querySelector('summary'));
+    expect(panel().open).toBe(true);
   });
 
-  test('closes an open menu when the page around it is pressed', () => {
-    const { mount } = setup();
-    const menu = /** @type {HTMLDetailsElement} */ (
-      mount.querySelector('details')
-    );
-    menu.open = true;
+  test('closes on Escape, also from the search field', () => {
+    setup();
+    filterButton().click();
 
-    menu
+    panel()
       .querySelector('input')
-      ?.dispatchEvent(new Event('pointerdown', { bubbles: true }));
-    expect(menu.open).toBe(true);
-    document
-      .getElementById('out')
-      ?.dispatchEvent(new Event('pointerdown', { bubbles: true }));
+      ?.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })
+      );
 
-    expect(menu.open).toBe(false);
+    expect(panel().open).toBe(false);
   });
 
-  test('unfolds the filters on a phone', () => {
-    const { mount } = setup();
-    const toggle = /** @type {HTMLButtonElement} */ (
-      mount.querySelector('.filters__toggle')
-    );
-    expect(toggle.getAttribute('aria-expanded')).toBe('false');
+  test('closes when the page around it is pressed', () => {
+    setup();
+    filterButton().click();
 
-    toggle.click();
+    panel()
+      .querySelector('input')
+      ?.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
+    expect(panel().open).toBe(true);
+    panel().dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
 
-    expect(toggle.getAttribute('aria-expanded')).toBe('true');
+    expect(panel().open).toBe(false);
   });
 
-  test('scrolls a menu that is higher than the room below it', () => {
-    const { mount } = setup();
-    mount.id = 'app';
-    mount.style.paddingBottom = '56px';
-    const menu = /** @type {HTMLDetailsElement} */ (
-      mount.querySelector('details.menu')
+  test('closes when the view changes', () => {
+    const { store } = setup();
+    filterButton().click();
+
+    store.setState({ view: 'epics' });
+
+    expect(panel().open).toBe(false);
+  });
+
+  test('says in words what the filters leave', () => {
+    const { store } = setup();
+    expect(note()).toBeUndefined();
+
+    store.setState({
+      filters: {
+        search: 'form',
+        status: ['open', 'blocked'],
+        type: ['bug'],
+        label: 'web',
+        assignee: 'mia',
+        epic: 'UI-1'
+      }
+    });
+
+    expect(note()).toBe(
+      'Only “form”, open or blocked, bug, labelled web, assigned to mia, in Launch'
     );
-    const panel = /** @type {HTMLElement} */ (
-      menu.querySelector('.menu__panel')
-    );
-    /**
-     * @param {HTMLElement} element
-     * @param {Partial<DOMRect>} rect
-     */
-    const place = (element, rect) =>
-      vi
-        .spyOn(element, 'getBoundingClientRect')
-        .mockReturnValue(/** @type {DOMRect} */ (rect));
-    place(mount, { bottom: 553 });
-    place(panel, { top: 200 });
-    menu.open = true;
+    expect(filterButton().getAttribute('aria-label')).toBe('Filter, 6 on');
+  });
 
-    menu.dispatchEvent(new Event('toggle'));
+  test('leaves out the filters a view does not have', () => {
+    const { store } = setup({
+      filters: { status: ['open'], epic: 'UI-1', label: 'web' }
+    });
 
-    expect(panel.style.overflowY).toBe('auto');
-    expect(parseInt(panel.style.maxHeight)).toBeLessThanOrEqual(297);
-    expect(parseInt(panel.style.maxHeight)).toBeGreaterThan(280);
+    store.setState({ view: 'epics' });
 
-    place(panel, { top: 480 });
-    menu.dispatchEvent(new Event('toggle'));
+    expect(note()).toBe('Only labelled web');
+    expect(filterButton().getAttribute('aria-label')).toBe('Filter, 1 on');
+  });
 
-    expect(panel.style.maxHeight).toBe('160px');
+  test('does not say Only when closed issues are added', () => {
+    setup({ filters: { status: ['all'] } });
+
+    expect(note()).toBe('Closed ones too');
   });
 });

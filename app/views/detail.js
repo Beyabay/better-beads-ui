@@ -3,14 +3,9 @@
  */
 import { html, render } from 'lit-html';
 import { guard } from 'lit-html/directives/guard.js';
+import { keyed } from 'lit-html/directives/keyed.js';
 import { parseView } from '../router.js';
-import {
-  avatar,
-  labelChip,
-  statusBadge,
-  statusBead,
-  typeBadge
-} from '../utils/badges.js';
+import { statusBead } from '../utils/badges.js';
 import {
   describeDue,
   formatDateValue,
@@ -24,6 +19,7 @@ import {
   statusSelect,
   typeSelect
 } from '../utils/inline-selects.js';
+import { typeLabel } from '../utils/issue-type.js';
 import { issueHashFor } from '../utils/issue-url.js';
 import { debug } from '../utils/logging.js';
 import { renderMarkdown } from '../utils/markdown.js';
@@ -359,7 +355,8 @@ export function createDetailView(
       return;
     }
     const { field, before } = draft;
-    const text = input.value;
+    const text =
+      field === 'title' ? input.value.replace(/\s*\n\s*/g, ' ') : input.value;
     draft.text = text;
     if (text === before) {
       cancelEdit();
@@ -458,13 +455,16 @@ export function createDetailView(
   function textSection(issue, { field, title }) {
     const text = textOf(issue, field);
     const { draft } = typed;
+    const name_class =
+      field === 'description' ? 'visually-hidden' : 'props-card__title';
+    const heading = html`<h3 class=${name_class}>${title}</h3>`;
     if (draft?.field === field) {
       return html`<section class="text-section ${field}">
-        <h3 class="props-card__title">${title}</h3>
+        <div class="text-section__head">${heading}</div>
         <textarea
           data-draft
           aria-label=${title}
-          rows="8"
+          rows="6"
           .value=${draft.text}
           @input=${onDraftInput}
           @keydown=${onDraftKeydown(true)}
@@ -478,7 +478,7 @@ export function createDetailView(
     const edit = () => startEdit(field, text);
     return html`<section class="text-section ${field}">
       <div class="text-section__head">
-        <h3 class="props-card__title">${title}</h3>
+        ${heading}
         <button
           type="button"
           class="icon-button"
@@ -500,30 +500,32 @@ export function createDetailView(
   }
 
   /**
-   * Buttons for the texts an issue does not have yet.
+   * One quiet line for everything the issue does not have yet.
    *
    * @param {IssueDetail} issue
+   * @param {('Dependencies' | 'Dependents')[]} empty_lists
    */
-  function addTextButtons(issue) {
+  function addLine(issue, empty_lists) {
     const missing = TEXT_SECTIONS.filter(
       ({ field }) =>
         typed.draft?.field !== field && textOf(issue, field).trim() === ''
     );
-    if (missing.length === 0) {
+    if (missing.length === 0 && empty_lists.length === 0) {
       return null;
     }
-    return html`<div class="add-text">
+    return html`<div class="add-line">
+      <span>Add</span>
       ${missing.map(
         ({ field, title }) =>
           html`<button
             type="button"
-            class="btn btn--quiet"
             data-edit=${field}
             @click=${() => startEdit(field, '')}
           >
-            ${icon('plus')}${title}
+            ${title}
           </button>`
       )}
+      ${empty_lists.map((list) => keyed(list, addLinkForm(list, [])))}
     </div>`;
   }
 
@@ -535,14 +537,14 @@ export function createDetailView(
     if (draft?.field === 'title') {
       return html`<div class="detail-title">
         <h2>
-          <input
-            type="text"
+          <textarea
             data-draft
             aria-label="Title"
+            rows="1"
             .value=${draft.text}
             @input=${onDraftInput}
             @keydown=${onDraftKeydown(false)}
-          />
+          ></textarea>
         </h2>
         ${draftActions()}
       </div>`;
@@ -595,6 +597,15 @@ export function createDetailView(
     const href = issueHref(linked.id);
     const title = linked.title || 'Untitled issue';
     const kind = linked.dependency_type || 'blocks';
+    const facts = [
+      typeLabel(linked.issue_type),
+      statusLabel(linked.status || 'unknown'),
+      kind === 'blocks' || kind === 'parent-child'
+        ? ''
+        : kind.replaceAll('-', ' ')
+    ]
+      .filter(Boolean)
+      .map((fact) => fact.toLowerCase());
     return html`<li
       class="dependency-item ${isDoneStatus(linked.status || '')
         ? 'is-done'
@@ -602,20 +613,14 @@ export function createDetailView(
       data-href=${href}
       @click=${(/** @type {MouseEvent} */ ev) => onLinkClick(ev, href)}
     >
-      <a
-        class="dependency-item__link"
-        href=${href}
-        aria-label="${linked.id}: ${title}, ${statusLabel(
-          linked.status || 'unknown'
-        )}"
-      >
-        ${statusBadge(linked.status || 'unknown')}
-        ${linked.issue_type ? typeBadge(linked.issue_type) : null}
-        <span class="dependency-item__id mono">${linked.id}</span>
+      <a class="dependency-item__link" href=${href}>
+        ${statusBead(linked.status || 'unknown')}
         <span class="dependency-item__summary">${title}</span>
-        ${kind === 'blocks' || kind === 'parent-child'
-          ? null
-          : html`<span class="chip">${kind.replaceAll('-', ' ')}</span>`}
+        <span class="dependency-item__facts"
+          ><span class="dependency-item__id">${linked.id}</span>${facts.map(
+            (fact) => html`, <span>${fact}</span>`
+          )}</span
+        >
       </a>
       ${removable
         ? html`<button
@@ -679,20 +684,55 @@ export function createDetailView(
   }
 
   /**
+   * A form that stays folded until somebody asks for it.
+   *
+   * @param {{ class_name: string, summary: unknown, form: unknown, is_open?: boolean }} props
+   */
+  function fold({ class_name, summary, form, is_open = false }) {
+    return html`<details
+      class="fold ${class_name}"
+      ?open=${guard([], () => is_open)}
+      @keydown=${(/** @type {KeyboardEvent} */ ev) => {
+        const details = /** @type {HTMLDetailsElement} */ (ev.currentTarget);
+        if (ev.key === 'Escape' && details.open && !ev.isComposing) {
+          ev.preventDefault();
+          ev.stopPropagation();
+          details.open = false;
+          details.querySelector('summary')?.focus();
+        }
+      }}
+    >
+      <summary
+        @click=${(/** @type {Event} */ ev) => {
+          // Phones show the keyboard only when the focus moves at once.
+          ev.preventDefault();
+          const details = /** @type {HTMLDetailsElement} */ (
+            /** @type {HTMLElement} */ (ev.currentTarget).parentElement
+          );
+          details.open = true;
+          details.querySelector('input')?.focus();
+        }}
+      >
+        ${summary}
+      </summary>
+      ${form}
+    </details>`;
+  }
+
+  /**
    * @param {'Dependencies' | 'Dependents'} list
    * @param {LinkedIssue[]} items
    */
-  function linksCard(list, items) {
+  function addLinkForm(list, items) {
     const is_dependencies = list === 'Dependencies';
-    const title = is_dependencies ? 'Waits for' : 'Blocks';
-    return html`<section class="props-card dependency-card">
-      <h3 class="props-card__title">${title}</h3>
-      ${items.length > 0
-        ? html`<ul class="dependency-list">
-            ${items.map((linked) => linkedIssue(linked, list))}
-          </ul>`
-        : null}
-      <form
+    const name = is_dependencies
+      ? 'Issue this one waits for'
+      : 'Issue that waits for this one';
+    const summary = is_dependencies ? 'What it waits for' : 'What it blocks';
+    return fold({
+      class_name: 'fold--link',
+      summary: items.length > 0 ? 'Add another' : summary,
+      form: html`<form
         class="add-link"
         @submit=${(/** @type {Event} */ ev) => onAddLink(ev, items, list)}
       >
@@ -701,13 +741,30 @@ export function createDetailView(
           list="known-issues"
           autocomplete="off"
           placeholder="Issue ID or title"
-          aria-label=${is_dependencies
-            ? 'Issue this one waits for'
-            : 'Issue that waits for this one'}
+          aria-label=${name}
           data-testid=${is_dependencies ? 'add-dependency' : 'add-dependent'}
         />
         <button type="submit" class="btn">Add</button>
-      </form>
+      </form>`
+    });
+  }
+
+  /**
+   * @param {'Dependencies' | 'Dependents'} list
+   * @param {LinkedIssue[]} items
+   */
+  function linksCard(list, items) {
+    if (items.length === 0) {
+      return null;
+    }
+    return html`<section class="props-card dependency-card">
+      <h3 class="props-card__title">
+        ${list === 'Dependencies' ? 'Waits for' : 'Blocks'}
+      </h3>
+      <ul class="dependency-list">
+        ${items.map((linked) => linkedIssue(linked, list))}
+      </ul>
+      ${addLinkForm(list, items)}
     </section>`;
   }
 
@@ -722,7 +779,9 @@ export function createDetailView(
     return html`<section class="props-card dependency-card children-card">
       <h3 class="props-card__title">
         Issues in this epic
-        <span class="muted">${done}/${children.length} done</span>
+        <span class="props-card__count"
+          >${done} of ${children.length} done</span
+        >
       </h3>
       <ul class="dependency-list">
         ${children.map((child) => linkedIssue(child, null))}
@@ -769,7 +828,6 @@ export function createDetailView(
       data-edit="assignee"
       @click=${() => startEdit('assignee', issue.assignee || '')}
     >
-      ${avatar(assignee, true)}
       <span class="visually-hidden">Assignee: </span>${assignee || 'Unassigned'}
     </button>`;
   }
@@ -797,18 +855,70 @@ export function createDetailView(
   }
 
   /**
+   * The whole field opens the calendar, not only the small icon in it.
+   *
+   * @param {Event} ev
+   */
+  function openDatePicker(ev) {
+    try {
+      /** @type {HTMLInputElement} */ (ev.currentTarget).showPicker?.();
+    } catch (err) {
+      log('no date picker: %o', err);
+    }
+  }
+
+  /**
    * @param {IssueDetail} issue
    */
   function dueTemplate(issue) {
     const due = describeDue(issue.due_at, isDoneStatus(issue.status || ''));
-    return html`<span class="due-field ${due ? `is-${due.urgency}` : ''}">
+    const text = due?.urgency === 'late' ? `${due.text}, late` : due?.text;
+    return html`<span class="due-field">
+      <span class="due-field__text ${due ? '' : 'muted'}" aria-hidden="true"
+        >${text || 'No date'}</span
+      >
       <input
         type="date"
         aria-label="Due date"
         .value=${toDateInput(issue.due_at)}
+        @click=${openDatePicker}
         @change=${(/** @type {Event} */ ev) => void onDueChange(ev, issue.id)}
       />
     </span>`;
+  }
+
+  /**
+   * The state is the first thing to change. On a phone it lies under the
+   * thumb, with the way to the comments beside it.
+   *
+   * @param {IssueDetail} issue
+   */
+  function stateBar(issue) {
+    const { id } = issue;
+    return html`<div class="state-bar">
+      ${statusSelect(issue.status, (ev) => {
+        const { value } = /** @type {HTMLSelectElement} */ (ev.currentTarget);
+        void save(
+          'update-status',
+          { id, status: value },
+          'Failed to update status',
+          { status: value }
+        );
+      })}
+      <button
+        type="button"
+        class="btn state-bar__comment"
+        @click=${() => {
+          const input = /** @type {HTMLElement} */ (
+            mount_element.querySelector('.comment-input textarea')
+          );
+          input.focus();
+          input.scrollIntoView?.({ block: 'center' });
+        }}
+      >
+        ${icon('comment')}Comment
+      </button>
+    </div>`;
   }
 
   /**
@@ -817,19 +927,9 @@ export function createDetailView(
   function propertiesCard(issue) {
     const { id } = issue;
     return html`<div class="props-card properties">
-      ${prop(
-        'Status',
-        statusSelect(issue.status, (ev) => {
-          const { value } = /** @type {HTMLSelectElement} */ (ev.currentTarget);
-          void save(
-            'update-status',
-            { id, status: value },
-            'Failed to update status',
-            { status: value }
-          );
-        })
-      )}
-      ${issue.close_reason ? prop('Close reason', issue.close_reason) : null}
+      ${issue.close_reason
+        ? prop('Close reason', issue.close_reason, 'reason')
+        : null}
       ${prop(
         'Priority',
         prioritySelect(issue.priority, (ev) => {
@@ -866,48 +966,55 @@ export function createDetailView(
    * @param {IssueDetail} issue
    */
   function labelsTemplate(issue) {
+    const labels = issue.labels || [];
     return html`<ul>
-        ${(issue.labels || []).map(
+        ${labels.map(
           (label) =>
             html`<li class="badge">
-              ${labelChip(
-                label,
-                html`<button
-                  type="button"
-                  class="icon-button"
-                  title="Remove label"
-                  aria-label="Remove label ${label}"
-                  @click=${() =>
-                    void save(
-                      'label-remove',
-                      { id: issue.id, label },
-                      'Failed to remove label'
-                    )}
-                >
-                  ${icon('close')}
-                </button>`
-              )}
+              <span>${label}</span>
+              <button
+                type="button"
+                class="icon-button"
+                title="Remove label"
+                aria-label="Remove label ${label}"
+                @click=${() =>
+                  void save(
+                    'label-remove',
+                    { id: issue.id, label },
+                    'Failed to remove label'
+                  )}
+              >
+                ${icon('close')}
+              </button>
             </li>`
         )}
       </ul>
-      <form class="add-label" @submit=${onAddLabel}>
-        <input
-          type="text"
-          list="known-labels"
-          autocomplete="off"
-          placeholder="Add label"
-          aria-label="Add label"
-          .value=${typed.label_text}
-          @input=${(/** @type {Event} */ ev) => {
-            typed.label_text = /** @type {HTMLInputElement} */ (
-              ev.currentTarget
-            ).value;
-          }}
-        />
-        <button type="submit" class="icon-button" aria-label="Add" title="Add">
-          ${icon('plus')}
-        </button>
-      </form>`;
+      ${fold({
+        class_name: 'fold--label',
+        summary:
+          labels.length > 0
+            ? html`${icon('plus')}<span class="visually-hidden"
+                  >Add another label</span
+                >`
+            : 'No labels',
+        is_open: typed.label_text !== '',
+        form: html`<form class="add-label" @submit=${onAddLabel}>
+          <input
+            type="text"
+            list="known-labels"
+            autocomplete="off"
+            placeholder="Add label"
+            aria-label="Add label"
+            .value=${typed.label_text}
+            @input=${(/** @type {Event} */ ev) => {
+              typed.label_text = /** @type {HTMLInputElement} */ (
+                ev.currentTarget
+              ).value;
+            }}
+          />
+          <button type="submit" class="btn">Add</button>
+        </form>`
+      })}`;
   }
 
   /**
@@ -940,7 +1047,7 @@ export function createDetailView(
       { name: 'Deferred until', value: issue.defer_until }
     ];
     return html`<div class="props-card dates">
-      <h3 class="props-card__title">Dates</h3>
+      <h3 class="props-card__title visually-hidden">Dates</h3>
       ${dates.map(({ name, value }) => {
         const text = formatDateValue(value);
         return text ? prop(name, text) : null;
@@ -1084,7 +1191,7 @@ export function createDetailView(
       <h3 class="props-card__title">
         Comments
         ${comments.length > 0
-          ? html`<span class="muted">${comments.length}</span>`
+          ? html`<span class="props-card__count">${comments.length}</span>`
           : null}
       </h3>
       ${error
@@ -1105,7 +1212,6 @@ export function createDetailView(
             (c) =>
               html`<article class="comment-item">
                 <div class="comment-header">
-                  ${avatar(c.author, true)}
                   <span class="comment-author">${c.author || 'Unknown'}</span>
                   <time
                     class="comment-date"
@@ -1122,7 +1228,7 @@ export function createDetailView(
         <textarea
           placeholder="Write a comment"
           aria-label="Write a comment"
-          rows="3"
+          rows="1"
           .value=${comment_text}
           ?disabled=${is_commenting}
           @input=${(/** @type {Event} */ ev) => {
@@ -1140,7 +1246,7 @@ export function createDetailView(
         ></textarea>
         <button
           type="button"
-          class="btn"
+          class="btn primary"
           ?disabled=${is_commenting || !comment_text.trim()}
           @click=${() => void onCommentSubmit()}
         >
@@ -1163,25 +1269,41 @@ export function createDetailView(
      */
     const is_family = (linked) => linked.dependency_type === 'parent-child';
     const parent = dependencies.find(is_family);
+    const waits_for = dependencies.filter((it) => !is_family(it));
+    const blocks = dependents.filter((it) => !is_family(it));
+    /** @type {('Dependencies' | 'Dependents')[]} */
+    const empty_lists = [
+      ...(waits_for.length === 0
+        ? [/** @type {const} */ ('Dependencies')]
+        : []),
+      ...(blocks.length === 0 ? [/** @type {const} */ ('Dependents')] : [])
+    ];
     return html`
       <div class="panel__body" id="detail-root">
-        <div class="detail-layout">
-          <div class="detail-head">
-            ${parent
-              ? html`<a
-                  class="detail-parent"
+        <div class="detail-head">
+          ${parent
+            ? html`<p class="detail-parent">
+                Part of
+                <a
                   href=${issueHref(parent.id)}
                   @click=${(/** @type {MouseEvent} */ ev) =>
                     onLinkClick(ev, issueHref(parent.id))}
+                  >${parent.title || parent.id}</a
                 >
-                  ${statusBead(parent.status)}
-                  <span>${parent.title || parent.id}</span>
-                </a>`
-              : null}
-            ${titleTemplate(issue)}
-          </div>
-          <div class="detail-side">
-            ${propertiesCard(issue)} ${datesCard(issue)} ${agentCard(issue)}
+              </p>`
+            : null}
+          ${titleTemplate(issue)} ${stateBar(issue)} ${propertiesCard(issue)}
+        </div>
+        <div class="detail-main">
+          ${TEXT_SECTIONS.map((section) => textSection(issue, section))}
+          ${childrenCard(dependents.filter(is_family))}
+          ${linksCard('Dependencies', waits_for)}
+          ${linksCard('Dependents', blocks)} ${addLine(issue, empty_lists)}
+          ${commentsTemplate(issue)}
+        </div>
+        <footer class="detail-foot">
+          ${agentCard(issue)} ${datesCard(issue)}
+          <div class="detail-foot__actions">
             ${has_jira
               ? html`<button
                   type="button"
@@ -1189,36 +1311,18 @@ export function createDetailView(
                   ?disabled=${is_pushing}
                   @click=${() => pushToJira(issue.id)}
                 >
-                  ${icon('arrow_up')}${is_pushing
-                    ? 'Sending to Jira…'
-                    : 'Send to Jira'}
+                  ${is_pushing ? 'Sending to Jira…' : 'Send to Jira'}
                 </button>`
               : null}
             <button
               type="button"
-              class="btn btn--quiet danger delete-issue-btn"
+              class="btn btn--quiet delete-issue-btn"
               @click=${() => delete_dialog.open(issue.id, issue.title || '')}
             >
-              ${icon('trash')}Delete issue
+              Delete issue
             </button>
           </div>
-          <div class="detail-main">
-            ${TEXT_SECTIONS.map((section) => textSection(issue, section))}
-            ${addTextButtons(issue)}
-            ${childrenCard(dependents.filter(is_family))}
-            <div class="related-issues">
-              ${linksCard(
-                'Dependencies',
-                dependencies.filter((it) => !is_family(it))
-              )}
-              ${linksCard(
-                'Dependents',
-                dependents.filter((it) => !is_family(it))
-              )}
-            </div>
-            ${commentsTemplate(issue)}
-          </div>
-        </div>
+        </footer>
       </div>
     `;
   }
@@ -1235,7 +1339,7 @@ export function createDetailView(
 
   function doRender() {
     if (current) {
-      render(detailTemplate(current), mount_element);
+      render(keyed(current.id, detailTemplate(current)), mount_element);
       return;
     }
     if (!current_id) {
@@ -1254,7 +1358,11 @@ export function createDetailView(
           title: 'This issue does not exist',
           text: `${current_id} was deleted, or it belongs to another workspace.`
         })
-      : emptyState({ title: 'The issue could not be loaded', text: message });
+      : emptyState({
+          title: 'The issue could not be loaded',
+          text: message,
+          picture: 'worried'
+        });
   }
 
   /** Whether the server says that there is no such issue. */

@@ -68,9 +68,9 @@ import { normalizeStatusFilters } from './utils/status.js';
 
 /** @type {DisplayOptions} */
 export const DEFAULT_DISPLAY = {
-  labels: true,
+  labels: false,
   due: true,
-  updated: true,
+  updated: false,
   created: false
 };
 

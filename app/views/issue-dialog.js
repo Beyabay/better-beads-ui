@@ -1,12 +1,17 @@
 import { html, render } from 'lit-html';
-import { closeDialog, closeOnBackdrop, openDialog } from '../utils/dialog.js';
+import {
+  closeDialog,
+  closeOnBackdrop,
+  openDialog,
+  stayAboveKeyboard
+} from '../utils/dialog.js';
 import { icon } from '../utils/icons.js';
 import { copyText, issueId } from '../utils/issue-id.js';
 import { showToast } from '../utils/toast.js';
 
 /**
- * The panel that shows one issue: a sheet at the side of the list, and the
- * whole screen on a phone.
+ * The panel that shows one issue: a sheet that lies on the page beside the
+ * list, and a page of its own on a phone.
  *
  * @param {HTMLElement} mount_element - Container to attach the <dialog> to (e.g., #detail-panel)
  * @param {{
@@ -94,7 +99,7 @@ export function createIssueDialog(
           aria-label="Close"
           @click=${requestClose}
         >
-          ${icon('close')}
+          ${icon('close')}${icon('chevron_left')}
         </button>
       </span>
     `;
@@ -126,6 +131,7 @@ export function createIssueDialog(
   }
 
   closeOnBackdrop(dialog, requestClose);
+  stayAboveKeyboard(dialog);
   dialog.addEventListener('cancel', (ev) => {
     ev.preventDefault();
     requestClose();

@@ -3,6 +3,7 @@
  * @import { WorkspaceInfo } from './state.js'
  */
 import { html, render } from 'lit-html';
+import { CATALOG_ID, readCatalog } from './data/catalog.js';
 import { createLiveLists } from './data/live-lists.js';
 import {
   loadPreferences,
@@ -10,7 +11,10 @@ import {
   saveWorkspace,
   savedWorkspace
 } from './data/preferences.js';
-import { createSubscriptionIssueStores } from './data/subscription-issue-stores.js';
+import {
+  createSubscriptionIssueStores,
+  isLoading
+} from './data/subscription-issue-stores.js';
 import { listsFor } from './data/view-lists.js';
 import {
   createHashRouter,
@@ -36,6 +40,12 @@ import { createBoardView } from './views/board.js';
 import { createDetailView } from './views/detail.js';
 import { createEpicsView } from './views/epics.js';
 import { createFatalErrorDialog } from './views/fatal-error-dialog.js';
+import { connectFilterButton, openFilters } from './views/filters.js';
+import {
+  createFroggorStage,
+  makePokable,
+  momentFor
+} from './views/froggor-stage.js';
 import { createIssueDialog } from './views/issue-dialog.js';
 import { createListView } from './views/list.js';
 import { createTopNav } from './views/nav.js';
@@ -102,6 +112,11 @@ export function bootstrap(root_element) {
     const header_loading = document.getElementById('header-loading');
     const activity = createActivityIndicator(header_loading);
     const fatal_dialog = createFatalErrorDialog(root_element);
+    const stage = createFroggorStage(document.body);
+    const mark = document.querySelector('.app-mark');
+    if (mark instanceof HTMLImageElement) {
+      makePokable(mark);
+    }
 
     /**
      * Show a blocking dialog when a backend command fails.
@@ -340,7 +355,10 @@ export function bootstrap(root_element) {
         Object.fromEntries(
           Object.entries(wanted).map(([id, { spec }]) => [id, spec])
         ),
-        (err, id) => showFatalFromError(err, wanted[id].title)
+        (err, id) => {
+          sub_issue_stores.markFailed(id);
+          showFatalFromError(err, wanted[id].title);
+        }
       );
       if (state.view === 'epics') {
         epics_view.load();
@@ -431,7 +449,7 @@ export function bootstrap(root_element) {
         !is_away
       ) {
         is_away = true;
-        showToast('Connection lost. Reconnecting…', 'error', 4000);
+        stage.setOffline(true);
       }
     });
 
@@ -460,6 +478,7 @@ export function bootstrap(root_element) {
         }
       }
       is_away = false;
+      stage.setOffline(false);
       if (is_same) {
         lists.resume();
         showToast('Reconnected', 'success', 2200);
@@ -489,11 +508,33 @@ export function bootstrap(root_element) {
      * @param {string} type
      * @param {unknown} payload
      */
-    const transport = (type, payload) =>
-      tracked_send(/** @type {MessageType} */ (type), payload);
+    const transport = async (type, payload) => {
+      const open_before = isLoading(sub_issue_stores, CATALOG_ID)
+        ? null
+        : readCatalog(sub_issue_stores);
+      const result = await tracked_send(
+        /** @type {MessageType} */ (type),
+        payload
+      );
+      if (type === 'update-status' && open_before) {
+        const { id, status } = /** @type {{ id: string, status: string }} */ (
+          payload
+        );
+        const moment = momentFor(id, status, open_before);
+        if (moment) {
+          stage.play(moment);
+        }
+      }
+      return result;
+    };
     // Top navigation (optional mount)
     if (nav_mount) {
       createTopNav(nav_mount, store, router);
+    }
+
+    const filter_button = document.getElementById('filter-btn');
+    if (filter_button) {
+      connectFilterButton(filter_button, store);
     }
 
     // Workspace picker (mount now that store exists)
@@ -709,32 +750,27 @@ export function bootstrap(root_element) {
         {
           title: 'New issue',
           hint: 'C',
-          glyph: 'plus',
           run: () => new_issue_dialog.open()
         },
         {
           title: 'Go to Issues',
           hint: '1',
-          glyph: 'list',
           run: () => router.gotoView('issues')
         },
         {
           title: 'Go to Board',
           hint: '2',
-          glyph: 'board',
           run: () => router.gotoView('board')
         },
         {
           title: 'Go to Epics',
           hint: '3',
-          glyph: 'epics',
           run: () => router.gotoView('epics')
         },
         ...(has_jira
           ? [
               {
                 title: 'Get issues from Jira',
-                glyph: /** @type {const} */ ('arrow_down'),
                 run: () => void pullFromJira()
               }
             ]
@@ -742,13 +778,11 @@ export function bootstrap(root_element) {
         {
           title: 'Switch between light and dark',
           hint: 'T',
-          glyph: 'moon',
           run: toggleTheme
         },
         {
           title: 'Keyboard shortcuts',
           hint: '?',
-          glyph: 'keyboard',
           run: () => shortcuts_dialog.open()
         }
       ]
@@ -780,12 +814,7 @@ export function bootstrap(root_element) {
       1: { run: () => router.gotoView('issues') },
       2: { run: () => router.gotoView('board') },
       3: { run: () => router.gotoView('epics') },
-      f: {
-        run: () =>
-          /** @type {HTMLElement | null} */ (
-            document.querySelector('.route:not([hidden]) .filters input')
-          )?.focus()
-      },
+      f: { run: openFilters },
       j: { run: focusFirstIssue },
       t: { run: toggleTheme },
       '?': { run: () => shortcuts_dialog.open() }

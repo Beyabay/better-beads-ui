@@ -117,7 +117,7 @@ describe('utils/workgraph-badge', () => {
       )
     );
 
-    expect(badge?.textContent?.trim()).toBe('workgraph-run · 12m');
+    expect(badge?.textContent?.trim()).toBe('held by workgraph-run for 12m');
     expect(badge?.getAttribute('aria-label')).toBe(
       'Leased by workgraph-run/abc123, 12m remaining'
     );

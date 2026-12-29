@@ -229,19 +229,6 @@ function isRecord(value) {
 }
 
 /**
- * Type guard for MessageType values.
- *
- * @param {unknown} value
- * @returns {value is MessageType}
- */
-export function isMessageType(value) {
-  return (
-    typeof value === 'string' &&
-    MESSAGE_TYPES.includes(/** @type {MessageType} */ (value))
-  );
-}
-
-/**
  * Type guard for RequestEnvelope.
  *
  * @param {unknown} value
@@ -256,61 +243,4 @@ export function isRequest(value) {
     typeof value.type === 'string' &&
     (value.payload === undefined || 'payload' in value)
   );
-}
-
-/**
- * Type guard for ReplyEnvelope.
- *
- * @param {unknown} value
- * @returns {value is ReplyEnvelope}
- */
-export function isReply(value) {
-  if (!isRecord(value)) {
-    return false;
-  }
-  if (
-    typeof value.id !== 'string' ||
-    typeof value.ok !== 'boolean' ||
-    !isMessageType(value.type)
-  ) {
-    return false;
-  }
-  if (value.ok === false) {
-    const err = value.error;
-    if (
-      !isRecord(err) ||
-      typeof err.code !== 'string' ||
-      typeof err.message !== 'string'
-    ) {
-      return false;
-    }
-  }
-  return true;
-}
-
-/**
- * Normalize and validate an incoming JSON value as a RequestEnvelope.
- * Throws a user-friendly error if invalid.
- *
- * @param {unknown} json
- * @returns {RequestEnvelope}
- */
-export function decodeRequest(json) {
-  if (!isRequest(json)) {
-    throw new Error('Invalid request envelope');
-  }
-  return json;
-}
-
-/**
- * Normalize and validate an incoming JSON value as a ReplyEnvelope.
- *
- * @param {unknown} json
- * @returns {ReplyEnvelope}
- */
-export function decodeReply(json) {
-  if (!isReply(json)) {
-    throw new Error('Invalid reply envelope');
-  }
-  return json;
 }

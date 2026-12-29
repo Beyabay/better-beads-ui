@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, test, vi } from 'vitest';
+import { CATALOG_ID } from '../data/catalog.js';
 import { createSubscriptionIssueStores } from '../data/subscription-issue-stores.js';
 import { listsFor } from '../data/view-lists.js';
 import { createBoardView } from './board.js';
@@ -34,7 +35,7 @@ async function setup(transport, fields = {}, list = 'tab:board:ready') {
     issue_stores
   );
   await view.load();
-  return { mount, goto_issue };
+  return { mount, goto_issue, issue_stores };
 }
 
 function moveSelect() {
@@ -105,6 +106,139 @@ describe('views/board: move an issue without dragging', () => {
     await vi.waitFor(() => expect(toastText()).toContain('boom'));
     expect(moveSelect().selectedOptions[0].textContent?.trim()).toBe('Ready');
   });
+
+  test('keeps the keyboard on the issue when its card goes to another column', async () => {
+    let refuse = () => {};
+    await setup(
+      () =>
+        new Promise((_, reject) => {
+          refuse = () => reject(new Error('boom'));
+        })
+    );
+    moveSelect().focus();
+
+    moveTo('Closed');
+    expect(document.querySelector('#closed-col select')).not.toBeNull();
+    expect(document.activeElement).toBe(moveSelect());
+
+    refuse();
+    await vi.waitFor(() => expect(toastText()).toContain('boom'));
+    expect(moveSelect().closest('section')?.id).toBe('ready-col');
+    expect(document.activeElement).toBe(moveSelect());
+  });
+});
+
+describe('views/board: a card that was just moved', () => {
+  /**
+   * @param {string} column
+   */
+  const idsIn = (column) =>
+    Array.from(document.querySelectorAll(`#${column} .board-card`), (el) =>
+      el.getAttribute('data-issue-id')
+    );
+
+  test('is in its new lane before the server answers', async () => {
+    await setup(() => new Promise(() => {}));
+
+    moveTo('In progress');
+
+    expect(idsIn('in-progress-col')).toEqual(['UI-1']);
+    expect(idsIn('ready-col')).toEqual([]);
+  });
+
+  test('is in one lane, with the focus, while the lists of the server arrive', async () => {
+    const { mount, issue_stores } = await setup(async () => null);
+    const moved = { ...ISSUE, status: 'in_progress' };
+    moveSelect().focus();
+    moveTo('In progress');
+
+    issue_stores.getStore(CATALOG_ID)?.applyPush({
+      type: 'snapshot',
+      id: CATALOG_ID,
+      revision: 2,
+      issues: [{ ...moved, id: 'UI-0', priority: 0 }, moved]
+    });
+
+    await vi.waitFor(() =>
+      expect(mount.querySelector('[data-issue-id="UI-0"]')).not.toBeNull()
+    );
+    expect(mount.querySelectorAll('[data-issue-id="UI-1"]').length).toBe(1);
+    expect(document.activeElement).toBe(moveSelect());
+  });
+
+  test('goes back when the server refuses', async () => {
+    await setup(async () => {
+      throw new Error('boom');
+    });
+
+    moveTo('In progress');
+
+    await vi.waitFor(() => expect(idsIn('ready-col')).toEqual(['UI-1']));
+    expect(idsIn('in-progress-col')).toEqual([]);
+  });
+
+  test('stays in Blocked too while it waits for another issue', async () => {
+    await setup(
+      () => new Promise(() => {}),
+      { blocked_by: ['UI-7'] },
+      'tab:board:blocked'
+    );
+
+    moveTo('In progress');
+
+    expect(idsIn('in-progress-col')).toEqual(['UI-1']);
+    expect(idsIn('blocked-col')).toEqual(['UI-1']);
+  });
+});
+
+describe('views/board: empty lanes', () => {
+  test('has one Froggor, however many lanes are empty', async () => {
+    const { mount } = await setup(async () => null);
+
+    expect(mount.querySelectorAll('.froggor')).toHaveLength(1);
+    expect(mount.querySelector('#blocked-col .froggor')).not.toBeNull();
+    expect(mount.querySelector('#in-progress-col')?.textContent).toContain(
+      'Nothing in progress'
+    );
+  });
+
+  test('Froggor waits with an open mouth and swallows a dropped card', async () => {
+    vi.useFakeTimers();
+    const transport = vi.fn(async () => null);
+    const { mount } = await setup(transport);
+    const lane = /** @type {HTMLElement} */ (
+      mount.querySelector('#blocked-col')
+    );
+    const picture = () =>
+      mount
+        .querySelector('.froggor')
+        ?.getAttribute('src')
+        ?.replace(/.*\/|\.svg.*/g, '');
+    const drag = (
+      /** @type {string} */ type,
+      /** @type {Element | null} */ over
+    ) =>
+      over?.dispatchEvent(
+        Object.assign(new Event(type, { bubbles: true, cancelable: true }), {
+          dataTransfer: { getData: () => 'UI-1' }
+        })
+      );
+
+    expect(picture()).toBe('sleep');
+    drag('dragover', lane);
+    expect(picture()).toBe('wait');
+    drag('dragover', mount.querySelector('#ready-col'));
+    expect(picture()).toBe('wait-over');
+    drag('dragover', lane);
+    drag('drop', lane);
+    expect(picture()).toBe('gulp');
+    expect(lane.querySelector('.board-card')).not.toBeNull();
+
+    vi.advanceTimersByTime(4000);
+    expect(lane.querySelector('.froggor')).toBeNull();
+    expect(picture()).toBe('sleep');
+    vi.useRealTimers();
+  });
 });
 
 describe('views/board: lane tabs', () => {
@@ -121,10 +255,15 @@ describe('views/board: lane tabs', () => {
     const { mount } = await setup(async () => null);
 
     const tabs = Array.from(mount.querySelectorAll('.lane-tab')).map((el) =>
-      el.textContent?.replace(/\s+/g, ' ').trim()
+      el.getAttribute('aria-label')
     );
 
-    expect(tabs).toEqual(['Blocked 0', 'Ready 1', 'In progress 0', 'Closed 0']);
+    expect(tabs).toEqual([
+      'Blocked, 0',
+      'Ready, 1',
+      'In progress, 0',
+      'Closed, 0'
+    ]);
   });
 
   test('goes to the column of the tab', async () => {
@@ -133,7 +272,7 @@ describe('views/board: lane tabs', () => {
       /** @type {NodeListOf<HTMLElement>} */ (
         mount.querySelectorAll('.lane-tab')
       )
-    ).find((el) => el.textContent?.includes('In progress'));
+    ).find((el) => el.textContent?.includes('Progress'));
 
     tab?.click();
 

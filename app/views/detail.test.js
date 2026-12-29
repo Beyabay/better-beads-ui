@@ -151,15 +151,13 @@ describe('views/detail', () => {
       mount.querySelector('h2 .editable')
     );
     titleSpan.click();
-    let titleInput = /** @type {HTMLInputElement} */ (
-      mount.querySelector('h2 input')
+    let titleInput = /** @type {HTMLTextAreaElement} */ (
+      mount.querySelector('h2 textarea')
     );
     expect(titleInput).toBeTruthy();
     const esc = new KeyboardEvent('keydown', { key: 'Escape' });
     titleInput.dispatchEvent(esc);
-    expect(
-      /** @type {HTMLInputElement|null} */ (mount.querySelector('h2 input'))
-    ).toBeNull();
+    expect(mount.querySelector('h2 textarea')).toBeNull();
 
     // Description: click to edit -> textarea appears, Ctrl+Enter saves
     const md = /** @type {HTMLDivElement} */ (mount.querySelector('.md'));

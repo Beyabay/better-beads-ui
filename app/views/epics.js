@@ -7,22 +7,16 @@ import { CATALOG_ID, readCatalog } from '../data/catalog.js';
 import { readSaved } from '../data/preferences.js';
 import { isLoading } from '../data/subscription-issue-stores.js';
 import { createStore } from '../state.js';
-import {
-  avatar,
-  dueChip,
-  labelChip,
-  priorityBadge,
-  statusBead
-} from '../utils/badges.js';
-import { bead, icon } from '../utils/icons.js';
+import { dueChip, labelChip, quietWords, statusBead } from '../utils/badges.js';
+import { icon } from '../utils/icons.js';
 import { applyFilters } from '../utils/issue-filters.js';
 import { issueId } from '../utils/issue-id.js';
 import { issueHashFor } from '../utils/issue-url.js';
 import { listenForRowKeys } from '../utils/row-keys.js';
 import { isDoneStatus } from '../utils/status.js';
-import { emptyState, skeletonRows } from './empty-state.js';
+import { emptyState, missingList } from './empty-state.js';
 import { NO_FILTERS, filterBar } from './filters.js';
-import { createIssueRowRenderer, rowColumns } from './issue-row.js';
+import { ROW_COLUMNS, createIssueRowRenderer } from './issue-row.js';
 
 /**
  * @typedef {CatalogIssue & { priority?: number, due_at?: string, created_at?: number, total_children?: number, closed_children?: number, dependents?: CatalogIssue[] }} Epic
@@ -30,8 +24,30 @@ import { createIssueRowRenderer, rowColumns } from './issue-row.js';
 
 const EXPANDED_KEY = 'beads-ui.epics-expanded';
 
-/** More beads than this no longer fit on a thread. */
-const MAX_BEADS = 24;
+/** More issues than this are a number, not beads. */
+const MAX_BEADS = 12;
+
+/**
+ * Where a status stands in a string of beads. A custom step, such as a review,
+ * follows the work in progress.
+ *
+ * @type {Record<string, number>}
+ */
+const BEAD_ORDER = {
+  in_progress: 0,
+  blocked: 2,
+  open: 3,
+  deferred: 4,
+  pinned: 5,
+  hooked: 5
+};
+
+/**
+ * @param {string} status
+ */
+function beadRank(status) {
+  return BEAD_ORDER[status] ?? 1;
+}
 
 /**
  * @returns {string[]}
@@ -110,6 +126,7 @@ export function createEpicsView(
     send,
     requestRender: doRender,
     getDisplay: () => store.getState().display,
+    isOpen: (id) => readCatalog(issue_stores).get(id) !== undefined,
     row_class: 'epic-row'
   });
 
@@ -122,6 +139,7 @@ export function createEpicsView(
     const all = issue_stores?.snapshotFor?.('tab:epics') || [];
     const { filters } = store.getState();
     const epics = applyFilters(all, { ...filters, epic: '' }).sort(cmpEpics);
+    const is_loading = isLoading(issue_stores, 'tab:epics');
     return html`
       <div class="panel__header">
         ${filterBar({
@@ -132,6 +150,14 @@ export function createEpicsView(
           with_epic: false,
           search_label: 'Filter epics'
         })}
+      </div>
+      <div class="view-head">
+        <h2 class="view-head__title">
+          Epics
+          ${is_loading
+            ? null
+            : html`<span class="view-head__count">${epics.length}</span>`}
+        </h2>
       </div>
       <div class="panel__body epics-list">
         ${bodyTemplate(epics, all.length > 0)}
@@ -145,7 +171,9 @@ export function createEpicsView(
    */
   function bodyTemplate(epics, has_epics) {
     if (isLoading(issue_stores, 'tab:epics')) {
-      return skeletonRows(5);
+      return html`<div class="sheet">
+        ${missingList(issue_stores, ['tab:epics'], 5)}
+      </div>`;
     }
     if (epics.length > 0) {
       return repeat(epics, (epic) => epic.id, epicTemplate);
@@ -166,44 +194,28 @@ export function createEpicsView(
   }
 
   /**
-   * The children of an epic as beads on a thread, in the order the work moves:
-   * done, in progress, blocked, open.
+   * The issues of an epic as a string of beads, in the order the work moves:
+   * closed first, then what is being done, then the rest. The words next to it
+   * say the same, so a screen reader skips it.
    *
    * @param {Epic} epic
    */
-  function threadTemplate(epic) {
+  function beadsTemplate(epic) {
     const { total, closed } = progressOf(epic);
-    if (total === 0) {
-      return html`<span class="thread thread--empty muted"
-        >No issues yet</span
-      >`;
+    if (total === 0 || total > MAX_BEADS) {
+      return null;
     }
-    const label = `${closed} of ${total} done`;
-    const open = readCatalog(issue_stores).childrenOf(epic.id);
-    /**
-     * @param {string} status
-     */
-    const count = (status) => open.filter((it) => it.status === status).length;
-    const in_progress = Math.min(count('in_progress'), total - closed);
-    const blocked = Math.min(count('blocked'), total - closed - in_progress);
+    const open = readCatalog(issue_stores)
+      .childrenOf(epic.id)
+      .map((it) => it.status || 'open')
+      .sort((a, b) => beadRank(a) - beadRank(b));
     const beads = [
-      ...Array(closed).fill('done'),
-      ...Array(in_progress).fill('in_progress'),
-      ...Array(blocked).fill('blocked'),
-      ...Array(total - closed - in_progress - blocked).fill('open')
+      ...Array(closed).fill('closed'),
+      ...Array.from({ length: total - closed }, (_, i) => open[i] || 'open')
     ];
-    return html`<span class="epic-progress" title=${label}>
-      ${total <= MAX_BEADS
-        ? html`<span class="thread" aria-hidden="true"
-            >${beads.map((kind) => bead(kind))}</span
-          >`
-        : html`<progress
-            value=${closed}
-            max=${total}
-            aria-hidden="true"
-          ></progress>`}
-      <span class="epic-progress__count">${closed}/${total}</span>
-    </span>`;
+    return html`<span class="epic-beads" aria-hidden="true"
+      >${beads.map((status) => statusBead(status))}</span
+    >`;
   }
 
   /**
@@ -214,15 +226,45 @@ export function createEpicsView(
     const { display } = store.getState();
     const title = epic.title || '(no title)';
     const children_id = `epic-children-${epic.id}`;
+    const { total, closed } = progressOf(epic);
     return html`
       <section
-        class="epic-group ${isDoneStatus(epic.status || '') ? 'is-done' : ''}"
+        class="epic-group sheet ${isDoneStatus(epic.status || '')
+          ? 'is-done'
+          : ''}"
         data-epic-id=${epic.id}
       >
         <div
           class="epic-header"
           @click=${(/** @type {MouseEvent} */ ev) => onHeaderClick(ev, epic.id)}
         >
+          <div class="epic-header__main">
+            <h3>
+              <a
+                class="epic-header__title"
+                data-issue-id=${epic.id}
+                href=${issueHashFor('epics', epic.id)}
+                >${title}</a
+              >
+            </h3>
+            <div class="epic-header__line">
+              ${beadsTemplate(epic)}
+              <span>
+                ${quietWords([
+                  total === 0
+                    ? 'no issues yet'
+                    : `${closed} of ${total} closed`,
+                  epic.priority === 0 ? 'critical' : null,
+                  display.due ? dueChip(epic) : null,
+                  epic.assignee,
+                  ...(display.labels
+                    ? (epic.labels || []).map((label) => labelChip(label))
+                    : [])
+                ])}
+              </span>
+            </div>
+          </div>
+          ${issueId(epic.id)}
           <button
             type="button"
             class="icon-button epic-header__toggle"
@@ -231,24 +273,8 @@ export function createEpicsView(
             aria-label="${is_open ? 'Hide' : 'Show'} the issues of ${title}"
             @click=${() => toggle(epic.id)}
           >
-            ${icon('chevron_right')}
+            ${icon('chevron_down')}
           </button>
-          ${statusBead(epic.status)}
-          <a
-            class="epic-header__title"
-            data-issue-id=${epic.id}
-            href=${issueHashFor('epics', epic.id)}
-            >${title}</a
-          >
-          <span class="epic-header__meta">
-            ${issueId(epic.id)} ${priorityBadge(epic.priority)}
-            ${display.due ? dueChip(epic) : null}
-            ${display.labels
-              ? (epic.labels || []).map((label) => labelChip(label))
-              : null}
-            ${avatar(epic.assignee)}
-          </span>
-          ${threadTemplate(epic)}
         </div>
         ${is_open
           ? html`<div class="epic-children" id=${children_id}>
@@ -264,25 +290,23 @@ export function createEpicsView(
    */
   function childrenTemplate(epic_id) {
     if (isLoading(issue_stores, `epic:${epic_id}`)) {
-      return skeletonRows(3);
+      return missingList(issue_stores, [`epic:${epic_id}`], 3);
     }
     /** @type {CatalogIssue[]} */
     const children = issue_stores?.snapshotFor(`epic:${epic_id}`) || [];
     if (children.length === 0) {
       return html`<p class="muted epic-children__empty">No issues found</p>`;
     }
-    const columns = rowColumns(store.getState().display);
     return html`<table
       class="table"
       role="grid"
       aria-label="Issues of ${epic_id}"
     >
-      <colgroup>
-        ${columns.map((c) => html`<col class="col-${c.column}" />`)}
-      </colgroup>
       <thead class="visually-hidden">
         <tr role="row">
-          ${columns.map((c) => html`<th role="columnheader">${c.label}</th>`)}
+          ${ROW_COLUMNS.map(
+            (c) => html`<th role="columnheader">${c.label}</th>`
+          )}
         </tr>
       </thead>
       <tbody role="rowgroup">

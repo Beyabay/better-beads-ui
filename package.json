@@ -78,6 +78,7 @@
     "app/fonts",
     "app/icon.svg",
     "app/icon-*.png",
+    "app/froggor",
     "app/manifest.webmanifest",
     "app/protocol.js",
     "app/utils/issue-type.js",

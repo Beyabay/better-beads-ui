@@ -4,6 +4,7 @@
  * @import { SortColumn, SortSpec } from '../data/sort.js'
  */
 import { html, render } from 'lit-html';
+import { live } from 'lit-html/directives/live.js';
 import { repeat } from 'lit-html/directives/repeat.js';
 import { CATALOG_ID, readCatalog } from '../data/catalog.js';
 import { readSaved } from '../data/preferences.js';
@@ -22,17 +23,34 @@ import {
   statusLabel,
   storedStatuses
 } from '../utils/status.js';
-import { emptyState, skeletonRows } from './empty-state.js';
-import { NO_FILTERS, filterBar, filterSelect, hasFilters } from './filters.js';
-import { createIssueRowRenderer, rowColumns } from './issue-row.js';
+import { emptyState, missingList } from './empty-state.js';
+import { NO_FILTERS, filterBar, hasFilters } from './filters.js';
+import { ROW_COLUMNS, createIssueRowRenderer } from './issue-row.js';
 
 const SORT_STORAGE_KEY = 'beads-ui.list-sort';
+
+/**
+ * What the list can be sorted by, and the way it runs at first.
+ *
+ * @type {readonly { column: SortColumn, label: string, direction: SortSpec['direction'] }[]}
+ */
+const SORTS = [
+  { column: 'priority', label: 'By priority', direction: 'asc' },
+  { column: 'updated', label: 'Last changed', direction: 'desc' },
+  { column: 'created', label: 'Newest', direction: 'desc' },
+  { column: 'status', label: 'By status', direction: 'asc' },
+  { column: 'assignee', label: 'By assignee', direction: 'asc' },
+  { column: 'title', label: 'By title', direction: 'asc' },
+  { column: 'type', label: 'By type', direction: 'asc' },
+  { column: 'deps', label: 'By links', direction: 'desc' },
+  { column: 'id', label: 'By ID', direction: 'asc' }
+];
 
 /** Rows drawn at first, and added each time the end of the list is reached. */
 const PAGE_SIZE = 200;
 
 /**
- * Read the remembered column sort. Anything unreadable means no sort.
+ * Read the remembered sort. Anything unreadable means no sort.
  *
  * @returns {SortSpec | null}
  */
@@ -45,7 +63,7 @@ function readStoredSort() {
 }
 
 /**
- * Remember the column sort, or forget it when there's none.
+ * Remember the sort, or forget it when there's none.
  *
  * @param {SortSpec | null} spec
  */
@@ -98,7 +116,9 @@ export function createListView(
     send: sendFn,
     requestRender: doRender,
     getSelectedId: () => store.getState().selected_id,
-    getDisplay: () => store.getState().display
+    getDisplay: () => store.getState().display,
+    getSortColumn: () => sort_spec?.column,
+    isOpen: (id) => readCatalog(issue_stores).get(id) !== undefined
   });
 
   /**
@@ -122,22 +142,6 @@ export function createListView(
   }
 
   /**
-   * Step a column's sort: ascending, then descending, then back to the
-   * default order. A different column starts again at ascending.
-   *
-   * @param {SortColumn} column
-   */
-  function cycleSort(column) {
-    if (!sort_spec || sort_spec.column !== column) {
-      setSort({ column, direction: 'asc' });
-    } else if (sort_spec.direction === 'asc') {
-      setSort({ column, direction: 'desc' });
-    } else {
-      setSort(null);
-    }
-  }
-
-  /**
    * @param {SortSpec | null} spec
    */
   function setSort(spec) {
@@ -148,14 +152,12 @@ export function createListView(
   }
 
   /**
-   * The aria-sort value of a column's header.
-   *
-   * @param {SortColumn} column
-   * @returns {'ascending' | 'descending' | 'none'}
+   * Whether the list holds only finished work, which runs newest closed first
+   * until somebody picks another order.
    */
-  function ariaSortFor(column) {
-    if (!sort_spec || sort_spec.column !== column) return 'none';
-    return sort_spec.direction === 'asc' ? 'ascending' : 'descending';
+  function isDoneList() {
+    const statuses = storedStatuses(store.getState().filters.status);
+    return statuses.length > 0 && statuses.every((s) => isDoneStatus(s));
   }
 
   /**
@@ -179,12 +181,10 @@ export function createListView(
     }
     const catalog = readCatalog(issue_stores);
     rows = applyFilters(rows, filters, (id) => catalog.get(id)?.parent);
-    // A column the person picked wins. Without one, a finished-only list runs
-    // newest closed first and every other list keeps the store's order.
     if (sort_spec) {
       return rows.slice().sort(cmpByColumn(sort_spec));
     }
-    if (statuses.length > 0 && statuses.every((s) => isDoneStatus(s))) {
+    if (isDoneList()) {
       return rows.slice().sort(cmpClosedDesc);
     }
     return rows;
@@ -197,19 +197,20 @@ export function createListView(
       ? scope.label
       : status.length === 1
         ? statusLabel(status[0])
-        : `Status (${status.length})`;
+        : `${status.length} picked`;
     return html`<details
-      class="menu filter-dropdown ${status.length > 0 ? 'is-active' : ''}"
+      class="filter-dropdown ${status.length > 0 ? 'is-active' : ''}"
     >
-      <summary class="filter-dropdown__trigger select-pill">
-        <span class="visually-hidden">Status: </span>${text}
+      <summary class="filter-dropdown__trigger filters__row">
+        <span class="filters__name">Status</span>
+        <span class="filters__value">${text}</span>
         ${icon('chevron_down')}
       </summary>
-      <div class="menu__panel filter-dropdown__menu">
+      <div class="filter-dropdown__menu">
         ${SCOPES.map(
           (s) =>
             html`<label
-              class="menu__option filter-dropdown__option filter-dropdown__option--scope"
+              class="filters__option filter-dropdown__option filter-dropdown__option--scope"
             >
               <input
                 type="radio"
@@ -220,11 +221,11 @@ export function createListView(
               <span>${s.label}<small>${s.hint}</small></span>
             </label>`
         )}
-        <div class="menu__title filter-dropdown__divider">Only these</div>
+        <div class="filters__name filter-dropdown__divider">Only these</div>
         ${filterableStatuses().map(
           (s) =>
             html`<label
-              class="menu__option filter-dropdown__option filter-dropdown__option--status"
+              class="filters__option filter-dropdown__option filter-dropdown__option--status"
             >
               <input
                 type="checkbox"
@@ -238,33 +239,6 @@ export function createListView(
     </details>`;
   }
 
-  /** On a phone the table has no header to sort by. */
-  function sortSelect() {
-    return filterSelect({
-      name: 'sort',
-      any: 'By priority',
-      title: 'Sort by',
-      value: sort_spec ? `${sort_spec.column}:${sort_spec.direction}` : '',
-      options: [
-        { value: 'updated:desc', text: 'Last changed' },
-        { value: 'created:desc', text: 'Newest' },
-        { value: 'status:asc', text: 'By status' },
-        { value: 'assignee:asc', text: 'By assignee' },
-        { value: 'title:asc', text: 'By title' }
-      ],
-      onPick(value) {
-        const [column, direction] = value.split(':');
-        setSort(
-          value
-            ? /** @type {SortSpec} */ (
-                /** @type {unknown} */ ({ column, direction })
-              )
-            : null
-        );
-      }
-    });
-  }
-
   function typeMenu() {
     const { type } = store.getState().filters;
     const text =
@@ -272,18 +246,19 @@ export function createListView(
         ? 'Any type'
         : type.length === 1
           ? typeLabel(type[0])
-          : `Types (${type.length})`;
+          : `${type.length} picked`;
     return html`<details
-      class="menu filter-dropdown ${type.length > 0 ? 'is-active' : ''}"
+      class="filter-dropdown ${type.length > 0 ? 'is-active' : ''}"
     >
-      <summary class="filter-dropdown__trigger select-pill">
-        <span class="visually-hidden">Type: </span>${text}
+      <summary class="filter-dropdown__trigger filters__row">
+        <span class="filters__name">Type</span>
+        <span class="filters__value">${text}</span>
         ${icon('chevron_down')}
       </summary>
-      <div class="menu__panel filter-dropdown__menu">
+      <div class="filter-dropdown__menu">
         ${ISSUE_TYPES.map(
           (t) =>
-            html`<label class="menu__option filter-dropdown__option">
+            html`<label class="filters__option filter-dropdown__option">
               <input
                 type="checkbox"
                 .checked=${type.includes(t)}
@@ -296,39 +271,79 @@ export function createListView(
     </details>`;
   }
 
+  function sortControl() {
+    const is_done_list = isDoneList();
+    const column = sort_spec?.column ?? (is_done_list ? '' : 'priority');
+    const usual = SORTS.find((s) => s.column === column)?.direction;
+    const direction = sort_spec?.direction ?? usual;
+    return html`<div class="list-sort">
+      <span class="select-pill select-pill--quiet">
+        <select
+          aria-label="Sort by"
+          @change=${(/** @type {Event} */ ev) => {
+            const { value } = /** @type {HTMLSelectElement} */ (ev.target);
+            const picked = SORTS.find((s) => s.column === value);
+            setSort(
+              picked
+                ? { column: picked.column, direction: picked.direction }
+                : null
+            );
+          }}
+        >
+          ${is_done_list
+            ? html`<option value="" .selected=${live(column === '')}>
+                Last closed
+              </option>`
+            : null}
+          ${SORTS.map(
+            (s) =>
+              html`<option
+                value=${s.column}
+                .selected=${live(s.column === column)}
+              >
+                ${s.label}
+              </option>`
+          )}
+        </select>
+        ${icon('chevron_down')}
+      </span>
+      ${column === ''
+        ? null
+        : html`<button
+            type="button"
+            class="icon-button"
+            title="Turn the order around"
+            aria-label="Turn the order around"
+            @click=${() =>
+              setSort({
+                column,
+                direction: direction === 'desc' ? 'asc' : 'desc'
+              })}
+          >
+            ${icon(direction === usual ? 'arrow_down' : 'arrow_up')}
+          </button>`}
+    </div>`;
+  }
+
   /**
    * @param {Issue[]} rows
    */
   function tableTemplate(rows) {
-    const columns = rowColumns(store.getState().display);
     return html`<table
       class="table"
       role="grid"
       aria-label="Issues"
       aria-rowcount=${String(rows.length)}
-      aria-colcount=${String(columns.length)}
+      aria-colcount=${String(ROW_COLUMNS.length)}
     >
-      <colgroup>
-        ${columns.map((c) => html`<col class="col-${c.column}" />`)}
-      </colgroup>
-      <thead>
+      <thead class="visually-hidden">
         <tr role="row">
-          ${columns.map((c) => {
-            const direction = ariaSortFor(c.column);
-            return html`<th role="columnheader" aria-sort=${direction}>
-              <button
-                type="button"
-                class="sort-header"
-                title="Sort by ${c.label.toLowerCase()}"
-                @click=${() => cycleSort(c.column)}
-              >
-                ${c.label}
-                ${direction === 'none'
-                  ? null
-                  : icon(direction === 'ascending' ? 'arrow_up' : 'arrow_down')}
-              </button>
-            </th>`;
-          })}
+          ${ROW_COLUMNS.map(
+            ({ label, sorts }) =>
+              html`<th role="columnheader" aria-sort=${ariaSortFor(sorts)}>
+                ${label}
+              </th>`
+          )}
         </tr>
       </thead>
       <tbody role="rowgroup">
@@ -337,9 +352,20 @@ export function createListView(
     </table>`;
   }
 
+  /**
+   * @param {readonly SortColumn[]} columns
+   * @returns {'ascending' | 'descending' | 'none'}
+   */
+  function ariaSortFor(columns) {
+    if (!sort_spec || !columns.includes(sort_spec.column)) {
+      return 'none';
+    }
+    return sort_spec.direction === 'asc' ? 'ascending' : 'descending';
+  }
+
   function bodyTemplate(/** @type {Issue[]} */ rows) {
     if (isLoading(issue_stores, 'tab:issues')) {
-      return skeletonRows();
+      return missingList(issue_stores, ['tab:issues']);
     }
     if (rows.length > 0) {
       return html`${tableTemplate(rows)}
@@ -366,20 +392,32 @@ export function createListView(
   }
 
   function template() {
-    const { filters } = store.getState();
     const rows = visibleIssues();
+    const is_loading = isLoading(issue_stores, 'tab:issues');
     return html`
       <div class="panel__header">
         ${filterBar({
           store,
           issue_stores,
           count: rows.length,
-          extra: html`${statusMenu()} ${typeMenu()} ${sortSelect()}`,
-          extra_active:
-            Number(filters.status.length > 0) + Number(filters.type.length > 0)
+          extra: html`${statusMenu()} ${typeMenu()}`
         })}
       </div>
-      <div class="panel__body" id="list-root">${bodyTemplate(rows)}</div>
+      <div class="view-head">
+        <h2 class="view-head__title">
+          Issues
+          ${is_loading
+            ? null
+            : html`<span class="view-head__count">${rows.length}</span>`}
+        </h2>
+        ${rows.length > 1 ? sortControl() : null}
+      </div>
+      <div
+        class="panel__body ${is_loading || rows.length > 0 ? 'sheet' : ''}"
+        id="list-root"
+      >
+        ${bodyTemplate(rows)}
+      </div>
     `;
   }
 

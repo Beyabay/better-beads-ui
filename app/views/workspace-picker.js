@@ -53,26 +53,21 @@ export function createWorkspacePicker(mount_element, store, onWorkspaceChange) {
       available.find(
         (/** @type {WorkspaceInfo} */ ws) => ws.path === current?.path
       ) || available[0];
-    const branch = active.branch
-      ? html`<span
-          class="workspace-picker__branch"
-          title="Branch ${active.branch}"
-          >${icon('branch')}${active.branch}</span
-        >`
-      : null;
+    const hint = active.branch
+      ? `${active.path}, branch ${active.branch}`
+      : active.path;
     if (available.length === 1) {
       return html`<div class="workspace-picker workspace-picker--single">
-        <span class="workspace-picker__label" title=${active.path}
+        <span class="workspace-picker__label" title=${hint}
           >${names.get(active.path)}</span
         >
-        ${branch}
       </div>`;
     }
     return html`<div class="workspace-picker" aria-busy=${is_switching}>
       <span class="workspace-picker__field">
         <select
           class="workspace-picker__select"
-          title=${active.path}
+          title=${hint}
           aria-label="Select project workspace"
           ?disabled=${is_switching}
           @change=${onChange}
@@ -90,7 +85,6 @@ export function createWorkspacePicker(mount_element, store, onWorkspaceChange) {
         </select>
         ${icon('chevron_down')}
       </span>
-      ${branch}
     </div>`;
   }
 

@@ -29,7 +29,7 @@ export function createShortcutsDialog(mount_element) {
   return {
     open() {
       render(
-        html`<header class="new-issue__header">
+        html`<header class="shortcuts__header">
             <h2 id="shortcuts-title">Keyboard shortcuts</h2>
             <button
               type="button"

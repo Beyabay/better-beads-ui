@@ -1,10 +1,16 @@
 /**
+ * @import { SortColumn } from '../data/sort.js'
  * @import { DisplayOptions } from '../state.js'
  */
 import { html } from 'lit-html';
 import { DEFAULT_DISPLAY } from '../state.js';
-import { avatar, dueChip, labelChip } from '../utils/badges.js';
-import { formatDateValue, timeAgo } from '../utils/dates.js';
+import {
+  dueChip,
+  labelChip,
+  quietWords,
+  waitsForWords
+} from '../utils/badges.js';
+import { agoWords, formatDateValue } from '../utils/dates.js';
 import { errorText } from '../utils/errors.js';
 import { icon } from '../utils/icons.js';
 import {
@@ -13,12 +19,32 @@ import {
   typeSelect
 } from '../utils/inline-selects.js';
 import { issueId } from '../utils/issue-id.js';
+import { isDoneStatus } from '../utils/status.js';
 import { showToast } from '../utils/toast.js';
 import { leaseBadge, phaseBadge } from '../utils/workgraph-badge.js';
 
 /**
- * @typedef {{ id: string, title?: string, status?: string, priority?: number, issue_type?: string, assignee?: string, labels?: string[], due_at?: string, created_at?: number, updated_at?: number, dependency_count?: number, dependent_count?: number, metadata?: Record<string, unknown> | null }} IssueRowData
+ * @typedef {{ id: string, title?: string, status?: string, priority?: number, issue_type?: string, assignee?: string, labels?: string[], due_at?: string, created_at?: number, updated_at?: number, dependencies?: { depends_on_id: string, type: string }[], dependent_count?: number, metadata?: Record<string, unknown> | null }} IssueRowData
  */
+
+/** The links that keep an issue from being ready, by their type in bd. */
+const BLOCKING_LINKS = ['blocks', 'conditional-blocks', 'waits-for'];
+
+/**
+ * The columns of a row, in the order it fills them. Only a screen reader gets
+ * their names.
+ *
+ * @type {readonly { label: string, sorts: readonly SortColumn[] }[]}
+ */
+export const ROW_COLUMNS = [
+  { label: 'Status', sorts: ['status'] },
+  { label: 'Title', sorts: ['title'] },
+  { label: 'ID', sorts: ['id'] },
+  { label: 'Priority', sorts: ['priority'] },
+  { label: 'Type', sorts: ['type'] },
+  { label: 'Details', sorts: ['deps', 'created', 'updated'] },
+  { label: 'Assignee', sorts: ['assignee'] }
+];
 
 /**
  * The request that saves each field a row can change.
@@ -34,8 +60,10 @@ const UPDATES = {
 };
 
 /**
- * Create the row renderer shared by the Issues list and the Epics view. Every
- * field can be changed in place.
+ * Create the row renderer shared by the Issues list and the Epics view: the
+ * bead, the title, and a few quiet words. Every field can be changed in place;
+ * the priority and the type appear when the row is pointed at or has the focus,
+ * unless they matter.
  *
  * @param {{
  *   hrefFor: (id: string) => string,
@@ -44,6 +72,8 @@ const UPDATES = {
  *   requestRender: () => void,
  *   getSelectedId?: () => string | null,
  *   getDisplay?: () => DisplayOptions,
+ *   getSortColumn?: () => SortColumn | undefined,
+ *   isOpen?: (id: string) => boolean,
  *   row_class?: string
  * }} options
  */
@@ -55,6 +85,8 @@ export function createIssueRowRenderer(options) {
     requestRender,
     getSelectedId = () => null,
     getDisplay = () => DEFAULT_DISPLAY,
+    getSortColumn = () => undefined,
+    isOpen = () => true,
     row_class = 'issue-row'
   } = options;
 
@@ -197,15 +229,12 @@ export function createIssueRowRenderer(options) {
     if (editing === `${it.id}:title`) {
       return textInput(it.id, 'title');
     }
-    const display = getDisplay();
-    return html`<div class="row-title">
-      <a
+    return html`<a
         class="row-title__link"
         href=${hrefFor(it.id)}
         @click=${onTitleClick(it.id)}
         >${title}</a
-      >
-      <button
+      ><button
         type="button"
         class="icon-button row-title__edit"
         title="Rename"
@@ -214,14 +243,7 @@ export function createIssueRowRenderer(options) {
           setEditing(`${it.id}:title`, ev, it.title)}
       >
         ${icon('edit')}
-      </button>
-      <span class="chips">
-        ${phaseBadge(it)} ${leaseBadge(it)} ${display.due ? dueChip(it) : null}
-        ${display.labels
-          ? (it.labels || []).map((label) => labelChip(label))
-          : null}
-      </span>
-    </div>`;
+      </button>`;
   }
 
   /**
@@ -233,52 +255,56 @@ export function createIssueRowRenderer(options) {
     }
     return html`<button
       type="button"
-      class="editable text-truncate ${it.assignee ? '' : 'muted'}"
+      class="editable ${it.assignee ? '' : 'is-unset'}"
       @click=${(/** @type {Event} */ ev) =>
         setEditing(`${it.id}:assignee`, ev, it.assignee)}
     >
-      ${avatar(it.assignee, true)}<span class="visually-hidden">Assignee: </span
-      ><span class="cell-assignee__name text-truncate"
-        >${it.assignee || 'Unassigned'}</span
-      >
+      <span class="visually-hidden">Assignee: </span
+      ><span class="text-truncate">${it.assignee || 'Unassigned'}</span>
     </button>`;
   }
 
   /**
+   * What matters about an issue, and what the person chose to see.
+   *
    * @param {IssueRowData} it
    */
-  function depsCell(it) {
-    const waits_for = it.dependency_count || 0;
-    const blocks = it.dependent_count || 0;
-    return html`${waits_for > 0
-      ? html`<span
-          class="dep-count"
-          title="Waits for ${waits_for} ${waits_for === 1 ? 'issue' : 'issues'}"
-          >${icon('arrow_up')}${waits_for}</span
-        >`
-      : null}${blocks > 0
-      ? html`<span
-          class="dependent-count"
-          title="${blocks} ${blocks === 1
-            ? 'issue waits'
-            : 'issues wait'} for this"
-          >${icon('arrow_down')}${blocks}</span
-        >`
-      : null}`;
+  function wordsOf(it) {
+    const display = getDisplay();
+    const sort_column = getSortColumn();
+    const blockers = isDoneStatus(it.status || '')
+      ? []
+      : (it.dependencies || [])
+          .filter((link) => BLOCKING_LINKS.includes(link.type))
+          .map((link) => link.depends_on_id)
+          .filter(isOpen);
+    return [
+      display.due ? dueChip(it) : null,
+      waitsForWords(it.id, blockers),
+      sort_column === 'deps' && it.dependent_count
+        ? `blocks ${it.dependent_count}`
+        : null,
+      phaseBadge(it),
+      leaseBadge(it),
+      ...(display.labels ? (it.labels || []).map((l) => labelChip(l)) : []),
+      display.created || sort_column === 'created'
+        ? timeWords('created', it.created_at)
+        : null,
+      display.updated || sort_column === 'updated'
+        ? timeWords('changed', it.updated_at)
+        : null
+    ].filter(Boolean);
   }
 
   /**
-   * @param {string} name
+   * @param {string} verb
    * @param {number | undefined} value
    */
-  function timeCell(name, value) {
-    return html`<td
-      role="gridcell"
-      class="cell-time"
-      title="${name} ${formatDateValue(value)}"
-    >
-      ${timeAgo(value)}
-    </td>`;
+  function timeWords(verb, value) {
+    const words = agoWords(value);
+    return words
+      ? html`<span title=${formatDateValue(value)}>${verb} ${words}</span>`
+      : null;
   }
 
   /**
@@ -289,7 +315,13 @@ export function createIssueRowRenderer(options) {
     queueMicrotask(() => {
       is_rendering = false;
     });
-    const display = getDisplay();
+    const sort_column = getSortColumn();
+    const words = wordsOf(it);
+    /**
+     * @param {string} name
+     * @param {boolean} is_shown - Whether it is there before the row is used.
+     */
+    const cell = (name, is_shown) => `cell-${name} ${is_shown ? 'says' : ''}`;
     return html`<tr
       role="row"
       class="${row_class} ${getSelectedId() === it.id ? 'selected' : ''}"
@@ -297,44 +329,23 @@ export function createIssueRowRenderer(options) {
       tabindex="-1"
       @click=${onRowClick(it.id)}
     >
-      <td role="gridcell" class="cell-id mono">${issueId(it.id)}</td>
-      <td role="gridcell" class="cell-type">
-        ${typeSelect(it.issue_type, onSelect(it.id, 'issue_type'))}
-      </td>
-      <td role="gridcell" class="cell-title">${titleCell(it)}</td>
       <td role="gridcell" class="cell-status">
         ${statusSelect(it.status, onSelect(it.id, 'status'))}
       </td>
-      <td role="gridcell" class="cell-assignee">${assigneeCell(it)}</td>
-      <td role="gridcell" class="cell-priority">
+      <td role="gridcell" class="cell-title">${titleCell(it)}</td>
+      <td role="gridcell" class="cell-id">${issueId(it.id)}</td>
+      <td role="gridcell" class=${cell('priority', it.priority === 0)}>
         ${prioritySelect(it.priority, onSelect(it.id, 'priority'))}
       </td>
-      <td role="gridcell" class="cell-deps">${depsCell(it)}</td>
-      ${display.created ? timeCell('Created', it.created_at) : null}
-      ${display.updated ? timeCell('Updated', it.updated_at) : null}
+      <td role="gridcell" class=${cell('type', sort_column === 'type')}>
+        ${typeSelect(it.issue_type, onSelect(it.id, 'issue_type'))}
+      </td>
+      <td role="gridcell" class=${cell('words', words.length > 0)}>
+        <span>${quietWords(words)}</span>
+      </td>
+      <td role="gridcell" class=${cell('assignee', Boolean(it.assignee))}>
+        ${assigneeCell(it)}
+      </td>
     </tr>`;
   };
-}
-
-/**
- * The columns a row fills, in the order it fills them.
- *
- * @param {DisplayOptions} display
- */
-export function rowColumns(display) {
-  return [
-    { column: /** @type {const} */ ('id'), label: 'ID' },
-    { column: /** @type {const} */ ('type'), label: 'Type' },
-    { column: /** @type {const} */ ('title'), label: 'Title' },
-    { column: /** @type {const} */ ('status'), label: 'Status' },
-    { column: /** @type {const} */ ('assignee'), label: 'Assignee' },
-    { column: /** @type {const} */ ('priority'), label: 'Priority' },
-    { column: /** @type {const} */ ('deps'), label: 'Links' },
-    ...(display.created
-      ? [{ column: /** @type {const} */ ('created'), label: 'Created' }]
-      : []),
-    ...(display.updated
-      ? [{ column: /** @type {const} */ ('updated'), label: 'Updated' }]
-      : [])
-  ];
 }

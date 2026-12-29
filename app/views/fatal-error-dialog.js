@@ -1,4 +1,5 @@
 import { closeDialog, openDialog } from '../utils/dialog.js';
+import { freshFroggorPicture } from '../utils/froggor.js';
 
 /**
  * Create and manage a fatal error dialog that surfaces stderr output from
@@ -14,11 +15,12 @@ export function createFatalErrorDialog(mount_element) {
   dialog.setAttribute('aria-labelledby', 'fatal-error-title');
   dialog.innerHTML = `
     <div class="fatal-error">
+      <img class="froggor" alt="" />
       <h2 class="fatal-error__title" id="fatal-error-title"></h2>
       <p class="fatal-error__message" id="fatal-error-message"></p>
       <pre class="fatal-error__detail" id="fatal-error-detail" tabindex="0"></pre>
       <div class="fatal-error__actions">
-        <button type="button" class="btn" id="fatal-error-close">Dismiss</button>
+        <button type="button" class="btn" id="fatal-error-close">Close</button>
         <button type="button" class="btn primary" id="fatal-error-reload">Reload</button>
       </div>
     </div>`;
@@ -56,6 +58,9 @@ export function createFatalErrorDialog(mount_element) {
       }
     }
 
+    dialog
+      .querySelector('img')
+      ?.setAttribute('src', freshFroggorPicture('worried'));
     openDialog(dialog);
   };
 
