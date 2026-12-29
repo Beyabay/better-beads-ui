@@ -200,3 +200,33 @@ test('ping answers while a list is loading', async () => {
   release();
   await loading;
 });
+
+test('every push names the filter it belongs to', async () => {
+  const items = (/** @type {string[]} */ ...ids) => ({
+    ok: /** @type {const} */ (true),
+    items: ids.map((id) => ({ id, updated_at: 1, closed_at: null }))
+  });
+  fetchList
+    .mockResolvedValueOnce(items('X-1'))
+    .mockResolvedValueOnce(items('X-2'))
+    .mockResolvedValueOnce({
+      ok: false,
+      error: { code: 'bd_error', message: 'disk full' }
+    });
+  const params = { closed: true, parent: 'X-9' };
+  await tab.request('subscribe-list', { id: 'l', type: 'all-issues', params });
+  reportChange();
+  await vi.waitFor(() => expect(tab.pushes('l')).toHaveLength(3));
+  reportChange();
+  await vi.waitFor(() => expect(tab.pushes('l')).toHaveLength(4));
+
+  const pushed = tab.pushes('l').map(({ type, key }) => [type, key]);
+
+  const key = 'all-issues?closed=true&parent=X-9';
+  expect(pushed).toEqual([
+    ['snapshot', key],
+    ['upsert', key],
+    ['delete', key],
+    ['list-error', key]
+  ]);
+});
