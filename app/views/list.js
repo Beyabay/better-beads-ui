@@ -15,6 +15,7 @@ import { applyFilters } from '../utils/issue-filters.js';
 import { ISSUE_TYPES, typeLabel } from '../utils/issue-type.js';
 import { issueHashFor } from '../utils/issue-url.js';
 import { debug } from '../utils/logging.js';
+import { listenForRowKeys } from '../utils/row-keys.js';
 import {
   filterableStatuses,
   isDoneStatus,
@@ -28,14 +29,6 @@ const SORT_STORAGE_KEY = 'beads-ui.list-sort';
 
 /** Rows drawn at first, and added each time the end of the list is reached. */
 const PAGE_SIZE = 200;
-
-/** Keys that move between rows, and by how much. */
-const ROW_KEYS = new Map([
-  ['ArrowDown', 1],
-  ['j', 1],
-  ['ArrowUp', -1],
-  ['k', -1]
-]);
 
 /**
  * Read the remembered column sort. Anything unreadable means no sort.
@@ -427,50 +420,9 @@ export function createListView(
 
   doRender();
 
-  /**
-   * Move the keyboard focus by rows. From a control inside a cell it goes to
-   * the same control of the other row.
-   *
-   * @param {HTMLElement} from
-   * @param {number} step
-   */
-  function moveFocus(from, step) {
-    const rows = Array.from(
-      /** @type {NodeListOf<HTMLTableRowElement>} */ (
-        mount_element.querySelectorAll('#list-root tbody tr')
-      )
-    );
-    const row = /** @type {HTMLTableRowElement | null} */ (
-      from.closest('#list-root tbody tr')
-    );
-    const next =
-      rows[row ? rows.indexOf(row) + step : step > 0 ? 0 : rows.length - 1];
-    if (!next) {
-      return;
-    }
-    const cell = from.closest('td');
-    const control = cell
-      ? /** @type {HTMLElement | null} */ (
-          next.cells[cell.cellIndex]?.querySelector('a, button, select')
-        )
-      : null;
-    (control || next).focus();
-  }
-
-  mount_element.addEventListener('keydown', (ev) => {
-    const target = /** @type {HTMLElement} */ (ev.target);
-    const step = ROW_KEYS.get(ev.key);
-    if (target.closest('input, select, textarea, thead, .filters')) {
-      return;
-    }
-    if (step && !ev.ctrlKey && !ev.metaKey && !ev.altKey) {
-      ev.preventDefault();
-      moveFocus(target, step);
-    } else if (ev.key === 'Enter' && target.matches('tr[data-issue-id]')) {
-      ev.preventDefault();
-      navigateFn(hrefFor(target.dataset.issueId || ''));
-    }
-  });
+  listenForRowKeys(mount_element, '#list-root tbody tr', (id) =>
+    navigateFn(hrefFor(id))
+  );
 
   const unsubscribe_store = store.subscribe(() => doRender());
   const unsubscribe_lists = issue_stores?.subscribeFor(

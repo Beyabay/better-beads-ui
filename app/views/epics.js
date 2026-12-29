@@ -18,6 +18,7 @@ import { bead, icon } from '../utils/icons.js';
 import { applyFilters } from '../utils/issue-filters.js';
 import { issueId } from '../utils/issue-id.js';
 import { issueHashFor } from '../utils/issue-url.js';
+import { listenForRowKeys } from '../utils/row-keys.js';
 import { isDoneStatus } from '../utils/status.js';
 import { emptyState, skeletonRows } from './empty-state.js';
 import { NO_FILTERS, filterBar } from './filters.js';
@@ -330,6 +331,12 @@ export function createEpicsView(
       )
     );
   }
+
+  listenForRowKeys(
+    mount_element,
+    '.epic-header, .epic-children tbody tr',
+    goto_issue
+  );
 
   issue_stores?.subscribe((/** @type {string} */ client_id) => {
     if (client_id === 'tab:epics') {
