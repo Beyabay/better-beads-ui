@@ -317,8 +317,26 @@ export function createDetailView(
   }
 
   function cancelEdit() {
+    const field = typed.draft?.field;
     typed.draft = null;
     doRender();
+    if (field) {
+      focusEditButton(field);
+    }
+  }
+
+  /**
+   * The focus falls to the page when its field goes away, and there the keys of
+   * the panel do not work.
+   *
+   * @param {TextField | 'title' | 'assignee'} field
+   */
+  function focusEditButton(field) {
+    if (document.activeElement === document.body) {
+      /** @type {HTMLElement | null} */ (
+        mount_element.querySelector(`[data-edit="${field}"]`)
+      )?.focus();
+    }
   }
 
   async function saveEdit() {
@@ -357,6 +375,9 @@ export function createDetailView(
       edited.draft = null;
     }
     doRender();
+    if (is_saved && edited === typed) {
+      focusEditButton(field);
+    }
   }
 
   /**
@@ -450,6 +471,7 @@ export function createDetailView(
           class="icon-button"
           title="Edit"
           aria-label="Edit ${title.toLowerCase()}"
+          data-edit=${field}
           @click=${edit}
         >
           ${icon('edit')}
@@ -483,7 +505,7 @@ export function createDetailView(
           html`<button
             type="button"
             class="btn btn--quiet"
-            data-add=${field}
+            data-edit=${field}
             @click=${() => startEdit(field, '')}
           >
             ${icon('plus')}${title}
@@ -523,6 +545,7 @@ export function createDetailView(
           class="icon-button"
           title="Rename"
           aria-label="Edit title"
+          data-edit="title"
           @click=${edit}
         >
           ${icon('edit')}
@@ -730,6 +753,7 @@ export function createDetailView(
     return html`<button
       type="button"
       class="editable ${assignee ? '' : 'muted'}"
+      data-edit="assignee"
       @click=${() => startEdit('assignee', issue.assignee || '')}
     >
       ${avatar(assignee, true)}
