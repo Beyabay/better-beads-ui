@@ -118,35 +118,6 @@ describe('watchDb', () => {
     handle.close();
   });
 
-  test('rebind attaches to new db path', () => {
-    const calls = [];
-    const handle = watchDb('/repo', () => calls.push(null), {
-      debounce_ms: 50,
-      explicit_db: '/repo/.beads/ui.db'
-    });
-    expect(watchers.length).toBe(1);
-    const first = watchers[0];
-
-    // Rebind to a different DB path
-    handle.rebind({ explicit_db: '/other/.beads/alt.db' });
-
-    // A new watcher is created
-    expect(watchers.length).toBe(2);
-    const second = watchers[1];
-
-    // Old watcher should ignore new file name
-    first.cb('change', 'ui.db');
-    vi.advanceTimersByTime(60);
-    expect(calls.length).toBe(0);
-
-    // New watcher reacts
-    second.cb('change', 'alt.db');
-    vi.advanceTimersByTime(60);
-    expect(calls.length).toBe(1);
-
-    handle.close();
-  });
-
   test('reports a change made during the cooldown after it ends', () => {
     const onChange = vi.fn();
     const handle = watchDb('/repo', onChange, {
@@ -388,21 +359,5 @@ describe('watchDb with embedded Dolt', () => {
     vi.advanceTimersByTime(5000);
 
     expect(onChange).not.toHaveBeenCalled();
-  });
-
-  /**
-   * After switching workspaces, writes to the old one are of no interest.
-   */
-  test('stops checking the previous workspace after rebind', () => {
-    fake_files.set(path.normalize('/other/.beads/ui.db'), '');
-    const onChange = vi.fn();
-    const handle = watchDb(root_dir, onChange);
-
-    handle.rebind({ explicit_db: '/other/.beads/ui.db' });
-    fake_files.set(manifest_path, 'root-2');
-    vi.advanceTimersByTime(5000);
-
-    expect(onChange).not.toHaveBeenCalled();
-    handle.close();
   });
 });

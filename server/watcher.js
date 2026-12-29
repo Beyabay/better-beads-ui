@@ -31,7 +31,7 @@ const NOISE = /^dolt-server\.|\.lock$/;
  * @param {string} root_dir - Project root directory (starting point for resolution).
  * @param {() => void} onChange - Called when changes are detected.
  * @param {{ debounce_ms?: number, cooldown_ms?: number, explicit_db?: string }} [options]
- * @returns {{ close: () => void, rebind: (opts?: { root_dir?: string, explicit_db?: string }) => void, path: string }}
+ * @returns {{ close: () => void }}
  */
 export function watchDb(root_dir, onChange, options = {}) {
   const debounce_ms = options.debounce_ms ?? 250;
@@ -43,8 +43,6 @@ export function watchDb(root_dir, onChange, options = {}) {
   let watched = null;
   let stopWatching = () => {};
   let cooldown_until = 0;
-  let current_root = root_dir;
-  let current_explicit = options.explicit_db;
 
   const report = () => {
     onChange();
@@ -127,7 +125,7 @@ export function watchDb(root_dir, onChange, options = {}) {
    * @returns {boolean} Whether this is another database than before.
    */
   const lookup = () => {
-    const target = findTarget(current_root, current_explicit);
+    const target = findTarget(root_dir, options.explicit_db);
     if (
       target?.db_path === watched?.db_path &&
       target?.manifest_path === watched?.manifest_path
@@ -136,7 +134,7 @@ export function watchDb(root_dir, onChange, options = {}) {
     }
     unwatch();
     if (!target) {
-      log('the database of %s is gone', current_root);
+      log('the database of %s is gone', root_dir);
       return false;
     }
     try {
@@ -167,9 +165,6 @@ export function watchDb(root_dir, onChange, options = {}) {
   lookup_timer.unref();
 
   return {
-    get path() {
-      return watched?.db_path ?? '';
-    },
     /**
      * Stop watching and drop a change that was not reported yet.
      */
@@ -177,18 +172,6 @@ export function watchDb(root_dir, onChange, options = {}) {
       clearTimeout(timer);
       clearInterval(lookup_timer);
       unwatch();
-    },
-    /**
-     * Re-resolve and reattach watcher when root_dir or explicit_db changes.
-     *
-     * @param {{ root_dir?: string, explicit_db?: string }} [opts]
-     */
-    rebind(opts = {}) {
-      current_root = opts.root_dir ?? root_dir;
-      current_explicit = opts.explicit_db ?? options.explicit_db;
-      if (lookup()) {
-        cooldown_until = 0;
-      }
     }
   };
 }
