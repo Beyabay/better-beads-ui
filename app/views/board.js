@@ -1,91 +1,167 @@
 /**
- * @import { Status } from '../protocol.js'
+ * @import { AppState } from '../state.js'
  */
 import { html, render } from 'lit-html';
+import { live } from 'lit-html/directives/live.js';
 import { repeat } from 'lit-html/directives/repeat.js';
+import { readCatalog } from '../data/catalog.js';
 import { createListSelectors } from '../data/list-selectors.js';
 import { cmpClosedDesc, cmpPriorityThenCreated } from '../data/sort.js';
-import { createIssueIdRenderer } from '../utils/issue-id-renderer.js';
-import { filterByLabel, normalizeLabelFilter } from '../utils/label-filter.js';
+import { isLoading } from '../data/subscription-issue-stores.js';
+import { createStore, normalizeClosedFilter } from '../state.js';
+import {
+  avatar,
+  dueChip,
+  labelChip,
+  priorityBadge,
+  statusBead,
+  typeBadge
+} from '../utils/badges.js';
+import { icon } from '../utils/icons.js';
+import { applyFilters } from '../utils/issue-filters.js';
+import { issueId } from '../utils/issue-id.js';
 import { debug } from '../utils/logging.js';
-import { createPriorityBadge } from '../utils/priority-badge.js';
 import { openCustomStatuses, statusLabel } from '../utils/status.js';
 import { showToast } from '../utils/toast.js';
-import { createTypeBadge } from '../utils/type-badge.js';
 import {
-  createLeaseBadge,
-  createPhaseBadge,
   hasLiveLease,
+  leaseBadge,
+  phaseBadge,
   workgraphMeta
 } from '../utils/workgraph-badge.js';
+import { skeletonRows } from './empty-state.js';
+import { filterBar } from './filters.js';
 
 /**
  * @typedef {{
  *   id: string,
  *   title?: string,
- *   status?: Status,
+ *   status?: string,
  *   priority?: number,
  *   issue_type?: string,
+ *   assignee?: string,
+ *   parent?: string,
+ *   due_at?: string,
  *   created_at?: number,
  *   updated_at?: number,
  *   closed_at?: number,
  *   labels?: string[],
+ *   blocked_by?: string[],
  *   metadata?: Record<string, unknown> | null
  * }} IssueLite
  */
 
 /**
- * Map column IDs to their corresponding status values.
+ * A column of the board. `status` is what an issue becomes when it is moved
+ * there. The Blocked lane also holds issues blocked by a dependency, whose own
+ * status is `open`: setting `blocked` is the only move that lands in it.
  *
- * The Blocked lane is the union of dependency-blocked issues and issues whose
- * stored status is `blocked`. A drop must produce membership in the lane it
- * lands on, and setting `open` only lands in Blocked when the issue happens to
- * be dependency-blocked — so `blocked-col` sets the stored status `blocked`.
- *
- * @type {Record<string, 'open'|'in_progress'|'blocked'|'closed'>}
+ * @typedef {{ id: string, title: string, status: string, sources: string[], empty: string }} Lane
  */
-const COLUMN_STATUS_MAP = {
-  'blocked-col': 'blocked',
-  'ready-col': 'open',
-  'in-progress-col': 'in_progress',
-  'closed-col': 'closed'
+
+const CARD_PAGE_SIZE = 60;
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+/** @type {Lane} */
+const BLOCKED_LANE = {
+  id: 'blocked-col',
+  title: 'Blocked',
+  status: 'blocked',
+  sources: ['tab:board:blocked', 'tab:board:status-blocked'],
+  empty: 'Nothing is stuck'
 };
 
+/** @type {Lane} */
+const READY_LANE = {
+  id: 'ready-col',
+  title: 'Ready',
+  status: 'open',
+  sources: ['tab:board:ready'],
+  empty: 'Nothing is ready to start'
+};
+
+/** @type {Lane} */
+const PROGRESS_LANE = {
+  id: 'in-progress-col',
+  title: 'In progress',
+  status: 'in_progress',
+  sources: ['tab:board:in-progress'],
+  empty: 'Nobody is working on anything'
+};
+
+/** @type {Lane} */
+const CLOSED_LANE = {
+  id: 'closed-col',
+  title: 'Closed',
+  status: 'closed',
+  sources: ['tab:board:closed'],
+  empty: 'Nothing was closed in this time'
+};
+
+/** @type {readonly { value: string, label: string }[]} */
+const CLOSED_OPTIONS = [
+  { value: 'today', label: 'Today' },
+  { value: '3', label: 'Last 3 days' },
+  { value: '7', label: 'Last 7 days' },
+  { value: '30', label: 'Last 30 days' }
+];
+
 const BOARD_CLIENT_IDS = [
-  'tab:board:ready',
-  'tab:board:blocked',
-  'tab:board:status-blocked',
-  'tab:board:in-progress',
+  ...BLOCKED_LANE.sources,
+  ...READY_LANE.sources,
+  ...PROGRESS_LANE.sources,
+  ...CLOSED_LANE.sources,
   'tab:board:custom',
-  'tab:board:closed'
+  'catalog'
 ];
 
 /**
- * DOM id of the Board column for a custom status.
+ * The lanes from left to right. Every open custom status (bd's
+ * `status.custom`) gets a lane of its own; a custom `done` one joins Closed.
  *
- * @param {string} status
+ * @returns {Lane[]}
  */
-function customColumnId(status) {
-  return `status-col-${status}`;
+function boardLanes() {
+  return [
+    BLOCKED_LANE,
+    READY_LANE,
+    PROGRESS_LANE,
+    ...openCustomStatuses().map((status) => ({
+      id: `status-col-${status}`,
+      title: statusLabel(status),
+      status,
+      sources: ['tab:board:custom'],
+      empty: 'Nothing here'
+    })),
+    CLOSED_LANE
+  ];
 }
 
 /**
- * Create the Board view with Blocked, Ready, In progress, one column per open
- * custom status (bd's `status.custom`, any category but `done`), and Closed.
- * Custom statuses are workflow states the workspace defined for itself, so
- * each gets a lane of its own; a `done` one is finished and joins Closed.
- * Push-only: derives items from per-subscription stores.
+ * The earliest closing time a filter lets through.
  *
- * Sorting rules:
- * - Ready/Blocked/In progress/custom: priority asc, then created_at asc.
- * - Closed: closed_at desc.
+ * @param {string} filter
+ * @param {Date} now
+ */
+function closedSince(filter, now) {
+  if (filter === 'today') {
+    return new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+  }
+  return now.getTime() - Number(filter) * DAY_MS;
+}
+
+/**
+ * Create the Board view. Every lane is computed from the issue stores, so the
+ * board follows each push from the server.
+ *
+ * Open lanes sort by priority, then by age. Closed sorts newest first.
  *
  * @param {HTMLElement} mount_element
  * @param {unknown} _data - Unused (legacy param retained for call-compat)
  * @param {(id: string) => void} gotoIssue - Navigate to issue detail.
- * @param {{ getState: () => any, setState: (patch: any) => void, subscribe?: (fn: (s:any)=>void)=>()=>void }} [store]
- * @param {{ selectors: { getIds: (client_id: string) => string[], count?: (client_id: string) => number } }} [subscriptions]
- * @param {{ snapshotFor?: (client_id: string) => any[], subscribe?: (fn: (client_id?: string) => void) => () => void, subscribeFor?: (client_ids: string | string[], fn: (client_id: string) => void) => () => void }} [issueStores]
+ * @param {ReturnType<typeof createStore>} [app_store]
+ * @param {any} [issue_stores]
  * @param {(type: string, payload: unknown) => Promise<unknown>} [transport] - Transport function for sending updates
  * @returns {{ load: () => Promise<void>, clear: () => void }}
  */
@@ -93,202 +169,264 @@ export function createBoardView(
   mount_element,
   _data,
   gotoIssue,
-  store,
-  subscriptions = undefined,
-  issueStores = undefined,
+  app_store,
+  issue_stores = undefined,
   transport = undefined
 ) {
   const log = debug('views:board');
-  /** @type {IssueLite[]} */
-  let list_ready = [];
-  /** @type {IssueLite[]} */
-  let list_blocked = [];
-  /** @type {IssueLite[]} */
-  let list_in_progress = [];
-  /** @type {IssueLite[]} */
-  let list_closed = [];
-  /** @type {IssueLite[]} */
-  let list_closed_raw = [];
-  /** @type {Map<string, IssueLite[]>} */
-  let lists_custom = new Map();
-  // Centralized selection helpers
-  const selectors = issueStores ? createListSelectors(issueStores) : null;
+  const store = app_store || createStore();
+  const selectors = issue_stores ? createListSelectors(issue_stores) : null;
+  /** @type {Map<string, number>} */
+  const card_limits = new Map();
+  /** @type {Map<string, IssueLite>} */
+  let shown_by_id = new Map();
 
   /**
-   * Closed column filter mode.
-   * 'today' → items with closed_at since local day start
-   * '3' → last 3 days; '7' → last 7 days
+   * The issues of every lane, before the filters.
    *
-   * @type {'today'|'3'|'7'}
+   * @param {Lane[]} lanes
+   * @returns {Map<string, IssueLite[]>}
    */
-  let closed_filter_mode = 'today';
-  /**
-   * Label every column is narrowed to; empty for any label.
-   *
-   * @type {string}
-   */
-  let label_filter = '';
-  if (store) {
-    try {
-      const s = store.getState();
-      const cf =
-        s && s.board ? String(s.board.closed_filter || 'today') : 'today';
-      if (cf === 'today' || cf === '3' || cf === '7') {
-        closed_filter_mode = /** @type {any} */ (cf);
+  function issuesByLane(lanes) {
+    /** @type {Map<string, IssueLite[]>} */
+    const by_lane = new Map();
+    const custom_statuses = new Set(openCustomStatuses());
+    const in_progress = new Set(
+      selectors
+        ?.selectBoardColumn('tab:board:in-progress', 'in_progress')
+        .map((it) => it.id)
+    );
+    for (const lane of lanes) {
+      /** @type {IssueLite[]} */
+      let items =
+        selectors && !lane.sources.some((id) => isLoading(issue_stores, id))
+          ? selectors.selectBoardColumnUnion(lane.sources, 'ready')
+          : [];
+      if (custom_statuses.has(lane.status)) {
+        items = items.filter((it) => it.status === lane.status);
+      } else if (lane === READY_LANE) {
+        // bd's `ready` includes custom statuses of its `active` category.
+        items = items.filter(
+          (it) =>
+            !in_progress.has(it.id) &&
+            !custom_statuses.has(String(it.status || ''))
+        );
+      } else if (lane === CLOSED_LANE) {
+        const since = closedSince(
+          store.getState().board.closed_filter,
+          new Date()
+        );
+        items = items.filter((it) => (it.closed_at ?? -1) >= since);
       }
-      label_filter = normalizeLabelFilter(s?.filters?.label);
-    } catch {
-      // ignore store init errors
+      by_lane.set(
+        lane.id,
+        items.sort(
+          lane === CLOSED_LANE ? cmpClosedDesc : cmpPriorityThenCreated
+        )
+      );
     }
+    return by_lane;
   }
 
   function template() {
+    const lanes = boardLanes();
+    const catalog = readCatalog(issue_stores);
+    const { filters } = store.getState();
+    const by_lane = issuesByLane(lanes);
+    shown_by_id = new Map();
+    let count = 0;
+    for (const [lane_id, issues] of by_lane) {
+      const shown = applyFilters(
+        issues,
+        filters,
+        (id) => catalog.get(id)?.parent
+      );
+      by_lane.set(lane_id, shown);
+      count += shown.length;
+      for (const it of shown) {
+        shown_by_id.set(it.id, it);
+      }
+    }
     return html`
-      <div class="panel__body board-root">
-        ${columnTemplate('Blocked', 'blocked-col', list_blocked)}
-        ${columnTemplate('Ready', 'ready-col', list_ready)}
-        ${columnTemplate('In Progress', 'in-progress-col', list_in_progress)}
-        ${openCustomStatuses().map((status) =>
-          columnTemplate(
-            statusLabel(status),
-            customColumnId(status),
-            lists_custom.get(status) || [],
-            status
-          )
+      <div class="panel__header">
+        ${filterBar({ store, issue_stores, count })}
+      </div>
+      <div class="lane-tabs" role="group" aria-label="Go to a column">
+        ${lanes.map(
+          (lane) =>
+            html`<button
+              type="button"
+              class="lane-tab"
+              data-lane=${lane.id}
+              @click=${() => scrollToLane(lane.id)}
+            >
+              ${lane.title}
+              <span class="lane-tab__count"
+                >${by_lane.get(lane.id)?.length ?? 0}</span
+              >
+            </button>`
         )}
-        ${columnTemplate('Closed', 'closed-col', list_closed)}
+      </div>
+      <div class="panel__body board-root" @scroll=${markCurrentLane}>
+        ${repeat(
+          lanes,
+          (lane) => lane.id,
+          (lane) => laneTemplate(lane, by_lane.get(lane.id) || [], lanes)
+        )}
       </div>
     `;
   }
 
   /**
-   * @param {string} title
-   * @param {string} id
+   * @param {Lane} lane
    * @param {IssueLite[]} items
-   * @param {string} [status] - The custom status a drop on this column sets.
+   * @param {Lane[]} lanes
    */
-  function columnTemplate(title, id, items, status = '') {
-    const item_count = Array.isArray(items) ? items.length : 0;
-    const count_label = item_count === 1 ? '1 issue' : `${item_count} issues`;
+  function laneTemplate(lane, items, lanes) {
+    const limit = card_limits.get(lane.id) || CARD_PAGE_SIZE;
+    const count_label =
+      items.length === 1 ? '1 issue' : `${items.length} issues`;
+    const is_loading = lane.sources.some((id) => isLoading(issue_stores, id));
     return html`
-      <section class="board-column" id=${id} data-status=${status}>
-        <header
-          class="board-column__header"
-          id=${id + '-header'}
-          role="heading"
-          aria-level="2"
-        >
-          <div class="board-column__title">
-            <span class="board-column__title-text">${title}</span>
-            <span class="badge board-column__count" aria-label=${count_label}>
-              ${item_count}
-            </span>
-          </div>
-          ${id === 'closed-col'
-            ? html`<label class="board-closed-filter">
-                <span class="visually-hidden">Filter closed issues</span>
-                <select
-                  id="closed-filter"
-                  aria-label="Filter closed issues"
-                  @change=${onClosedFilterChange}
-                >
-                  <option
-                    value="today"
-                    ?selected=${closed_filter_mode === 'today'}
-                  >
-                    Today
-                  </option>
-                  <option value="3" ?selected=${closed_filter_mode === '3'}>
-                    Last 3 days
-                  </option>
-                  <option value="7" ?selected=${closed_filter_mode === '7'}>
-                    Last 7 days
-                  </option>
-                </select>
-              </label>`
-            : ''}
+      <section class="board-column" id=${lane.id} data-status=${lane.status}>
+        <header class="board-column__header">
+          <h2 class="board-column__title" id="${lane.id}-header">
+            ${statusBead(lane.status)}
+            <span class="board-column__title-text">${lane.title}</span>
+            <span class="board-column__count" aria-label=${count_label}
+              >${items.length}</span
+            >
+          </h2>
+          ${lane === CLOSED_LANE ? closedFilterTemplate() : null}
         </header>
-        <div
-          class="board-column__body"
-          role="list"
-          aria-labelledby=${id + '-header'}
-        >
-          ${repeat(
-            items,
-            (it) => it.id,
-            (it, index) => cardTemplate(it, title, index === 0)
-          )}
+        <div class="board-column__body">
+          <div
+            class="board-column__cards"
+            role="list"
+            aria-labelledby="${lane.id}-header"
+          >
+            ${repeat(
+              items.slice(0, limit),
+              (it) => it.id,
+              (it, index) => cardTemplate(it, lane, index === 0, lanes)
+            )}
+          </div>
+          ${items.length > limit
+            ? html`<button
+                type="button"
+                class="btn show-more"
+                @click=${() => {
+                  card_limits.set(lane.id, limit + CARD_PAGE_SIZE);
+                  doRender();
+                }}
+              >
+                Show ${Math.min(CARD_PAGE_SIZE, items.length - limit)} more
+              </button>`
+            : null}
+          ${items.length > 0
+            ? null
+            : is_loading
+              ? skeletonRows(3)
+              : html`<p class="board-column__empty">${lane.empty}</p>`}
         </div>
       </section>
     `;
   }
 
+  function closedFilterTemplate() {
+    const current = store.getState().board.closed_filter;
+    return html`<span class="select-pill select-pill--quiet">
+      <select
+        id="closed-filter"
+        aria-label="Filter closed issues"
+        @change=${onClosedFilterChange}
+      >
+        ${CLOSED_OPTIONS.map(
+          (o) =>
+            html`<option
+              value=${o.value}
+              .selected=${live(o.value === current)}
+            >
+              ${o.label}
+            </option>`
+        )}
+      </select>
+      ${icon('chevron_down')}
+    </span>`;
+  }
+
   /**
    * @param {IssueLite} it
-   * @param {string} column_title
+   * @param {Lane} lane
    * @param {boolean} is_first
+   * @param {Lane[]} lanes
    */
-  function cardTemplate(it, column_title, is_first) {
+  function cardTemplate(it, lane, is_first, lanes) {
     const title = it.title || '(no title)';
+    const { display } = store.getState();
+    const waits_for = lane === BLOCKED_LANE ? it.blocked_by || [] : [];
     return html`
-      <article
+      <div
         class="board-card"
         data-issue-id=${it.id}
         role="listitem"
         tabindex=${is_first ? '0' : '-1'}
-        aria-label=${`Issue ${title} - Column ${column_title}`}
+        aria-label="Issue ${title} - Column ${lane.title}"
         draggable="true"
-        @click=${(/** @type {MouseEvent} */ ev) => onCardClick(ev, it.id)}
+        @click=${() => onCardClick(it.id)}
         @dragstart=${(/** @type {DragEvent} */ ev) => onDragStart(ev, it.id)}
         @dragend=${onDragEnd}
       >
-        <div class="board-card__title text-truncate">${title}</div>
-        <div class="board-card__meta">
-          ${createTypeBadge(it.issue_type)} ${createPriorityBadge(it.priority)}
-          ${createPhaseBadge(it)} ${createLeaseBadge(it)}
-          ${createIssueIdRenderer(it.id, { class_name: 'mono' })}
+        <div class="board-card__top">
+          ${typeBadge(it.issue_type)} ${issueId(it.id)}
+          <span
+            class="board-card__move"
+            title="Move to another column"
+            @click=${(/** @type {Event} */ ev) => ev.stopPropagation()}
+          >
+            ${icon('move')}
+            <select
+              aria-label="Move ${it.id} to another column"
+              @change=${(/** @type {Event} */ ev) => onMoveSelect(ev, it.id)}
+            >
+              ${lanes.map(
+                (o) =>
+                  html`<option value=${o.status} .selected=${live(o === lane)}>
+                    ${o.title}
+                  </option>`
+              )}
+            </select>
+          </span>
         </div>
-      </article>
+        <div class="board-card__title">${title}</div>
+        ${waits_for.length > 0
+          ? html`<div class="board-card__blocked">
+              Waits for ${waits_for.join(', ')}
+            </div>`
+          : null}
+        <div class="board-card__meta">
+          ${priorityBadge(it.priority)} ${phaseBadge(it)} ${leaseBadge(it)}
+          ${display.due ? dueChip(it) : null}
+          ${display.labels ? (it.labels || []).map(labelChip) : null}
+          ${avatar(it.assignee)}
+        </div>
+      </div>
     `;
-  }
-
-  /**
-   * Find an issue across the four board lists by id.
-   *
-   * @param {string} id
-   * @returns {IssueLite | null}
-   */
-  function findIssueById(id) {
-    const lists = [list_ready, list_blocked, list_in_progress, list_closed_raw];
-    for (const list of lists) {
-      for (const it of list) {
-        if (it.id === id) {
-          return it;
-        }
-      }
-    }
-    return null;
   }
 
   /** @type {string|null} */
   let dragging_id = null;
 
   /**
-   * Handle card click, ignoring clicks during drag operations.
-   *
-   * @param {MouseEvent} ev
    * @param {string} id
    */
-  function onCardClick(ev, id) {
-    // Only navigate if this wasn't a drag operation
+  function onCardClick(id) {
     if (!dragging_id) {
       gotoIssue(id);
     }
   }
 
   /**
-   * Handle drag start: store issue id in dataTransfer and add dragging class.
-   *
    * @param {DragEvent} ev
    * @param {string} id
    */
@@ -300,20 +438,19 @@ export function createBoardView(
     }
     const target = /** @type {HTMLElement} */ (ev.target);
     target.classList.add('board-card--dragging');
+    mount_element.classList.add('is-dragging');
     log('dragstart %s', id);
   }
 
   /**
-   * Handle drag end: remove dragging class.
-   *
    * @param {DragEvent} ev
    */
   function onDragEnd(ev) {
     const target = /** @type {HTMLElement} */ (ev.target);
     target.classList.remove('board-card--dragging');
-    // Clear any highlighted drop target
-    clearDropTarget();
-    // Clear dragging_id after a short delay to allow click event to check it
+    mount_element.classList.remove('is-dragging');
+    setDropTarget(null);
+    // The click that ends a drag comes after this event.
     setTimeout(() => {
       dragging_id = null;
     }, 0);
@@ -321,45 +458,83 @@ export function createBoardView(
   }
 
   /**
-   * Clear the currently highlighted drop target column.
+   * @param {Event} ev
+   * @param {string} id
    */
-  function clearDropTarget() {
-    /** @type {HTMLElement[]} */
-    const all_cols = Array.from(
-      mount_element.querySelectorAll('.board-column--drag-over')
-    );
-    for (const c of all_cols) {
-      c.classList.remove('board-column--drag-over');
-    }
+  function onMoveSelect(ev, id) {
+    const select = /** @type {HTMLSelectElement} */ (ev.currentTarget);
+    void moveIssue(id, select.value);
   }
 
   /**
-   * Update issue status via WebSocket transport.
+   * Set the status that puts an issue in another lane.
    *
-   * @param {string} issue_id
+   * @param {string} id
    * @param {string} new_status - A lane's status, or a custom status.
    */
-  async function updateIssueStatus(issue_id, new_status) {
+  async function moveIssue(id, new_status) {
+    // An issue under a live agent lease is being worked on right now: a
+    // status write would move it out from under the lease holder.
+    const issue = shown_by_id.get(id);
+    if (issue && hasLiveLease(issue)) {
+      const holder = workgraphMeta(issue).lease_holder;
+      log('move %s blocked: live lease held by %s', id, holder);
+      showToast(`Held by agent ${holder} — status change blocked`, 'error');
+      doRender();
+      return;
+    }
     if (!transport) {
       log('no transport available, status update skipped');
       showToast('Cannot update status: not connected', 'error');
       return;
     }
     try {
-      log('update-status %s → %s', issue_id, new_status);
-      await transport('update-status', { id: issue_id, status: new_status });
+      log('update-status %s → %s', id, new_status);
+      await transport('update-status', { id, status: new_status });
       showToast('Status updated', 'success', 1500);
     } catch (err) {
       log('update-status failed: %o', err);
       showToast('Failed to update status', 'error');
+      doRender();
+    }
+  }
+
+  /**
+   * @param {string} lane_id
+   */
+  function scrollToLane(lane_id) {
+    document
+      .getElementById(lane_id)
+      ?.scrollIntoView({ inline: 'start', block: 'nearest' });
+  }
+
+  /**
+   * On a phone one lane fills the screen: mark the tab of the one in view.
+   */
+  function markCurrentLane() {
+    const root = mount_element.querySelector('.board-root');
+    if (!root) {
+      return;
+    }
+    const middle = root.scrollLeft + root.clientWidth / 2;
+    for (const tab of Array.from(mount_element.querySelectorAll('.lane-tab'))) {
+      const lane = document.getElementById(
+        /** @type {HTMLElement} */ (tab).dataset.lane || ''
+      );
+      const left = lane ? lane.offsetLeft : 0;
+      const is_current =
+        Boolean(lane) &&
+        left <= middle &&
+        middle < left + /** @type {HTMLElement} */ (lane).offsetWidth;
+      tab.toggleAttribute('data-current', is_current);
     }
   }
 
   function doRender() {
     render(template(), mount_element);
+    markCurrentLane();
   }
 
-  // Delegate keyboard handling from mount_element
   mount_element.addEventListener('keydown', (ev) => {
     const target = ev.target;
     if (!target || !(target instanceof HTMLElement)) {
@@ -379,7 +554,7 @@ export function createBoardView(
     if (!card) {
       return;
     }
-    const key = String(ev.key || '');
+    const key = { j: 'ArrowDown', k: 'ArrowUp' }[ev.key] || ev.key;
     if (key === 'Enter' || key === ' ') {
       ev.preventDefault();
       const id = card.getAttribute('data-issue-id');
@@ -458,85 +633,49 @@ export function createBoardView(
     }
   });
 
-  // Track the currently highlighted column to avoid flicker
-  /** @type {HTMLElement|null} */
-  let current_drop_target = null;
+  /** @type {Element | null} */
+  let drop_target = null;
 
-  // Delegate drag and drop handling for columns
+  /**
+   * @param {Element | null} column
+   */
+  function setDropTarget(column) {
+    if (column !== drop_target) {
+      drop_target?.classList.remove('board-column--drag-over');
+      column?.classList.add('board-column--drag-over');
+      drop_target = column;
+    }
+  }
+
   mount_element.addEventListener('dragover', (ev) => {
     ev.preventDefault();
     if (ev.dataTransfer) {
       ev.dataTransfer.dropEffect = 'move';
     }
-    // Find the column being dragged over
     const target = /** @type {HTMLElement} */ (ev.target);
-    const col = /** @type {HTMLElement|null} */ (
-      target.closest('.board-column')
-    );
-
-    // Only update if we've entered a different column
-    if (col && col !== current_drop_target) {
-      // Remove highlight from previous column
-      if (current_drop_target) {
-        current_drop_target.classList.remove('board-column--drag-over');
-      }
-      // Highlight the new column
-      col.classList.add('board-column--drag-over');
-      current_drop_target = col;
-    }
+    setDropTarget(target.closest('.board-column') || drop_target);
   });
 
   mount_element.addEventListener('dragleave', (ev) => {
     const related = /** @type {HTMLElement|null} */ (ev.relatedTarget);
-    // Only clear if we're leaving the mount element entirely
     if (!related || !mount_element.contains(related)) {
-      if (current_drop_target) {
-        current_drop_target.classList.remove('board-column--drag-over');
-        current_drop_target = null;
-      }
+      setDropTarget(null);
     }
   });
 
   mount_element.addEventListener('drop', (ev) => {
     ev.preventDefault();
-    // Clear the drop target highlight
-    if (current_drop_target) {
-      current_drop_target.classList.remove('board-column--drag-over');
-      current_drop_target = null;
-    }
-
+    setDropTarget(null);
     const target = /** @type {HTMLElement} */ (ev.target);
-    const col = target.closest('.board-column');
-    if (!col) {
-      return;
-    }
-
-    const col_id = col.id;
-    const new_status =
-      COLUMN_STATUS_MAP[col_id] || col.getAttribute('data-status') || '';
-    if (!new_status) {
-      log('drop on unknown column: %s', col_id);
-      return;
-    }
-
+    const new_status = target
+      .closest('.board-column')
+      ?.getAttribute('data-status');
     const issue_id = ev.dataTransfer?.getData('text/plain');
-    if (!issue_id) {
-      log('drop without issue id');
+    if (!new_status || !issue_id) {
+      log('drop outside a column or without an issue');
       return;
     }
-
-    // An issue under a live agent lease is being worked on right now — a
-    // status write would move it out from under the lease holder.
-    const dropped = findIssueById(issue_id);
-    if (dropped && hasLiveLease(dropped)) {
-      const holder = workgraphMeta(dropped).lease_holder;
-      log('drop %s blocked: live lease held by %s', issue_id, holder);
-      showToast(`Held by agent ${holder} — status change blocked`, 'error');
-      return;
-    }
-
-    log('drop %s on %s → %s', issue_id, col_id, new_status);
-    void updateIssueStatus(issue_id, new_status);
+    void moveIssue(issue_id, new_status);
   });
 
   /**
@@ -544,277 +683,41 @@ export function createBoardView(
    * @param {HTMLElement} to
    */
   function moveFocus(from, to) {
-    try {
-      from.tabIndex = -1;
-      to.tabIndex = 0;
-      to.focus();
-    } catch {
-      // ignore focus errors
-    }
-  }
-
-  // Sort helpers centralized in app/data/sort.js
-
-  /**
-   * Recompute closed list from raw using the current filter and sort.
-   */
-  function applyClosedFilter() {
-    log('applyClosedFilter %s', closed_filter_mode);
-    /** @type {IssueLite[]} */
-    let items = Array.isArray(list_closed_raw) ? [...list_closed_raw] : [];
-    const now = new Date();
-    let since_ts = 0;
-    if (closed_filter_mode === 'today') {
-      const start = new Date(
-        now.getFullYear(),
-        now.getMonth(),
-        now.getDate(),
-        0,
-        0,
-        0,
-        0
-      );
-      since_ts = start.getTime();
-    } else if (closed_filter_mode === '3') {
-      since_ts = now.getTime() - 3 * 24 * 60 * 60 * 1000;
-    } else if (closed_filter_mode === '7') {
-      since_ts = now.getTime() - 7 * 24 * 60 * 60 * 1000;
-    }
-    items = items.filter((it) => {
-      const s = Number.isFinite(it.closed_at)
-        ? /** @type {number} */ (it.closed_at)
-        : NaN;
-      if (!Number.isFinite(s)) {
-        return false;
-      }
-      return s >= since_ts;
-    });
-    items.sort(cmpClosedDesc);
-    list_closed = items;
+    from.tabIndex = -1;
+    to.tabIndex = 0;
+    to.focus();
   }
 
   /**
    * @param {Event} ev
    */
   function onClosedFilterChange(ev) {
-    try {
-      const el = /** @type {HTMLSelectElement} */ (ev.target);
-      const v = String(el.value || 'today');
-      closed_filter_mode = v === '3' || v === '7' ? v : 'today';
-      log('closed filter %s', closed_filter_mode);
-      if (store) {
-        try {
-          store.setState({ board: { closed_filter: closed_filter_mode } });
-        } catch {
-          // ignore store errors
-        }
-      }
-      applyClosedFilter();
-      doRender();
-    } catch {
-      // ignore
-    }
+    const { value } = /** @type {HTMLSelectElement} */ (ev.target);
+    store.setState({ board: { closed_filter: normalizeClosedFilter(value) } });
   }
 
-  /**
-   * Compose lists from subscriptions + issues store and render.
-   */
-  function refreshFromStores() {
-    try {
-      if (selectors) {
-        const in_progress = selectors.selectBoardColumn(
-          'tab:board:in-progress',
-          'in_progress'
-        );
-        // Blocked is the union of dependency-blocked issues (`bd blocked`)
-        // and issues whose stored status is `blocked`; the two are disjoint
-        // queries but may overlap, so the selector dedupes by id.
-        const blocked = selectors.selectBoardColumnUnion(
-          ['tab:board:blocked', 'tab:board:status-blocked'],
-          'blocked'
-        );
-        const ready_raw = selectors.selectBoardColumn(
-          'tab:board:ready',
-          'ready'
-        );
-        const closed = selectors.selectBoardColumn(
-          'tab:board:closed',
-          'closed'
-        );
-
-        // One column per open custom status, split from one subscription.
-        const custom_names = openCustomStatuses();
-        /** @type {Map<string, IssueLite[]>} */
-        const custom = new Map(custom_names.map((name) => [name, []]));
-        for (const it of selectors.selectBoardColumn(
-          'tab:board:custom',
-          'in_progress'
-        )) {
-          custom.get(String(it.status || ''))?.push(it);
-        }
-        for (const items of custom.values()) {
-          items.sort(cmpPriorityThenCreated);
-        }
-
-        // Ready excludes items that are in progress or in a custom column
-        // (bd's `ready` includes custom statuses of its `active` category).
-        /** @type {Set<string>} */
-        const in_prog_ids = new Set(in_progress.map((i) => i.id));
-        const ready = ready_raw.filter(
-          (i) => !in_prog_ids.has(i.id) && !custom.has(String(i.status || ''))
-        );
-
-        list_ready = filterByLabel(ready, label_filter);
-        list_blocked = filterByLabel(blocked, label_filter);
-        list_in_progress = filterByLabel(in_progress, label_filter);
-        lists_custom = new Map(
-          [...custom].map(([name, items]) => [
-            name,
-            filterByLabel(items, label_filter)
-          ])
-        );
-        list_closed_raw = filterByLabel(closed, label_filter);
-      }
-      applyClosedFilter();
-      doRender();
-    } catch {
-      list_ready = [];
-      list_blocked = [];
-      list_in_progress = [];
-      lists_custom = new Map();
-      list_closed = [];
+  /** @type {AppState | null} */
+  let rendered_state = null;
+  store.subscribe((s) => {
+    // Opening an issue changes the state, and nothing on the board.
+    const is_same =
+      rendered_state !== null &&
+      JSON.stringify({ ...s, selected_id: null }) ===
+        JSON.stringify({ ...rendered_state, selected_id: null });
+    rendered_state = s;
+    if (!is_same) {
       doRender();
     }
-  }
-
-  // Custom statuses arrived or changed: re-render with their columns.
-  if (store && typeof store.subscribe === 'function') {
-    let custom_statuses = store.getState()?.custom_statuses;
-    store.subscribe((s) => {
-      if (s && s.custom_statuses !== custom_statuses) {
-        custom_statuses = s.custom_statuses;
-        refreshFromStores();
-      }
-    });
-  }
-
-  // Live updates: recompose on issue store envelopes
-  if (selectors) {
-    selectors.subscribe(() => {
-      try {
-        refreshFromStores();
-      } catch {
-        // ignore
-      }
-    }, BOARD_CLIENT_IDS);
-  }
-
-  // Recompose when the label filter changes; the columns' data stays as is
-  if (store && typeof store.subscribe === 'function') {
-    store.subscribe((s) => {
-      const next = normalizeLabelFilter(s?.filters?.label);
-      if (next !== label_filter) {
-        label_filter = next;
-        log('label filter %s', label_filter || '(any)');
-        refreshFromStores();
-      }
-    });
-  }
+  });
+  selectors?.subscribe(() => doRender(), BOARD_CLIENT_IDS);
 
   return {
     async load() {
-      // Compose lists from subscriptions + issues store
       log('load');
-      refreshFromStores();
-      // If nothing is present yet (e.g., immediately after switching back
-      // to the Board and before list-delta arrives), fetch via data layer as
-      // a fallback so the board is not empty on initial display.
-      try {
-        const has_subs = Boolean(subscriptions && subscriptions.selectors);
-        /**
-         * @param {string} id
-         */
-        const cnt = (id) => {
-          if (!has_subs || !subscriptions) {
-            return 0;
-          }
-          const sel = subscriptions.selectors;
-          if (typeof sel.count === 'function') {
-            return Number(sel.count(id) || 0);
-          }
-          try {
-            const arr = sel.getIds(id);
-            return Array.isArray(arr) ? arr.length : 0;
-          } catch {
-            return 0;
-          }
-        };
-        const total_items =
-          cnt('tab:board:ready') +
-          cnt('tab:board:blocked') +
-          cnt('tab:board:status-blocked') +
-          cnt('tab:board:in-progress') +
-          cnt('tab:board:closed');
-        const data = /** @type {any} */ (_data);
-        const can_fetch =
-          data &&
-          typeof data.getReady === 'function' &&
-          typeof data.getBlocked === 'function' &&
-          typeof data.getInProgress === 'function' &&
-          typeof data.getClosed === 'function';
-        if (total_items === 0 && can_fetch) {
-          log('fallback fetch');
-          /** @type {[IssueLite[], IssueLite[], IssueLite[], IssueLite[]]} */
-          const [ready_raw, blocked_raw, in_prog_raw, closed_raw] =
-            await Promise.all([
-              data.getReady().catch(() => []),
-              data.getBlocked().catch(() => []),
-              data.getInProgress().catch(() => []),
-              data.getClosed().catch(() => [])
-            ]);
-          // Normalize and map unknowns to IssueLite shape
-          /** @type {IssueLite[]} */
-          let ready = Array.isArray(ready_raw) ? ready_raw.map((it) => it) : [];
-          /** @type {IssueLite[]} */
-          const blocked = Array.isArray(blocked_raw)
-            ? blocked_raw.map((it) => it)
-            : [];
-          /** @type {IssueLite[]} */
-          const in_prog = Array.isArray(in_prog_raw)
-            ? in_prog_raw.map((it) => it)
-            : [];
-          /** @type {IssueLite[]} */
-          const closed = Array.isArray(closed_raw)
-            ? closed_raw.map((it) => it)
-            : [];
-
-          // Remove items from Ready that are already In Progress
-          /** @type {Set<string>} */
-          const in_progress_ids = new Set(in_prog.map((i) => i.id));
-          ready = ready.filter((i) => !in_progress_ids.has(i.id));
-
-          // Sort as per column rules
-          ready.sort(cmpPriorityThenCreated);
-          blocked.sort(cmpPriorityThenCreated);
-          in_prog.sort(cmpPriorityThenCreated);
-          list_ready = filterByLabel(ready, label_filter);
-          list_blocked = filterByLabel(blocked, label_filter);
-          list_in_progress = filterByLabel(in_prog, label_filter);
-          list_closed_raw = filterByLabel(closed, label_filter);
-          applyClosedFilter();
-          doRender();
-        }
-      } catch {
-        // ignore fallback errors
-      }
+      doRender();
     },
     clear() {
       mount_element.replaceChildren();
-      list_ready = [];
-      list_blocked = [];
-      list_in_progress = [];
-      lists_custom = new Map();
-      list_closed = [];
     }
   };
 }

@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'vitest';
 import { createSubscriptionIssueStore } from '../data/subscription-issue-store.js';
+import { createStore } from '../state.js';
 import { createBoardView } from './board.js';
 
 function createTestIssueStores() {
@@ -63,45 +64,12 @@ describe('views/board persisted closed filter via store', () => {
       issues
     });
 
-    /** @type {{ state: any, subs: ((s:any)=>void)[], getState: () => any, setState: (patch:any)=>void, subscribe: (fn:(s:any)=>void)=>()=>void }} */
-    const store = {
-      state: {
-        selected_id: null,
-        view: 'board',
-        filters: { status: 'all', search: '', type: '' },
-        board: { closed_filter: '7' }
-      },
-      subs: [],
-      getState() {
-        return this.state;
-      },
-      setState(patch) {
-        this.state = {
-          ...this.state,
-          ...(patch || {}),
-          filters: { ...this.state.filters, ...(patch.filters || {}) },
-          board: { ...this.state.board, ...(patch.board || {}) }
-        };
-        for (const fn of this.subs) {
-          fn(this.state);
-        }
-      },
-      subscribe(fn) {
-        this.subs.push(fn);
-        return () => {
-          this.subs = this.subs.filter((f) => f !== fn);
-        };
-      }
-    };
+    const store = createStore({
+      view: 'board',
+      board: { closed_filter: '7' }
+    });
 
-    const view = createBoardView(
-      mount,
-      null,
-      () => {},
-      store,
-      undefined,
-      issueStores
-    );
+    const view = createBoardView(mount, null, () => {}, store, issueStores);
     await view.load();
 
     // With persisted '7' days, B and C visible (A is 8 days old)

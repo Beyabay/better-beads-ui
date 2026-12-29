@@ -11,7 +11,7 @@ function createTestIssueStores() {
    * @param {string} id
    * @returns {any}
    */
-  function getStore(id) {
+  function storeOf(id) {
     let s = stores.get(id);
     if (!s) {
       s = createSubscriptionIssueStore(id);
@@ -29,10 +29,14 @@ function createTestIssueStores() {
     return s;
   }
   return {
-    getStore,
+    storeOf,
+    /** @param {string} id */
+    getStore(id) {
+      return stores.get(id) || null;
+    },
     /** @param {string} id */
     snapshotFor(id) {
-      return getStore(id).snapshot().slice();
+      return stores.get(id)?.snapshot().slice() || [];
     },
     /** @param {() => void} fn */
     subscribe(fn) {
@@ -52,21 +56,14 @@ describe('views/board keyboard navigation', () => {
       { id: 'P-2', title: 'p2', updated_at: '2025-10-23T09:00:00.000Z' }
     ];
     const issueStores = createTestIssueStores();
-    issueStores.getStore('tab:board:in-progress').applyPush({
+    issueStores.storeOf('tab:board:in-progress').applyPush({
       type: 'snapshot',
       id: 'tab:board:in-progress',
       revision: 1,
       issues
     });
 
-    const view = createBoardView(
-      mount,
-      null,
-      () => {},
-      undefined,
-      undefined,
-      issueStores
-    );
+    const view = createBoardView(mount, null, () => {}, undefined, issueStores);
     await view.load();
 
     const first = /** @type {HTMLElement} */ (
@@ -99,13 +96,13 @@ describe('views/board keyboard navigation', () => {
       { id: 'P-2', title: 'p2', updated_at: '2025-10-23T09:00:00.000Z' }
     ];
     const issueStores = createTestIssueStores();
-    issueStores.getStore('tab:board:blocked').applyPush({
+    issueStores.storeOf('tab:board:blocked').applyPush({
       type: 'snapshot',
       id: 'tab:board:blocked',
       revision: 1,
       issues: issues.filter((i) => i.id.startsWith('B-'))
     });
-    issueStores.getStore('tab:board:in-progress').applyPush({
+    issueStores.storeOf('tab:board:in-progress').applyPush({
       type: 'snapshot',
       id: 'tab:board:in-progress',
       revision: 1,
@@ -120,7 +117,6 @@ describe('views/board keyboard navigation', () => {
       (id) => {
         opened.push(id);
       },
-      undefined,
       undefined,
       issueStores
     );

@@ -68,7 +68,6 @@ async function mountBoard(snapshots) {
     null,
     () => {},
     undefined,
-    undefined,
     issue_stores,
     async (type, payload) => {
       calls.push([type, payload]);
@@ -112,7 +111,7 @@ describe('views/board custom status columns', () => {
     expect(titles).toEqual([
       'Blocked',
       'Ready',
-      'In Progress',
+      'In progress',
       'Awaiting owner',
       'Paused',
       'Closed'

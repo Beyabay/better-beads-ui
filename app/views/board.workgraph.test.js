@@ -121,7 +121,6 @@ async function setupBoard(metadata) {
     null,
     () => {},
     undefined,
-    undefined,
     issueStores,
     async (type, payload) => {
       calls.push([type, payload]);
