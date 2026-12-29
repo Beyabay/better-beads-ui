@@ -1,3 +1,4 @@
+import net from 'node:net';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -8,6 +9,8 @@ import { fileURLToPath } from 'node:url';
  * - `root_dir` represents the directory where the process was invoked
  * (i.e., the current working directory) so DB resolution follows the
  * caller's context rather than the install location.
+ * - `url` can be opened in a browser: a server bound to every address is
+ * reached on localhost.
  *
  * @returns {{ host: string, port: number, app_dir: string, root_dir: string, url: string }}
  */
@@ -31,6 +34,19 @@ export function getConfig() {
     port: port_value,
     app_dir: path.resolve(package_root, 'app'),
     root_dir,
-    url: `http://${host_value}:${port_value}`
+    url: `http://${urlHost(host_value)}:${port_value}`
   };
+}
+
+/**
+ * @param {string} host
+ */
+function urlHost(host) {
+  if (host === '0.0.0.0') {
+    return '127.0.0.1';
+  }
+  if (host === '::') {
+    return '[::1]';
+  }
+  return net.isIPv6(host) ? `[${host}]` : host;
 }

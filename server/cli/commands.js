@@ -6,6 +6,7 @@ import {
   isProcessRunning,
   printServerUrl,
   readPidFile,
+  readServerAddress,
   removePidFile,
   startDaemon,
   terminateProcess
@@ -48,6 +49,7 @@ export async function handleStart(options) {
   const existing_pid = readPidFile();
   if (existing_pid && isProcessRunning(existing_pid)) {
     // Server is already running - register this workspace dynamically
+    useAddressOfServer(existing_pid);
     const { url } = getConfig();
     const registered = await registerCurrentWorkspace(url, cwd);
     if (registered) {
@@ -151,6 +153,24 @@ export async function handleStart(options) {
 }
 
 /**
+ * Make getConfig() describe the running server, which may listen on another
+ * port than the default one.
+ *
+ * @param {number} pid
+ */
+function useAddressOfServer(pid) {
+  const address = readServerAddress();
+  const port = address?.port ?? detectListeningPort(pid);
+  if (address) {
+    process.env.HOST = address.host;
+  }
+  if (port) {
+    process.env.PORT = String(port);
+  }
+  return { host: address?.host, port: port ?? undefined };
+}
+
+/**
  * @param {number} ms
  * @returns {Promise<void>}
  */
@@ -234,21 +254,21 @@ export async function handleStop() {
  * Accepts the same options as `handleStart` and passes them through,
  * so restart only opens a browser when `open` is explicitly true.
  *
- * When the user does not pass explicit `--port`, the restart detects the
- * port the running daemon is listening on and reuses it.
+ * The new server keeps the host and port of the running one unless the user
+ * passes others.
  *
  * @param {{ open?: boolean, host?: string, port?: number }} [options]
  * @returns {Promise<number>}
  */
 export async function handleRestart(options) {
   // Capture state from the running server before stopping it.
-  let detected_port = null;
+  /** @type {{ host?: string, port?: number }} */
+  let address = {};
   /** @type {Array<{ path: string, database: string }>} */
   let saved_workspaces = [];
   const existing_pid = readPidFile();
   if (existing_pid && isProcessRunning(existing_pid)) {
-    detected_port = detectListeningPort(existing_pid);
-
+    address = useAddressOfServer(existing_pid);
     const { url } = getConfig();
     saved_workspaces = await fetchWorkspacesFromServer(url);
   }
@@ -259,13 +279,11 @@ export async function handleRestart(options) {
     return 1;
   }
 
-  // Reuse detected port unless the user explicitly passed one.
-  const merged_options = { ...options };
-  if (!merged_options.port && detected_port) {
-    merged_options.port = detected_port;
-  }
-
-  const start_code = await handleStart(merged_options);
+  const start_code = await handleStart({
+    ...options,
+    host: options?.host ?? address.host,
+    port: options?.port ?? address.port
+  });
   if (start_code !== 0) {
     return 1;
   }

@@ -63,6 +63,42 @@ export function getLogFilePath() {
 }
 
 /**
+ * @returns {string}
+ */
+function getAddressFilePath() {
+  return path.join(getRuntimeDir(), 'server.json');
+}
+
+/**
+ * Remember where the server listens, for the commands that follow.
+ *
+ * @param {{ host: string, port: number }} address
+ */
+export function writeServerAddress({ host, port }) {
+  try {
+    fs.writeFileSync(getAddressFilePath(), JSON.stringify({ host, port }));
+  } catch {
+    // Best effort, like the PID file.
+  }
+}
+
+/**
+ * @returns {{ host: string, port: number } | null}
+ */
+export function readServerAddress() {
+  try {
+    const { host, port } = JSON.parse(
+      fs.readFileSync(getAddressFilePath(), 'utf8')
+    );
+    return typeof host === 'string' && typeof port === 'number'
+      ? { host, port }
+      : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
  * Read PID from the PID file if present.
  *
  * @returns {number | null}
@@ -94,11 +130,8 @@ export function writePidFile(pid) {
 }
 
 export function removePidFile() {
-  const pid_file = getPidFilePath();
-  try {
-    fs.unlinkSync(pid_file);
-  } catch {
-    // ignore
+  for (const file of [getPidFilePath(), getAddressFilePath()]) {
+    fs.rmSync(file, { force: true });
   }
 }
 
@@ -139,7 +172,7 @@ export function getServerEntryPath() {
 
 /**
  * Spawn the server as a detached daemon, redirecting stdio to the log file.
- * Writes the PID file upon success.
+ * Writes the PID file and the address of the server upon success.
  *
  * @param {{ is_debug?: boolean, host?: string, port?: number }} [options]
  * @returns {{ pid: number } | null} Returns child PID on success; null on failure.
@@ -189,6 +222,11 @@ export function startDaemon(options = {}) {
         console.debug('starting  ', child_pid);
       }
       writePidFile(child_pid);
+      const { host, port } = getConfig();
+      writeServerAddress({
+        host: options.host ?? host,
+        port: options.port ?? port
+      });
       return { pid: child_pid };
     }
     return null;
