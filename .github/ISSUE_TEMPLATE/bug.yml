@@ -1,0 +1,39 @@
+name: Bug
+description: Something does not work as it should.
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happens
+      description: What you see, and what you expected to see.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to see it
+      placeholder: |
+        1. Open the board
+        2. ...
+    validations:
+      required: true
+  - type: input
+    id: bd
+    attributes:
+      label: Version of bd
+      description: The output of `bd --version`.
+    validations:
+      required: true
+  - type: input
+    id: ui
+    attributes:
+      label: Version of Better Beads UI
+      description: The output of `bdui --version`.
+  - type: input
+    id: os
+    attributes:
+      label: Operating system and browser
+      placeholder: Windows 11, Edge
+    validations:
+      required: true
