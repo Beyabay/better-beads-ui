@@ -1,5 +1,15 @@
+import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
-import { afterEach, describe, expect, test, vi } from 'vitest';
+import {
+  afterAll,
+  afterEach,
+  beforeAll,
+  describe,
+  expect,
+  test,
+  vi
+} from 'vitest';
 import { handleRestart, handleStart, handleStop } from './commands.js';
 import * as daemon from './daemon.js';
 import * as open from './open.js';
@@ -34,6 +44,19 @@ vi.mock('../config.js', () => ({
     return { host, port, url: `http://${host}:${port}` };
   }
 }));
+
+/** @type {string} */
+let runtime_dir;
+
+beforeAll(() => {
+  runtime_dir = fs.mkdtempSync(path.join(os.tmpdir(), 'bdui-unit-'));
+  process.env.BDUI_RUNTIME_DIR = runtime_dir;
+});
+
+afterAll(() => {
+  delete process.env.BDUI_RUNTIME_DIR;
+  fs.rmSync(runtime_dir, { recursive: true, force: true });
+});
 
 afterEach(() => {
   delete process.env.PORT;
@@ -102,6 +125,30 @@ describe('handleStart (unit)', () => {
         path: process.cwd(),
         database: path.join(process.cwd(), '.beads')
       }
+    );
+  });
+
+  test('uses the address the running server was started with', async () => {
+    const register_workspace_with_server =
+      /** @type {import('vitest').Mock} */ (open.registerWorkspaceWithServer);
+    register_workspace_with_server.mockReset();
+    vi.spyOn(daemon, 'readPidFile').mockReturnValue(12345);
+    vi.spyOn(daemon, 'isProcessRunning').mockReturnValue(true);
+    vi.spyOn(daemon, 'readServerAddress').mockReturnValue({
+      host: '192.168.1.5',
+      port: 3001
+    });
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+
+    await handleStart({ open: false });
+
+    expect(register_workspace_with_server).toHaveBeenCalledWith(
+      'http://192.168.1.5:3001',
+      expect.anything()
+    );
+    expect(log).toHaveBeenLastCalledWith(
+      expect.stringContaining('listening on'),
+      'http://192.168.1.5:3001'
     );
   });
 
@@ -228,6 +275,34 @@ describe('handleRestart (unit)', () => {
     expect(code).toBe(0);
     expect(start_daemon).toHaveBeenCalledWith(
       expect.objectContaining({ port: 4000 })
+    );
+  });
+
+  test('keeps the address and workspaces of the running server', async () => {
+    const fetch_workspaces = /** @type {import('vitest').Mock} */ (
+      open.fetchWorkspacesFromServer
+    );
+    fetch_workspaces.mockClear();
+    vi.spyOn(daemon, 'readPidFile')
+      .mockReturnValueOnce(3333)
+      .mockReturnValueOnce(3333)
+      .mockReturnValueOnce(null);
+    vi.spyOn(daemon, 'readServerAddress').mockReturnValue({
+      host: '192.168.1.5',
+      port: 3001
+    });
+    vi.spyOn(daemon, 'isProcessRunning').mockReturnValue(true);
+    vi.spyOn(daemon, 'terminateProcess').mockResolvedValue(true);
+    vi.spyOn(daemon, 'printServerUrl').mockImplementation(() => {});
+    const start_daemon = vi
+      .spyOn(daemon, 'startDaemon')
+      .mockReturnValue({ pid: 5555 });
+
+    await handleRestart();
+
+    expect(fetch_workspaces).toHaveBeenCalledWith('http://192.168.1.5:3001');
+    expect(start_daemon).toHaveBeenCalledWith(
+      expect.objectContaining({ host: '192.168.1.5', port: 3001 })
     );
   });
 
