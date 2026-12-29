@@ -29,6 +29,7 @@ const EDIT_REFRESH_MS = 500;
  *
  * @typedef {{
  *   args: string[],
+ *   input?: string,
  *   timeout_ms?: number,
  *   id?: IssueId,
  *   reply?: (output: { stdout: string, stderr: string }, workspace: Workspace) => HandlerResult | Promise<HandlerResult>
@@ -77,8 +78,8 @@ export const WRITES = new Map(
     [
       'edit-text',
       ({ id, field, value }) => {
-        const name = oneOf(field, Object.keys(TEXT_FLAGS), 'field');
-        return update(id, TEXT_FLAGS[name], text(value, 'value'));
+        const name = oneOf(field, Object.keys(TEXT_FIELDS), 'field');
+        return TEXT_FIELDS[name](issueId(id), text(value, 'value'));
       }
     ],
     ['label-add', (payload) => changeLabel('add', payload)],
@@ -91,13 +92,15 @@ export const WRITES = new Map(
   ])
 );
 
-/** @type {Record<string, string>} */
-const TEXT_FLAGS = {
-  title: '--title',
-  description: '--description',
-  acceptance: '--acceptance-criteria',
-  notes: '--notes',
-  design: '--design'
+/** @type {Record<string, (id: IssueId, value: string) => Write | Promise<Write>>} */
+const TEXT_FIELDS = {
+  title: (id, value) => update(id, '--title', value),
+  acceptance: (id, value) => update(id, '--acceptance-criteria', value),
+  description: (id, value) =>
+    updateFromInput(id, '--description', '--body-file', value),
+  design: (id, value) =>
+    updateFromInput(id, '--design', '--design-file', value),
+  notes: (id, value) => update(id, '--notes', value)
 };
 
 /**
@@ -111,8 +114,9 @@ const TEXT_FLAGS = {
  */
 export async function runWrite(validate, payload, workspace) {
   const options = { cwd: workspace.root_dir };
-  const { args, timeout_ms, id, reply } = await validate(payload, options);
-  const output = await runBd(args, { ...options, timeout_ms });
+  const write = await validate(payload, options);
+  const { args, input, timeout_ms, id, reply } = write;
+  const output = await runBd(args, { ...options, input, timeout_ms });
   if (output.code !== 0) {
     return bdFailure(output.stderr);
   }
@@ -129,6 +133,22 @@ export async function runWrite(validate, payload, workspace) {
 function update(id, flag, value) {
   const issue_id = issueId(id);
   return { id: issue_id, args: ['update', issue_id, flag, value] };
+}
+
+/**
+ * Set a text that `bd` can read from its input. It would take a `-` for that
+ * input anyway, and a command line has no room for a long text.
+ *
+ * @param {IssueId} id
+ * @param {string} flag
+ * @param {string} file_flag - Refuses an empty text.
+ * @param {string} value
+ * @returns {Write}
+ */
+function updateFromInput(id, flag, file_flag, value) {
+  return value.trim() === ''
+    ? update(id, flag, value)
+    : { ...update(id, file_flag, '-'), input: value };
 }
 
 /**
@@ -201,11 +221,9 @@ function createIssue(payload) {
     );
     args.push(`--labels=${fields.join(',')}`);
   }
-  for (const name of ['description', 'assignee']) {
-    const value = text(payload[name] ?? '', name);
-    if (value) {
-      args.push(`--${name}=${value}`);
-    }
+  const assignee = text(payload.assignee ?? '', 'assignee');
+  if (assignee) {
+    args.push(`--assignee=${assignee}`);
   }
   if (parent) {
     args.push(`--parent=${issueId(parent, 'parent')}`);
@@ -213,8 +231,14 @@ function createIssue(payload) {
   if (due) {
     args.push(`--due=${dueValue(due)}`);
   }
+  const description = text(payload.description ?? '', 'description');
+  const has_description = description.trim() !== '';
+  if (has_description) {
+    args.push('--body-file=-');
+  }
   return {
     args,
+    input: has_description ? description : undefined,
     reply: ({ stdout }) => ({
       ok: true,
       value: { created: true, id: createdId(stdout) }
