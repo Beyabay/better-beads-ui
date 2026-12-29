@@ -59,7 +59,7 @@ describe('ws labels handlers', () => {
     );
 
     const call = rb.mock.calls[0][0];
-    expect(call.slice(0, 3)).toEqual(['label', 'add', 'UI-1']);
+    expect(call.slice(0, 4)).toEqual(['label', 'add', 'UI-1', '--']);
     const obj = JSON.parse(ws.sent[ws.sent.length - 1]);
     expect(obj.ok).toBe(true);
     expect(obj.payload && obj.payload.id).toBe('UI-1');
@@ -87,7 +87,7 @@ describe('ws labels handlers', () => {
     );
 
     const call = rb.mock.calls[rb.mock.calls.length - 1][0];
-    expect(call.slice(0, 3)).toEqual(['label', 'remove', 'UI-1']);
+    expect(call.slice(0, 4)).toEqual(['label', 'remove', 'UI-1', '--']);
     const obj = JSON.parse(ws.sent[ws.sent.length - 1]);
     expect(obj.ok).toBe(true);
     expect(obj.payload && obj.payload.id).toBe('UI-1');

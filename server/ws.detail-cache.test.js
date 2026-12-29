@@ -357,7 +357,7 @@ describe('comments cache', () => {
 
     expect(mockedGitUserName).toHaveBeenCalledWith({ cwd: root_dir });
     expect(mockedRunBd).toHaveBeenCalledWith(
-      ['comments', 'add', issue_id, 'hello', '--author', 'Alice'],
+      ['--actor', 'Alice', 'comments', 'add', issue_id, '--', 'hello'],
       { cwd: root_dir }
     );
     expect(mockedRunBdJson).toHaveBeenLastCalledWith(

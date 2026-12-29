@@ -257,7 +257,7 @@ describe('ws mutation handlers', () => {
 
       expect(mRun.mock.calls[0][0]).toEqual([
         'create',
-        'Typed issue',
+        '--title=Typed issue',
         '-t',
         type
       ]);

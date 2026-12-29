@@ -154,9 +154,8 @@ describe('add-comment handler', () => {
     expect(reply.ok).toBe(true);
     expect(reply.payload).toEqual(updatedComments);
 
-    // Verify bd was called with correct args including --author
     expect(rb).toHaveBeenCalledWith(
-      ['comments', 'add', 'UI-1', 'New comment', '--author', 'Test User'],
+      ['--actor', 'Test User', 'comments', 'add', 'UI-1', '--', 'New comment'],
       expect.objectContaining({})
     );
   });
@@ -189,9 +188,8 @@ describe('add-comment handler', () => {
     const reply = JSON.parse(ws.sent[0]);
     expect(reply.ok).toBe(true);
 
-    // Verify bd was called without --author
     expect(rb).toHaveBeenCalledWith(
-      ['comments', 'add', 'UI-1', 'Anonymous comment'],
+      ['comments', 'add', 'UI-1', '--', 'Anonymous comment'],
       expect.objectContaining({})
     );
   });
