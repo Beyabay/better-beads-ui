@@ -8,3 +8,7 @@ app/main.bundle.js.map
 # Dolt database files (added by bd init)
 .dolt/
 *.db
+
+# Local settings, which may hold tokens
+.env
+.env.*
