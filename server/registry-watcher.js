@@ -201,6 +201,11 @@ export function watchRegistry(onChange, options = {}) {
       registry_dir,
       { persistent: true },
       (event_type, filename) => {
+        // Windows repeats this event without end once the folder is deleted.
+        if (event_type === 'rename' && !fs.existsSync(registry_dir)) {
+          watcher?.close();
+          return;
+        }
         if (filename && String(filename) !== registry_file) {
           return;
         }
@@ -210,6 +215,10 @@ export function watchRegistry(onChange, options = {}) {
         }
       }
     );
+    watcher.on('error', (err) => {
+      log('lost the registry watcher: %o', err);
+      watcher?.close();
+    });
   } catch (err) {
     log('unable to watch registry directory: %o', err);
     return { close: () => {} };
