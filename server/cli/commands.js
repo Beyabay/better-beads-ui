@@ -3,8 +3,10 @@ import { resolveWorkspaceDatabase } from '../db.js';
 import {
   detectListeningPort,
   findAvailablePort,
+  getLogFilePath,
   isProcessRunning,
   printServerUrl,
+  readLog,
   readPidFile,
   readServerAddress,
   removePidFile,
@@ -100,6 +102,7 @@ export async function handleStart(options) {
     process.env.PORT = String(effective_port);
   }
   const { url } = getConfig();
+  const old_log = readLog();
 
   const started = startDaemon({
     is_debug: options?.is_debug,
@@ -121,6 +124,9 @@ export async function handleStart(options) {
         console.log('beads ui   listening on %s', url);
         return 0;
       }
+      const reason = readLog().slice(old_log.length).trim();
+      console.error(reason || 'The server stopped without a message.');
+      console.error('Log file: %s', getLogFilePath());
       return 1;
     }
 

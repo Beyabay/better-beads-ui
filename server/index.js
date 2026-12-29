@@ -71,9 +71,11 @@ server.listen(config.port, config.host, () => {
   printServerUrl();
 });
 
-server.on('error', (err) => {
-  log('server error %o', err);
+// The WebSocket server passes on the errors of the HTTP server.
+wss.on('error', (err) => {
+  console.error('The server could not start: %s', err.message);
   process.exitCode = 1;
+  stop();
 });
 
 // A second signal ends the process at once.
