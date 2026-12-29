@@ -1256,55 +1256,65 @@ tr:hover .row-title__edit,
 
 /* ---------- Empty and loading ---------- */
 
+.froggor {
+  display: block;
+}
+
+.froggor img {
+  display: block;
+  image-rendering: pixelated;
+  transform-origin: bottom;
+  animation: breathe 5s infinite ease-in-out;
+}
+
+.froggor__awake {
+  display: none !important;
+}
+
 .empty-state {
   display: grid;
   justify-items: center;
-  max-width: 400px;
-  padding: 64px 20px;
+  max-width: 420px;
+  padding: 72px 20px;
   margin: 0 auto;
   text-align: center;
 }
 
-.empty-state__thread {
-  width: 120px;
-  margin-bottom: 18px;
-  fill: var(--page);
-  stroke: var(--line-strong);
-  stroke-width: 1.5;
-}
-
 .empty-state__title {
-  font-size: 16px;
-  font-weight: 650;
+  margin-top: 20px;
+  font-size: 23px;
+  font-weight: 700;
+  line-height: 28px;
 }
 
 .empty-state__text {
-  margin: 4px 0 18px;
+  margin: 6px 0 20px;
   color: var(--ink-faint);
+  text-wrap: balance;
 }
 
 .skeleton {
-  padding: 4px 16px;
-  animation: appear 0.3s 0.15s both;
+  padding: 8px 18px;
+  animation: appear 0.22s 0.4s both;
 }
 
 .skeleton__row {
-  display: flex;
-  gap: 16px;
-  align-items: center;
-  height: 40px;
+  display: grid;
+  gap: 9px;
+  align-content: center;
+  height: 64px;
 }
 
 .skeleton__row i {
-  width: 84px;
-  height: 10px;
-  background: var(--line);
-  border-radius: 5px;
-  animation: breathe 1.4s infinite alternate ease-in-out;
+  width: var(--w);
+  height: 12px;
+  background: var(--sunken);
+  border-radius: 6px;
 }
 
 .skeleton__row i + i {
-  width: var(--w);
+  width: 84px;
+  height: 9px;
 }
 
 /* ---------- Board ---------- */
