@@ -327,6 +327,34 @@ describe('list adapters for subscription types', () => {
     expect(res.ok && res.items[0].labels).toEqual(['frontend']);
   });
 
+  test('keeps epic priority, assignee and due date when flattening', async () => {
+    /** @type {import('vitest').Mock} */ (runBdJson).mockResolvedValue({
+      code: 0,
+      stdoutJson: [
+        {
+          epic: {
+            id: 'E-1',
+            status: 'open',
+            priority: 1,
+            assignee: 'mira',
+            due_at: '2027-01-07T20:06:49Z'
+          },
+          total_children: 0,
+          closed_children: 0,
+          eligible_for_close: false
+        }
+      ]
+    });
+
+    const res = await fetchListForSubscription({ type: 'epics' });
+
+    expect(res.ok && res.items[0]).toMatchObject({
+      priority: 1,
+      assignee: 'mira',
+      due_at: '2027-01-07T20:06:49Z'
+    });
+  });
+
   test('fetchListForSubscription surfaces bd error', async () => {
     /** @type {import('vitest').Mock} */ (runBdJson).mockResolvedValue({
       code: 2,

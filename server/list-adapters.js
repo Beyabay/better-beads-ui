@@ -250,26 +250,14 @@ export async function fetchListForSubscription(spec, options = {}) {
     // each entry has a top-level `id` and core fields expected by the registry.
     if (String(spec.type) === 'epics') {
       raw = raw.map((it) => {
-        if (it && typeof it === 'object' && 'epic' in it) {
-          const e = /** @type {any} */ (it).epic || {};
-          /** @type {Record<string, unknown>} */
-          const flat = {
-            // Required minimal fields for registry + client rendering
-            id: String(e.id ?? ''),
-            title: e.title,
-            status: e.status,
-            issue_type: e.issue_type || 'epic',
-            created_at: e.created_at,
-            updated_at: e.updated_at,
-            closed_at: e.closed_at ?? null,
-            deleted_at: e.deleted_at ?? null,
-            labels: Array.isArray(e.labels) ? e.labels : [],
-            // Preserve useful counters from bd output
-            total_children: /** @type {any} */ (it).total_children,
-            closed_children: /** @type {any} */ (it).closed_children,
-            eligible_for_close: /** @type {any} */ (it).eligible_for_close
+        if (it?.epic) {
+          const { epic, ...counters } = it;
+          return {
+            ...epic,
+            ...counters,
+            issue_type: epic.issue_type || 'epic',
+            labels: Array.isArray(epic.labels) ? epic.labels : []
           };
-          return flat;
         }
         return it;
       });
