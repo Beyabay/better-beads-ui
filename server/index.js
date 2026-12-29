@@ -27,14 +27,14 @@ const app = createApp(config);
 const server = createServer(app);
 const log = debug('server');
 
-// Register the initial workspace (from cwd) so it appears in the workspace picker
-// even without the beads daemon running
-const workspace_database = resolveWorkspaceDatabase({ cwd: config.root_dir });
-if (workspace_database.source !== 'home-default' && workspace_database.exists) {
-  registerWorkspace({
-    path: config.root_dir,
-    database: workspace_database.path
-  });
+if (!registerStartWorkspace()) {
+  // `bd init` may run later.
+  const register_timer = setInterval(() => {
+    if (registerStartWorkspace()) {
+      clearInterval(register_timer);
+    }
+  }, 2000);
+  register_timer.unref();
 }
 
 // Watch the active beads DB and schedule subscription refresh for active lists
@@ -92,4 +92,21 @@ function stop() {
   wss.close();
   server.close();
   server.closeAllConnections();
+}
+
+/**
+ * Register the workspace of the start folder so it appears in the workspace
+ * picker even without the beads daemon running.
+ *
+ * @returns {boolean} False while the folder has no database.
+ */
+function registerStartWorkspace() {
+  const { path, source, exists } = resolveWorkspaceDatabase({
+    cwd: config.root_dir
+  });
+  if (source === 'home-default' || !exists) {
+    return false;
+  }
+  registerWorkspace({ path: config.root_dir, database: path });
+  return true;
 }
