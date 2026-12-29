@@ -838,6 +838,7 @@ summary.select-pill {
 
 .bead {
   color: var(--open);
+  stroke-width: 3;
 }
 
 .bead--in_progress {

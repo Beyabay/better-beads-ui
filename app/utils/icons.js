@@ -122,21 +122,22 @@ export function clampPriority(priority) {
 }
 
 /**
- * A status as a bead: hollow while open, half full in progress, full when
- * done. The shape carries the state, so it reads without colour.
+ * A status as a bead with a hole, like the mouth of Froggor. The hole is open
+ * while the work is, and fills up until the issue is done. The shape carries
+ * the state, so it reads without colour.
  *
  * @param {'open' | 'in_progress' | 'blocked' | 'deferred' | 'done' | 'pinned' | 'custom'} kind
  */
 export function bead(kind) {
-  const ring = svg`<circle cx="8" cy="8" r="5.75" />`;
+  const ring = svg`<circle cx="8" cy="8" r="4.75" />`;
   const shape = {
     open: ring,
-    in_progress: svg`${ring}<path d="M8 4.75a3.25 3.25 0 0 1 0 6.5Z" fill="currentColor" stroke="none" />`,
-    blocked: svg`${ring}<path d="M5.25 8h5.5" stroke-width="2" />`,
-    deferred: svg`<circle cx="8" cy="8" r="5.75" stroke-dasharray="2.2 2.3" />`,
-    done: svg`<circle cx="8" cy="8" r="6.5" fill="currentColor" stroke="none" /><path d="m5.25 8.25 2 2 3.5-4.25" class="bead__mark" />`,
-    pinned: svg`${ring}<circle cx="8" cy="8" r="2" fill="currentColor" stroke="none" />`,
-    custom: svg`${ring}<path d="M8 8V4.75A3.25 3.25 0 1 1 4.75 8Z" fill="currentColor" stroke="none" />`
+    in_progress: svg`${ring}<path d="M4.75 8.25h6.5a3.25 3.25 0 0 1-6.5 0Z" fill="currentColor" stroke="none" />`,
+    blocked: svg`${ring}<path d="M4.75 8h6.5" stroke-width="2.25" />`,
+    deferred: svg`<circle cx="8" cy="8" r="4.75" stroke-dasharray="3 1.97" stroke-linecap="butt" />`,
+    done: svg`<circle cx="8" cy="8" r="6.25" fill="currentColor" stroke="none" /><path d="m5.5 8.25 1.75 1.75 3.25-3.75" class="bead__mark" />`,
+    pinned: svg`${ring}<circle cx="8" cy="8" r="1.25" fill="currentColor" stroke="none" />`,
+    custom: svg`${ring}<path d="M8 4.75a3.25 3.25 0 0 1 0 6.5Z" fill="currentColor" stroke="none" />`
   }[kind];
   return html`<svg
     class="icon bead bead--${kind}"
