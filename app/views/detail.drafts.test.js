@@ -259,3 +259,46 @@ describe('the focus after an edit', () => {
     expect(document.activeElement).toBe(named('Write a comment'));
   });
 });
+
+describe('the due date', () => {
+  /**
+   * Pick dates that are answered by hand.
+   */
+  async function openWithDue() {
+    /** @type {((err: Error) => void)[]} */
+    const refusals = [];
+    const { open } = await openFirst(
+      () => new Promise((_resolve, reject) => refusals.push(reject))
+    );
+    await open('UI-1', { ...ISSUES[0], due_at: '2027-01-05' });
+    const pick = (/** @type {string} */ date) => {
+      named('Due date').value = date;
+      named('Due date').dispatchEvent(new Event('change'));
+    };
+    const refuse = async () => {
+      await settle();
+      refusals.shift()?.(new Error('refused'));
+      await settle();
+    };
+    return { pick, refuse };
+  }
+
+  test('shows the saved date again when the new one is refused', async () => {
+    const { pick, refuse } = await openWithDue();
+    pick('2027-02-01');
+
+    await refuse();
+
+    expect(named('Due date').value).toBe('2027-01-05');
+  });
+
+  test('keeps a newer date when an earlier one is refused', async () => {
+    const { pick, refuse } = await openWithDue();
+    pick('2027-02-01');
+    pick('2027-03-01');
+
+    await refuse();
+
+    expect(named('Due date').value).toBe('2027-03-01');
+  });
+});
