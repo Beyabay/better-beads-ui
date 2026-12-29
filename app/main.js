@@ -1,12 +1,14 @@
 /**
  * @import { MessageType } from './protocol.js'
  * @import { StatusFilter } from './utils/status.js'
+ * @import { WantedList } from './data/tab-subscriptions.js'
  */
 import { html, render } from 'lit-html';
 import { createListSelectors } from './data/list-selectors.js';
 import { createDataLayer } from './data/providers.js';
 import { createSubscriptionIssueStores } from './data/subscription-issue-stores.js';
 import { createSubscriptionStore } from './data/subscriptions-store.js';
+import { createTabSubscriptions } from './data/tab-subscriptions.js';
 import {
   createHashRouter,
   parseHash,
@@ -127,44 +129,35 @@ export function bootstrap(root_element) {
     // Per-subscription stores (source of truth)
     const sub_issue_stores = createSubscriptionIssueStores();
     // Route per-subscription push envelopes to the owning store
-    client.on('snapshot', (payload) => {
-      const p = /** @type {any} */ (payload);
-      const id = p && typeof p.id === 'string' ? p.id : '';
-      const store = id ? sub_issue_stores.getStore(id) : null;
-      if (store && p && p.type === 'snapshot') {
-        try {
-          store.applyPush(p);
-        } catch {
-          // ignore
+    for (const push_type of /** @type {const} */ ([
+      'snapshot',
+      'upsert',
+      'delete'
+    ])) {
+      client.on(push_type, (payload) => {
+        const p = /** @type {any} */ (payload);
+        if (p?.type === push_type && typeof p.id === 'string') {
+          sub_issue_stores.getStore(p.id)?.applyPush(p);
         }
-      }
-    });
-    client.on('upsert', (payload) => {
-      const p = /** @type {any} */ (payload);
-      const id = p && typeof p.id === 'string' ? p.id : '';
-      const store = id ? sub_issue_stores.getStore(id) : null;
-      if (store && p && p.type === 'upsert') {
-        try {
-          store.applyPush(p);
-        } catch {
-          // ignore
-        }
-      }
-    });
-    client.on('delete', (payload) => {
-      const p = /** @type {any} */ (payload);
-      const id = p && typeof p.id === 'string' ? p.id : '';
-      const store = id ? sub_issue_stores.getStore(id) : null;
-      if (store && p && p.type === 'delete') {
-        try {
-          store.applyPush(p);
-        } catch {
-          // ignore
-        }
-      }
-    });
+      });
+    }
     // Derived list selectors: render from per-subscription snapshots
     const listSelectors = createListSelectors(sub_issue_stores);
+
+    const tab_subscriptions = createTabSubscriptions({
+      subscribeList: (client_id, spec) =>
+        subscriptions.subscribeList(client_id, spec),
+      register: (client_id, spec) => sub_issue_stores.register(client_id, spec),
+      unregister: (client_id) => sub_issue_stores.unregister(client_id),
+      onError: showFatalFromError
+    });
+    // Expose activity debug info globally for diagnostics
+    // @ts-ignore
+    window.__bdui_debug = {
+      getPendingSubscriptions: () => tab_subscriptions.pendingKeys(),
+      getActivityCount: () => activity.getCount(),
+      getActiveRequests: () => activity.getActiveRequests()
+    };
 
     // --- Workspace management ---
     /**
@@ -173,25 +166,7 @@ export function bootstrap(root_element) {
      */
     async function clearAndResubscribe() {
       log('clearing all subscriptions for workspace switch');
-      // Clear all subscription stores first, so a snapshot of the previous
-      // workspace that is still on its way is dropped
-      const storeIds = [
-        'tab:issues',
-        'tab:epics',
-        'tab:board:ready',
-        'tab:board:in-progress',
-        'tab:board:closed',
-        'tab:board:blocked',
-        'tab:board:status-blocked',
-        'tab:board:custom'
-      ];
-      for (const id of storeIds) {
-        try {
-          sub_issue_stores.unregister(id);
-        } catch {
-          // ignore
-        }
-      }
+      tab_subscriptions.clearStores();
       // The detail dialog follows the workspace. The store subscriber only
       // subscribes when the selected id changes, so re-subscribe it here,
       // ahead of the lists so the open issue does not wait for them.
@@ -204,50 +179,8 @@ export function bootstrap(root_element) {
         }
         subscribeDetail(s.selected_id);
       }
-      // Subscriptions sent before the switch may still be in flight. Wait
-      // for them: only a settled subscription has an unsubscribe handle, and
-      // ensureTabSubscriptions skips a pending one, which would leave its
-      // store unregistered and the view empty.
-      while (pending_subscriptions.size > 0) {
-        await Promise.all(pending_subscriptions.values());
-      }
-      // Unsubscribe from server-side subscriptions
-      if (unsub_issues_tab) {
-        void unsub_issues_tab().catch(() => {});
-        unsub_issues_tab = null;
-      }
-      if (unsub_epics_tab) {
-        void unsub_epics_tab().catch(() => {});
-        unsub_epics_tab = null;
-      }
-      if (unsub_board_ready) {
-        void unsub_board_ready().catch(() => {});
-        unsub_board_ready = null;
-      }
-      if (unsub_board_in_progress) {
-        void unsub_board_in_progress().catch(() => {});
-        unsub_board_in_progress = null;
-      }
-      if (unsub_board_closed) {
-        void unsub_board_closed().catch(() => {});
-        unsub_board_closed = null;
-      }
-      if (unsub_board_blocked) {
-        void unsub_board_blocked().catch(() => {});
-        unsub_board_blocked = null;
-      }
-      if (unsub_board_status_blocked) {
-        void unsub_board_status_blocked().catch(() => {});
-        unsub_board_status_blocked = null;
-      }
-      if (unsub_board_custom) {
-        void unsub_board_custom().catch(() => {});
-        unsub_board_custom = null;
-      }
-      // Force re-subscribe by resetting last spec key
-      last_issues_spec_key = null;
-      // Re-establish subscriptions for current view
-      ensureTabSubscriptions(store.getState());
+      await tab_subscriptions.reset();
+      tab_subscriptions.sync(listsForView(store.getState()));
       // The new workspace may configure other custom statuses
       void loadCustomStatuses();
     }
@@ -854,41 +787,6 @@ export function bootstrap(root_element) {
       sub_issue_stores,
       transport
     );
-    // Preload epics when switching to view
-    /**
-     * @param {{ selected_id: string | null, view: 'issues'|'epics'|'board', filters: any }} s
-     */
-    // --- Subscriptions: tab-level management and filter-driven updates ---
-    /** @type {null | (() => Promise<void>)} */
-    let unsub_issues_tab = null;
-    /** @type {null | (() => Promise<void>)} */
-    let unsub_epics_tab = null;
-    /** @type {null | (() => Promise<void>)} */
-    let unsub_board_ready = null;
-    /** @type {null | (() => Promise<void>)} */
-    let unsub_board_in_progress = null;
-    /** @type {null | (() => Promise<void>)} */
-    let unsub_board_closed = null;
-    /** @type {null | (() => Promise<void>)} */
-    let unsub_board_blocked = null;
-    /** @type {null | (() => Promise<void>)} */
-    let unsub_board_status_blocked = null;
-    /** @type {null | (() => Promise<void>)} */
-    let unsub_board_custom = null;
-
-    // Track in-flight subscriptions to prevent duplicates during rapid view
-    // switching, and to let a workspace switch wait for them
-    /** @type {Map<string, Promise<unknown>>} */
-    const pending_subscriptions = new Map();
-
-    // Expose activity debug info globally for diagnostics
-    // @ts-ignore
-    window.__bdui_debug = {
-      getPendingSubscriptions: () => Array.from(pending_subscriptions.keys()),
-      getActivityCount: () => activity.getCount(),
-      getActiveRequests: () => activity.getActiveRequests()
-    };
-
     /**
      * Compute subscription spec for Issues tab based on filters.
      *
@@ -919,303 +817,59 @@ export function bootstrap(root_element) {
       return { type: 'all-issues' };
     }
 
-    /** @type {string|null} */
-    let last_issues_spec_key = null;
     /**
-     * Ensure only the active tab has subscriptions; clean up previous.
+     * The lists the active view needs, by client id.
+     *
+     * The Blocked column has two sources: `bd blocked` reports only issues
+     * blocked by a dependency, so issues whose stored status is `blocked` need
+     * a list of their own. One list holds every open custom status; the Board
+     * splits it into a column per status.
      *
      * @param {{ view: 'issues'|'epics'|'board', filters: any }} s
+     * @returns {Record<string, WantedList>}
      */
-    function ensureTabSubscriptions(s) {
-      // Issues tab
+    function listsForView(s) {
       if (s.view === 'issues') {
-        const spec = computeIssuesSpec(s.filters || {});
-        const key = JSON.stringify(spec);
-        // Register store first to capture the initial snapshot
-        try {
-          sub_issue_stores.register('tab:issues', spec);
-        } catch (err) {
-          log('register issues store failed: %o', err);
-        }
-        // Only (re)subscribe if not yet subscribed, spec changed, and not already in-flight
-        const issues_sub_key = `tab:issues:${key}`;
-        if (
-          (!unsub_issues_tab || key !== last_issues_spec_key) &&
-          !pending_subscriptions.has(issues_sub_key)
-        ) {
-          const request = subscriptions
-            .subscribeList('tab:issues', spec)
-            .then((unsub) => {
-              unsub_issues_tab = unsub;
-              last_issues_spec_key = key;
-            })
-            .catch((err) => {
-              log('subscribe issues failed: %o', err);
-              showFatalFromError(err, 'issues list');
-            })
-            .finally(() => {
-              pending_subscriptions.delete(issues_sub_key);
-            });
-          pending_subscriptions.set(issues_sub_key, request);
-        }
-      } else if (unsub_issues_tab) {
-        void unsub_issues_tab().catch(() => {});
-        unsub_issues_tab = null;
-        last_issues_spec_key = null;
-        try {
-          sub_issue_stores.unregister('tab:issues');
-        } catch (err) {
-          log('unregister issues store failed: %o', err);
-        }
+        return {
+          'tab:issues': {
+            spec: computeIssuesSpec(s.filters || {}),
+            title: 'issues list'
+          }
+        };
       }
-
-      // Epics tab
       if (s.view === 'epics') {
-        // Register store first to avoid race with initial snapshot
-        try {
-          sub_issue_stores.register('tab:epics', { type: 'epics' });
-        } catch (err) {
-          log('register epics store failed: %o', err);
-        }
-        // Only subscribe if not already subscribed and not in-flight
-        if (!unsub_epics_tab && !pending_subscriptions.has('tab:epics')) {
-          const request = subscriptions
-            .subscribeList('tab:epics', { type: 'epics' })
-            .then((unsub) => {
-              unsub_epics_tab = unsub;
-            })
-            .catch((err) => {
-              log('subscribe epics failed: %o', err);
-              showFatalFromError(err, 'epics');
-            })
-            .finally(() => {
-              pending_subscriptions.delete('tab:epics');
-            });
-          pending_subscriptions.set('tab:epics', request);
-        }
-      } else if (unsub_epics_tab) {
-        void unsub_epics_tab().catch(() => {});
-        unsub_epics_tab = null;
-        try {
-          sub_issue_stores.unregister('tab:epics');
-        } catch (err) {
-          log('unregister epics store failed: %o', err);
-        }
+        return { 'tab:epics': { spec: { type: 'epics' }, title: 'epics' } };
       }
-
-      // Board tab subscribes to lists used by columns
-      if (s.view === 'board') {
-        // Ready column
-        if (
-          !unsub_board_ready &&
-          !pending_subscriptions.has('tab:board:ready')
-        ) {
-          try {
-            sub_issue_stores.register('tab:board:ready', {
-              type: 'ready-issues'
-            });
-          } catch (err) {
-            log('register board:ready store failed: %o', err);
-          }
-          const request = subscriptions
-            .subscribeList('tab:board:ready', { type: 'ready-issues' })
-            .then((u) => (unsub_board_ready = u))
-            .catch((err) => {
-              log('subscribe board ready failed: %o', err);
-              showFatalFromError(err, 'board (Ready)');
-            })
-            .finally(() => {
-              pending_subscriptions.delete('tab:board:ready');
-            });
-          pending_subscriptions.set('tab:board:ready', request);
+      /** @type {Record<string, WantedList>} */
+      const lists = {
+        'tab:board:ready': {
+          spec: { type: 'ready-issues' },
+          title: 'board (Ready)'
+        },
+        'tab:board:in-progress': {
+          spec: { type: 'in-progress-issues' },
+          title: 'board (In Progress)'
+        },
+        'tab:board:closed': {
+          spec: { type: 'closed-issues' },
+          title: 'board (Closed)'
+        },
+        'tab:board:blocked': {
+          spec: { type: 'blocked-issues' },
+          title: 'board (Blocked)'
+        },
+        'tab:board:status-blocked': {
+          spec: { type: 'status-blocked-issues' },
+          title: 'board (Blocked)'
         }
-        // In Progress column
-        if (
-          !unsub_board_in_progress &&
-          !pending_subscriptions.has('tab:board:in-progress')
-        ) {
-          try {
-            sub_issue_stores.register('tab:board:in-progress', {
-              type: 'in-progress-issues'
-            });
-          } catch (err) {
-            log('register board:in-progress store failed: %o', err);
-          }
-          const request = subscriptions
-            .subscribeList('tab:board:in-progress', {
-              type: 'in-progress-issues'
-            })
-            .then((u) => (unsub_board_in_progress = u))
-            .catch((err) => {
-              log('subscribe board in-progress failed: %o', err);
-              showFatalFromError(err, 'board (In Progress)');
-            })
-            .finally(() => {
-              pending_subscriptions.delete('tab:board:in-progress');
-            });
-          pending_subscriptions.set('tab:board:in-progress', request);
-        }
-        // Closed column
-        if (
-          !unsub_board_closed &&
-          !pending_subscriptions.has('tab:board:closed')
-        ) {
-          try {
-            sub_issue_stores.register('tab:board:closed', {
-              type: 'closed-issues'
-            });
-          } catch (err) {
-            log('register board:closed store failed: %o', err);
-          }
-          const request = subscriptions
-            .subscribeList('tab:board:closed', { type: 'closed-issues' })
-            .then((u) => (unsub_board_closed = u))
-            .catch((err) => {
-              log('subscribe board closed failed: %o', err);
-              showFatalFromError(err, 'board (Closed)');
-            })
-            .finally(() => {
-              pending_subscriptions.delete('tab:board:closed');
-            });
-          pending_subscriptions.set('tab:board:closed', request);
-        }
-        // Blocked column
-        if (
-          !unsub_board_blocked &&
-          !pending_subscriptions.has('tab:board:blocked')
-        ) {
-          try {
-            sub_issue_stores.register('tab:board:blocked', {
-              type: 'blocked-issues'
-            });
-          } catch (err) {
-            log('register board:blocked store failed: %o', err);
-          }
-          const request = subscriptions
-            .subscribeList('tab:board:blocked', { type: 'blocked-issues' })
-            .then((u) => (unsub_board_blocked = u))
-            .catch((err) => {
-              log('subscribe board blocked failed: %o', err);
-              showFatalFromError(err, 'board (Blocked)');
-            })
-            .finally(() => {
-              pending_subscriptions.delete('tab:board:blocked');
-            });
-          pending_subscriptions.set('tab:board:blocked', request);
-        }
-        // Blocked column, second source: issues whose stored status is
-        // `blocked`. `bd blocked` reports only dependency-blocked issues, so
-        // without this subscription those issues appear in no lane at all.
-        if (
-          !unsub_board_status_blocked &&
-          !pending_subscriptions.has('tab:board:status-blocked')
-        ) {
-          try {
-            sub_issue_stores.register('tab:board:status-blocked', {
-              type: 'status-blocked-issues'
-            });
-          } catch (err) {
-            log('register board:status-blocked store failed: %o', err);
-          }
-          const request = subscriptions
-            .subscribeList('tab:board:status-blocked', {
-              type: 'status-blocked-issues'
-            })
-            .then((u) => (unsub_board_status_blocked = u))
-            .catch((err) => {
-              log('subscribe board status-blocked failed: %o', err);
-              showFatalFromError(err, 'board (Blocked)');
-            })
-            .finally(() => {
-              pending_subscriptions.delete('tab:board:status-blocked');
-            });
-          pending_subscriptions.set('tab:board:status-blocked', request);
-        }
-        // Custom status columns: one subscription for every open custom
-        // status; the Board splits it into a column per status.
-        if (
-          openCustomStatuses().length > 0 &&
-          !unsub_board_custom &&
-          !pending_subscriptions.has('tab:board:custom')
-        ) {
-          try {
-            sub_issue_stores.register('tab:board:custom', {
-              type: 'custom-status-issues'
-            });
-          } catch (err) {
-            log('register board:custom store failed: %o', err);
-          }
-          const request = subscriptions
-            .subscribeList('tab:board:custom', {
-              type: 'custom-status-issues'
-            })
-            .then((u) => (unsub_board_custom = u))
-            .catch((err) => {
-              log('subscribe board custom failed: %o', err);
-              showFatalFromError(err, 'board (custom statuses)');
-            })
-            .finally(() => {
-              pending_subscriptions.delete('tab:board:custom');
-            });
-          pending_subscriptions.set('tab:board:custom', request);
-        }
-      } else {
-        if (unsub_board_custom) {
-          void unsub_board_custom().catch(() => {});
-          unsub_board_custom = null;
-          try {
-            sub_issue_stores.unregister('tab:board:custom');
-          } catch (err) {
-            log('unregister board:custom failed: %o', err);
-          }
-        }
-        // Unsubscribe all board lists when leaving the board view
-        if (unsub_board_ready) {
-          void unsub_board_ready().catch(() => {});
-          unsub_board_ready = null;
-          try {
-            sub_issue_stores.unregister('tab:board:ready');
-          } catch (err) {
-            log('unregister board:ready failed: %o', err);
-          }
-        }
-        if (unsub_board_in_progress) {
-          void unsub_board_in_progress().catch(() => {});
-          unsub_board_in_progress = null;
-          try {
-            sub_issue_stores.unregister('tab:board:in-progress');
-          } catch (err) {
-            log('unregister board:in-progress failed: %o', err);
-          }
-        }
-        if (unsub_board_closed) {
-          void unsub_board_closed().catch(() => {});
-          unsub_board_closed = null;
-          try {
-            sub_issue_stores.unregister('tab:board:closed');
-          } catch (err) {
-            log('unregister board:closed failed: %o', err);
-          }
-        }
-        if (unsub_board_blocked) {
-          void unsub_board_blocked().catch(() => {});
-          unsub_board_blocked = null;
-          try {
-            sub_issue_stores.unregister('tab:board:blocked');
-          } catch (err) {
-            log('unregister board:blocked failed: %o', err);
-          }
-        }
-        if (unsub_board_status_blocked) {
-          void unsub_board_status_blocked().catch(() => {});
-          unsub_board_status_blocked = null;
-          try {
-            sub_issue_stores.unregister('tab:board:status-blocked');
-          } catch (err) {
-            log('unregister board:status-blocked failed: %o', err);
-          }
-        }
+      };
+      if (openCustomStatuses().length > 0) {
+        lists['tab:board:custom'] = {
+          spec: { type: 'custom-status-issues' },
+          title: 'board (custom statuses)'
+        };
       }
+      return lists;
     }
 
     /**
@@ -1233,7 +887,7 @@ export function bootstrap(root_element) {
       }
       // Ensure subscriptions for the active tab before loading the view to
       // avoid empty initial renders due to racing list-delta.
-      ensureTabSubscriptions(s);
+      tab_subscriptions.sync(listsForView(s));
       if (!s.selected_id && s.view === 'epics') {
         void epics_view.load();
       }
@@ -1248,8 +902,6 @@ export function bootstrap(root_element) {
     store.subscribe(onRouteChange);
     // Ensure initial state is reflected (fixes reload on #/epics)
     onRouteChange(store.getState());
-
-    // Removed redundant filter-change subscription: handled by ensureTabSubscriptions
 
     // Keyboard shortcuts: Ctrl/Cmd+N opens new issue; Ctrl/Cmd+Enter submits inside dialog
     window.addEventListener('keydown', (ev) => {
