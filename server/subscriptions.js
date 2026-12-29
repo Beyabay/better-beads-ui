@@ -1,12 +1,14 @@
 /**
  * @import { WebSocket } from 'ws'
  */
+import { hash } from 'node:crypto';
+
 /**
  * Server-side subscription registry for list-like data.
  *
  * Maintains per-subscription entries keyed by a stable string derived from
  * `{ type, params }`. Each entry stores:
- *  - `itemsById`: Map<string, { updated_at: number, closed_at: number|null }>
+ *  - `itemsById`: Map<string, string>, the hash of each item by its id
  *  - `subscribers`: Set<WebSocket>
  *  - `lock`: Promise chain to serialize refresh/update operations per key
  *
@@ -22,12 +24,8 @@
  */
 
 /**
- * @typedef {{ updated_at: number, closed_at: number | null }} ItemMeta
- */
-
-/**
  * @typedef {{
- *   itemsById: Map<string, ItemMeta>,
+ *   itemsById: Map<string, string>,
  *   subscribers: Set<WebSocket>,
  *   lock: Promise<void>
  * }} Entry
@@ -70,8 +68,8 @@ export function keyOf(spec) {
 /**
  * Compute a delta between previous and next item maps.
  *
- * @param {Map<string, ItemMeta>} prev
- * @param {Map<string, ItemMeta>} next
+ * @param {Map<string, string>} prev
+ * @param {Map<string, string>} next
  * @returns {{ added: string[], updated: string[], removed: string[] }}
  */
 export function computeDelta(prev, next) {
@@ -82,13 +80,10 @@ export function computeDelta(prev, next) {
   /** @type {string[]} */
   const removed = [];
 
-  for (const [id, meta] of next) {
-    const p = prev.get(id);
-    if (!p) {
+  for (const [id, content] of next) {
+    if (!prev.has(id)) {
       added.push(id);
-      continue;
-    }
-    if (p.updated_at !== meta.updated_at || p.closed_at !== meta.closed_at) {
+    } else if (prev.get(id) !== content) {
       updated.push(id);
     }
   }
@@ -101,28 +96,19 @@ export function computeDelta(prev, next) {
 }
 
 /**
- * Normalize array of issue-like objects into an itemsById map.
+ * Map each item to a hash of its content. `updated_at` is not enough to find
+ * changes: `bd` leaves it alone when a label or a dependency changes.
  *
- * @param {Array<{ id: string, updated_at: number, closed_at?: number|null }>} items
- * @returns {Map<string, ItemMeta>}
+ * @param {Array<{ id: string } & Record<string, unknown>>} items
+ * @returns {Map<string, string>}
  */
 export function toItemsMap(items) {
-  /** @type {Map<string, ItemMeta>} */
+  /** @type {Map<string, string>} */
   const map = new Map();
   for (const it of items) {
-    if (!it || typeof it.id !== 'string') {
-      continue;
+    if (it && typeof it.id === 'string') {
+      map.set(it.id, hash('sha1', JSON.stringify(it)));
     }
-    const updated_at = Number(it.updated_at) || 0;
-    /** @type {number|null} */
-    let closed_at = null;
-    if (it.closed_at === null || it.closed_at === undefined) {
-      closed_at = null;
-    } else {
-      const n = Number(it.closed_at);
-      closed_at = Number.isFinite(n) ? n : null;
-    }
-    map.set(it.id, { updated_at, closed_at });
   }
   return map;
 }
@@ -257,7 +243,7 @@ export class SubscriptionRegistry {
    * Replace items for a key and compute the delta, storing the new map.
    *
    * @param {string} key
-   * @param {Map<string, ItemMeta>} next_map
+   * @param {Map<string, string>} next_map
    * @returns {{ added: string[], updated: string[], removed: string[] }}
    */
   applyNextMap(key, next_map) {
@@ -273,10 +259,10 @@ export class SubscriptionRegistry {
   }
 
   /**
-   * Convenience: update items from an array of objects with id/updated_at/closed_at.
+   * Convenience: update items from an array of issues.
    *
    * @param {string} key
-   * @param {Array<{ id: string, updated_at: number, closed_at?: number|null }>} items
+   * @param {Array<{ id: string } & Record<string, unknown>>} items
    * @returns {{ added: string[], updated: string[], removed: string[] }}
    */
   applyItems(key, items) {
