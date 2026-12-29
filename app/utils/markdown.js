@@ -11,6 +11,20 @@ import { marked } from 'marked';
  */
 export function renderMarkdown(markdown) {
   const parsed = /** @type {string} */ (marked.parse(markdown));
-  const html_string = DOMPurify.sanitize(parsed);
-  return unsafeHTML(html_string);
+  const content = DOMPurify.sanitize(parsed, { RETURN_DOM_FRAGMENT: true });
+  for (const box of Array.from(
+    content.querySelectorAll('input[type="checkbox"]')
+  )) {
+    box.setAttribute(
+      'aria-label',
+      box.hasAttribute('checked') ? 'Done' : 'To do'
+    );
+  }
+  // Code can be wider than the screen, and must scroll without a mouse too.
+  for (const code of Array.from(content.querySelectorAll('pre'))) {
+    code.tabIndex = 0;
+  }
+  const container = document.createElement('div');
+  container.append(content);
+  return unsafeHTML(container.innerHTML);
 }
