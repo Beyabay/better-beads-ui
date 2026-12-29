@@ -138,7 +138,7 @@ describe('runBd', () => {
 
     const args = mockedSpawn.mock.calls[0][1];
     expect(args[0]).toBe('--sandbox');
-    expect(args.slice(1)).toEqual(['list', '--json']);
+    expect(args.slice(1)).toEqual(['--readonly', 'list', '--json']);
   });
 
   test('does not duplicate --sandbox when caller already provides it', async () => {
@@ -157,7 +157,7 @@ describe('runBd', () => {
     await runBd(['list', '--json']);
 
     const args = mockedSpawn.mock.calls[0][1];
-    expect(args).toEqual(['list', '--json']);
+    expect(args).toEqual(['--readonly', 'list', '--json']);
 
     if (prev === undefined) {
       delete process.env.BDUI_BD_SANDBOX;
@@ -254,7 +254,7 @@ describe('runBd', () => {
     const order = [];
     mockedSpawn.mockImplementation((_bin, args) => {
       const command = /** @type {string[]} */ (args)
-        .filter((arg) => arg !== '--sandbox')
+        .filter((arg) => !['--sandbox', '--readonly'].includes(arg))
         .join(' ');
       order.push(command);
       return makeFakeProc('ok', '', 0);
@@ -281,7 +281,7 @@ describe('runBd', () => {
     const order = [];
     mockedSpawn.mockImplementation((_bin, args) => {
       const command = /** @type {string[]} */ (args)
-        .filter((arg) => arg !== '--sandbox')
+        .filter((arg) => !['--sandbox', '--readonly'].includes(arg))
         .join(' ');
       order.push(command);
       return makeFakeProc('ok', '', 0);
@@ -314,7 +314,7 @@ describe('runBd', () => {
     const close_spawned = [];
     mockedSpawn.mockImplementation((_bin, args) => {
       const command = /** @type {string[]} */ (args)
-        .filter((arg) => arg !== '--sandbox')
+        .filter((arg) => !['--sandbox', '--readonly'].includes(arg))
         .join(' ');
       order.push(command);
       const proc = makeControlledProc();
@@ -369,6 +369,98 @@ describe('runBd', () => {
       stderr: expect.stringContaining('ENAMETOOLONG')
     });
     await expect(succeeded).resolves.toMatchObject({ code: 0 });
+  });
+});
+
+/**
+ * Pretend to be a bd of some version: `help` holds the help of its commands.
+ *
+ * @param {{ version?: string, help?: Record<string, string> }} bd
+ */
+function mockBd({ version = '', help = {} }) {
+  // A binary of its own, so nothing is remembered from another test.
+  const bd_bin = path.join(make_temp_dir(), 'bd.exe');
+  fs.writeFileSync(bd_bin, '', { mode: 0o755 });
+  vi.stubEnv('BD_BIN', bd_bin);
+  mockedSpawn.mockImplementation((_bin, args) => {
+    const [command, flag] = /** @type {string[]} */ (args).filter(
+      (arg) => arg !== '--sandbox' && arg !== '--readonly'
+    );
+    if (command === 'version') {
+      return makeFakeProc(`bd version ${version} (abc: HEAD@abc)`, '', 0);
+    }
+    return makeFakeProc(flag === '--help' ? help[command] : '[]', '', 0);
+  });
+}
+
+/** @returns {string[][]} The arguments of every bd call. */
+function bdCalls() {
+  return mockedSpawn.mock.calls.map((call) => call[1]);
+}
+
+describe('reads and writes', () => {
+  test.each([
+    [['list', '--json']],
+    [['show', 'UI-1', '--json']],
+    [['epic', 'status', '--json']],
+    [['label', 'list-all', '--json']],
+    [['comments', 'UI-1', '--json']]
+  ])('runs %j read-only', async (args) => {
+    mockBd({});
+
+    await runBd(args);
+
+    expect(bdCalls().at(-1)).toEqual(['--sandbox', '--readonly', ...args]);
+  });
+
+  test.each([
+    [['update', 'UI-1', '--title', 'list']],
+    [['label', 'add', 'UI-1', '--', 'x']],
+    [['comments', 'add', 'UI-1', '--', 'x']],
+    [['--actor', 'Mira', 'comments', 'add', 'UI-1', '--', 'x']],
+    [['create', '--title=x']]
+  ])('lets %j write', async (args) => {
+    mockBd({});
+
+    await runBd(args);
+
+    expect(bdCalls().at(-1)).toEqual(['--sandbox', ...args]);
+  });
+});
+
+describe('a locked database', () => {
+  const LOCKED =
+    'failed to open database: embeddeddolt: another process holds the exclusive lock on /x/.beads/embeddeddolt; the embedded backend supports only one writer at a time';
+
+  test('tries again until the lock is free', async () => {
+    mockedSpawn
+      .mockImplementationOnce(() => makeFakeProc('', LOCKED, 1))
+      .mockImplementationOnce(() => makeFakeProc('', LOCKED, 1))
+      .mockImplementationOnce(() => makeFakeProc('ok', '', 0));
+
+    const res = await runBd(['update', 'UI-1', '--status', 'open']);
+
+    expect(res).toMatchObject({ code: 0, stdout: 'ok' });
+  });
+
+  test('gives up with the message of bd', async () => {
+    vi.useFakeTimers();
+    mockedSpawn.mockImplementation(() => makeFakeProc('', LOCKED, 1));
+
+    const running = runBd(['list']);
+    await vi.advanceTimersByTimeAsync(60_000);
+    const res = await running;
+    vi.useRealTimers();
+
+    expect(res).toMatchObject({ code: 1, stderr: LOCKED });
+  });
+
+  test('does not repeat a call that failed for another reason', async () => {
+    mockedSpawn.mockImplementation(() => makeFakeProc('', 'not found', 1));
+
+    await runBd(['update', 'UI-1', '--status', 'open']);
+
+    expect(mockedSpawn).toHaveBeenCalledTimes(1);
   });
 });
 
