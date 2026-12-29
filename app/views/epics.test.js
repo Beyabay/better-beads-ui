@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, test, vi } from 'vitest';
+import { createLiveLists } from '../data/live-lists.js';
 import { createSubscriptionIssueStores } from '../data/subscription-issue-stores.js';
 import { createStore } from '../state.js';
 import { createEpicsView } from './epics.js';
@@ -38,24 +39,32 @@ async function setup(epics, state = {}) {
   issue_stores.register('catalog', { type: 'all-issues' });
   await push('tab:epics', epics);
 
-  const unsubscribe = vi.fn(async () => {});
-  const subscribeList = vi.fn(
-    /** @type {(id: string, spec: unknown) => Promise<() => Promise<void>>} */ (
-      async () => unsubscribe
-    )
-  );
+  const send = vi.fn(async () => null);
+  const lists = createLiveLists({ send, stores: issue_stores });
   const goto_issue = vi.fn();
   const store = createStore({ view: 'epics', ...state });
   const view = createEpicsView(
     mount,
-    { updateIssue: vi.fn(async () => null) },
+    send,
     goto_issue,
-    { subscribeList },
+    lists,
     issue_stores,
     store
   );
   await view.load();
-  return { mount, push, subscribeList, unsubscribe, goto_issue, store, view };
+  return { mount, push, send, goto_issue, store, view };
+}
+
+/**
+ * The lists named in the messages of one type.
+ *
+ * @param {{ mock: { calls: any[][] } }} send
+ * @param {string} type
+ */
+function sentOf(send, type) {
+  return send.mock.calls
+    .filter(([sent_type]) => sent_type === type)
+    .map(([, payload]) => payload.id);
 }
 
 /**
@@ -112,7 +121,7 @@ describe('views/epics', () => {
   });
 
   test('expands an epic to all its children and opens the one clicked', async () => {
-    const { mount, push, subscribeList, goto_issue } = await setup([EPIC]);
+    const { mount, push, send, goto_issue } = await setup([EPIC]);
 
     toggleOf(mount, 'UI-1').click();
     await push('epic:UI-1', [
@@ -120,7 +129,8 @@ describe('views/epics', () => {
       { ...CHILD, id: 'UI-3', status: 'closed', priority: 2 }
     ]);
 
-    expect(subscribeList).toHaveBeenCalledWith('epic:UI-1', {
+    expect(send).toHaveBeenCalledWith('subscribe-list', {
+      id: 'epic:UI-1',
       type: 'all-issues',
       params: { closed: true, parent: 'UI-1' }
     });
@@ -180,36 +190,35 @@ describe('views/epics', () => {
   });
 
   test('stops following the children of an epic that is closed again', async () => {
-    const { mount, unsubscribe } = await setupExpanded();
+    const { mount, send } = await setupExpanded();
 
     toggleOf(mount, 'UI-1').click();
     await settle();
 
     expect(childIds(mount)).toEqual([]);
-    expect(unsubscribe).toHaveBeenCalledTimes(1);
+    expect(sentOf(send, 'unsubscribe-list')).toEqual(['epic:UI-1']);
   });
 
   test('stops following children when the view is left, and follows them again', async () => {
-    const { mount, push, view, subscribeList, unsubscribe } =
-      await setupExpanded();
+    const { mount, push, view, send } = await setupExpanded();
 
     view.leave();
     await settle();
-    expect(unsubscribe).toHaveBeenCalledTimes(1);
+    expect(sentOf(send, 'unsubscribe-list')).toEqual(['epic:UI-1']);
 
     await view.load();
     await push('epic:UI-1', [CHILD]);
-    expect(subscribeList).toHaveBeenCalledTimes(2);
+    expect(sentOf(send, 'subscribe-list')).toEqual(['epic:UI-1', 'epic:UI-1']);
     expect(toggleOf(mount, 'UI-1').getAttribute('aria-expanded')).toBe('true');
   });
 
   test('keeps an epic open on the next visit', async () => {
     await setupExpanded();
 
-    const { mount, subscribeList } = await setup([EPIC]);
+    const { mount, send } = await setup([EPIC]);
 
     expect(toggleOf(mount, 'UI-1').getAttribute('aria-expanded')).toBe('true');
-    expect(subscribeList).toHaveBeenCalledTimes(1);
+    expect(sentOf(send, 'subscribe-list')).toEqual(['epic:UI-1']);
   });
 
   test('puts started epics first and finished ones last', async () => {
