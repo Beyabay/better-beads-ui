@@ -6,7 +6,11 @@ import { live } from 'lit-html/directives/live.js';
 import { repeat } from 'lit-html/directives/repeat.js';
 import { CATALOG_ID, readCatalog } from '../data/catalog.js';
 import { unionOf } from '../data/list-selectors.js';
-import { cmpClosedDesc, cmpPriorityThenCreated } from '../data/sort.js';
+import {
+  cmpClosedDesc,
+  cmpPriorityThenCreated,
+  finishedAt
+} from '../data/sort.js';
 import { isLoading } from '../data/subscription-issue-stores.js';
 import { createStore, normalizeClosedFilter } from '../state.js';
 import {
@@ -190,9 +194,7 @@ export function createBoardView(
     const listed = lane.list ? issue_stores.snapshotFor(lane.list) : [];
     if (lane === CLOSED_LANE) {
       const since = daysAgo(Number(store.getState().board.closed_filter) || 0);
-      return listed
-        .filter((it) => (it.closed_at ?? -1) >= since)
-        .sort(cmpClosedDesc);
+      return listed.filter((it) => finishedAt(it) >= since).sort(cmpClosedDesc);
     }
     if (lane.is_by_status) {
       /** @type {IssueLite[]} */
@@ -461,6 +463,14 @@ export function createBoardView(
       const holder = workgraphMeta(issue).lease_holder;
       log('move %s blocked: live lease held by %s', id, holder);
       showToast(`Held by agent ${holder} — status change blocked`, 'error');
+      doRender();
+      return;
+    }
+    /** @type {IssueLite[]} */
+    const blocked = issue_stores?.snapshotFor(BLOCKED_LANE.list) || [];
+    const waits_for = blocked.find((it) => it.id === id)?.blocked_by || [];
+    if (new_status === READY_LANE.status && waits_for.length > 0) {
+      showToast(`${id} stays in Blocked: it waits for ${waits_for.join(', ')}`);
       doRender();
       return;
     }
