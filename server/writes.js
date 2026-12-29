@@ -7,7 +7,7 @@
  */
 import { SETTABLE_STATUSES } from '../app/protocol.js';
 import { ISSUE_TYPES } from '../app/utils/issue-type.js';
-import { getGitUserName, runBd } from './bd.js';
+import { bdKnowsFlag, getGitUserName, runBd } from './bd.js';
 import { dueValue } from './due.js';
 import { jiraPull, jiraPush } from './jira.js';
 import { bdFailure } from './results.js';
@@ -100,7 +100,7 @@ const TEXT_FIELDS = {
     updateFromInput(id, '--description', '--body-file', value),
   design: (id, value) =>
     updateFromInput(id, '--design', '--design-file', value),
-  notes: (id, value) => update(id, '--notes', value)
+  notes: updateNotes
 };
 
 /**
@@ -149,6 +149,26 @@ function updateFromInput(id, flag, file_flag, value) {
   return value.trim() === ''
     ? update(id, flag, value)
     : { ...update(id, file_flag, '-'), input: value };
+}
+
+/**
+ * Since 1.4.0, `bd` overwrites notes only when told twice.
+ *
+ * @param {IssueId} id
+ * @param {string} value
+ * @returns {Promise<Write>}
+ */
+async function updateNotes(id, value) {
+  if (!(await bdKnowsFlag('update', '--clear-notes'))) {
+    return update(id, '--notes', value);
+  }
+  return {
+    id,
+    args:
+      value.trim() === ''
+        ? ['update', id, '--clear-notes']
+        : ['update', id, '--notes', value, '--force']
+  };
 }
 
 /**

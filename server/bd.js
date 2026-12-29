@@ -350,20 +350,41 @@ async function dropUnknownFlags(args, install) {
   if (!args.some((arg) => OPTIONAL_FLAGS.includes(arg))) {
     return args;
   }
-  const command = args[0];
+  const help = await helpOf(args[0], install);
+  return args.filter(
+    (arg) =>
+      !help || !OPTIONAL_FLAGS.includes(arg) || help.includes(arg.split('=')[0])
+  );
+}
+
+/**
+ * Whether the installed bd lists a flag in the help of a command.
+ *
+ * @param {string} command
+ * @param {string} flag
+ */
+export async function bdKnowsFlag(command, flag) {
+  const install = getBdInstall();
+  const help = install && (await inBdTurn(() => helpOf(command, install)));
+  return Boolean(help?.includes(flag));
+}
+
+/**
+ * @param {string} command
+ * @param {BdInstall} install
+ * @returns {Promise<string>} Empty when bd did not answer.
+ */
+async function helpOf(command, install) {
   let help = install.help.get(command);
   if (help === undefined) {
-    const result = await runBdUnlocked([command, '--help']);
-    if (result.code !== 0) {
-      return args;
+    const { code, stdout } = await runBdUnlocked([command, '--help']);
+    if (code !== 0) {
+      return '';
     }
-    help = result.stdout;
+    help = stdout;
     install.help.set(command, help);
   }
-  const known = help;
-  return args.filter(
-    (arg) => !OPTIONAL_FLAGS.includes(arg) || known.includes(arg.split('=')[0])
-  );
+  return help;
 }
 
 /**
