@@ -66,4 +66,34 @@ describe('views/board closed filter', () => {
     ).map((el) => el.textContent?.trim());
     expect(closed_ids).toEqual(['C-3', 'C-2', 'C-1']);
   });
+
+  test('shows an issue with a custom done status, which has no closing date', async () => {
+    document.body.innerHTML = '<div id="m"></div>';
+    const mount = /** @type {HTMLElement} */ (document.getElementById('m'));
+    const issue_stores = createTestIssueStores();
+    issue_stores.storeOf('tab:board:closed').applyPush({
+      type: 'snapshot',
+      id: 'tab:board:closed',
+      revision: 1,
+      issues: [
+        { id: 'C-1', status: 'closed', closed_at: Date.now() - 1000 },
+        { id: 'C-2', status: 'released', updated_at: Date.now() }
+      ]
+    });
+
+    const view = createBoardView(
+      mount,
+      async () => null,
+      () => {},
+      undefined,
+      issue_stores
+    );
+    await view.load();
+
+    expect(
+      Array.from(mount.querySelectorAll('#closed-col .board-card'), (card) =>
+        card.getAttribute('data-issue-id')
+      )
+    ).toEqual(['C-2', 'C-1']);
+  });
 });
