@@ -596,6 +596,14 @@ describe('ws mutation handlers', () => {
     ['update-status', { id: '--db=/other', status: 'open' }],
     ['add-comment', { id: '--db=/other', text: 'hi' }],
     ['delete-issue', { id: ' --db=/other' }],
+    ['delete-issue', { id: ['--db=/other'] }],
+    ['get-comments', { id: '--db=/other' }],
+    ['update-due', { id: '--db=/other', due: '' }],
+    ['create-issue', { title: 'New', parent: '--db=/other' }],
+    [
+      'subscribe-list',
+      { id: 's', type: 'issue-detail', params: { id: ['--db=/other'] } }
+    ],
     ['dep-add', { a: 'UI-1', b: '--db=/other' }],
     ['dep-add', { a: 'UI-1', b: 'UI-2', view_id: '--db=/other' }],
     ['subscribe-list', { id: 's', type: 'issue-detail', params: { id: '-x' } }],
