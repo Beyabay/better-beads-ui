@@ -762,6 +762,28 @@ export function createDetailView(
   }
 
   /**
+   * @param {Event} ev
+   * @param {string} id
+   */
+  async function onDueChange(ev, id) {
+    const input = /** @type {HTMLInputElement} */ (ev.currentTarget);
+    const { value } = input;
+    // While a year is typed, the field passes through years like 0202.
+    if (value && value < '1900') {
+      return;
+    }
+    const is_saved = await save(
+      'update-due',
+      { id, due: value },
+      'Failed to update the due date'
+    );
+    // Another date can be in the field by now.
+    if (!is_saved && current?.id === id && input.value === value) {
+      input.value = toDateInput(current.due_at);
+    }
+  }
+
+  /**
    * @param {IssueDetail} issue
    */
   function dueTemplate(issue) {
@@ -771,18 +793,7 @@ export function createDetailView(
         type="date"
         aria-label="Due date"
         .value=${toDateInput(issue.due_at)}
-        @change=${(/** @type {Event} */ ev) => {
-          const { value } = /** @type {HTMLInputElement} */ (ev.currentTarget);
-          // While a year is typed, the field passes through years like 0202.
-          if (value && value < '1900') {
-            return;
-          }
-          void save(
-            'update-due',
-            { id: issue.id, due: value },
-            'Failed to update the due date'
-          );
-        }}
+        @change=${(/** @type {Event} */ ev) => void onDueChange(ev, issue.id)}
       />
     </span>`;
   }
