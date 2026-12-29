@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="media/readme/banner.svg" width="100%" alt="Better Beads UI. Your Beads issues, on every screen.">
+  <img src="media/readme/banner.svg" width="100%" alt="Better Beads UI, with Froggor, a round green bead whose hole is its mouth.">
 </p>
 
 <p align="center">
@@ -8,11 +8,11 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/Beyabay/better-beads-ui/releases/latest"><img src="https://img.shields.io/github/v/release/Beyabay/better-beads-ui?style=flat-square&labelColor=1d2433&color=2a4193&label=release" alt="Latest release"></a>
-  <a href="https://github.com/Beyabay/better-beads-ui/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/Beyabay/better-beads-ui/ci.yml?branch=main&style=flat-square&labelColor=1d2433&label=tests" alt="State of the tests"></a>
-  <img src="https://img.shields.io/badge/bd-1.0_or_newer-2a4193?style=flat-square&labelColor=1d2433" alt="Works with bd 1.0 or newer">
-  <img src="https://img.shields.io/badge/Node-22_or_newer-2a4193?style=flat-square&labelColor=1d2433" alt="Needs Node 22 or newer">
-  <a href="LICENSE"><img src="https://img.shields.io/badge/licence-MIT-2a4193?style=flat-square&labelColor=1d2433" alt="Licence: MIT"></a>
+  <a href="https://github.com/Beyabay/better-beads-ui/releases/latest"><img src="https://img.shields.io/github/v/release/Beyabay/better-beads-ui?style=flat-square&labelColor=12283a&color=1b6a66&label=release" alt="Latest release"></a>
+  <a href="https://github.com/Beyabay/better-beads-ui/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/Beyabay/better-beads-ui/ci.yml?branch=main&style=flat-square&labelColor=12283a&label=tests" alt="State of the tests"></a>
+  <img src="https://img.shields.io/badge/bd-1.0_or_newer-1b6a66?style=flat-square&labelColor=12283a" alt="Works with bd 1.0 or newer">
+  <img src="https://img.shields.io/badge/Node-22_or_newer-1b6a66?style=flat-square&labelColor=12283a" alt="Needs Node 22 or newer">
+  <a href="LICENSE"><img src="https://img.shields.io/badge/licence-MIT-1b6a66?style=flat-square&labelColor=12283a" alt="Licence: MIT"></a>
 </p>
 
 <p align="center">
@@ -122,7 +122,7 @@ its spinner adds another 32 px.
 | **Search**         | <kbd>Ctrl</kbd> <kbd>K</kbd> finds issues by id, title, label, person or description, and runs commands.                                                                             |
 | **Filters**        | Words, label, person and epic. They stay when you change the view or reload.                                                                                                         |
 | **Columns**        | Show or hide labels, due dates, the last change and the creation date.                                                                                                               |
-| **Workspaces**     | Switch between projects. Two folders with the same name show their parent folder, and the git branch is next to the name.                                                            |
+| **Workspaces**     | Switch between projects. Each browser tab keeps its own. Two folders with the same name show their parent folder, and the git branch is next to the name.                            |
 | **Links**          | Copy a link that opens an issue in the right workspace.                                                                                                                              |
 | **Live**           | Changes from agents and the terminal appear without a reload.                                                                                                                        |
 | **Agents**         | See which agent holds an issue, if your tools write that into it. The board does not move an issue while an agent holds it.                                                          |
