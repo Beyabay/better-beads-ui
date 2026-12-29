@@ -87,8 +87,7 @@ describe('router', () => {
     await vi.waitFor(() => expect(window.location.hash).toBe('#/board'));
     expect(store.getState().selected_id).toBeNull();
     window.history.back();
-    await settle();
-    expect(window.location.hash).toBe('#/epics');
+    await vi.waitFor(() => expect(window.location.hash).toBe('#/epics'));
     router.stop();
   });
 
