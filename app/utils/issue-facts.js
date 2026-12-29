@@ -4,7 +4,6 @@ import { hasLiveLease, workgraphMeta } from './workgraph-badge.js';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
-/** More blockers than this only make the line longer. */
 const MAX_BLOCKERS = 2;
 
 /**
@@ -27,8 +26,6 @@ function isLate(issue) {
 }
 
 /**
- * Whether an issue deserves the red mark.
- *
  * @param {FactIssue} issue
  */
 export function isUrgent(issue) {
