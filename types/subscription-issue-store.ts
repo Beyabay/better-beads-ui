@@ -35,6 +35,9 @@ export interface SubscriptionIssueStore {
    */
   applyPush(msg: SnapshotMsg | UpsertMsg | DeleteMsg): void;
 
+  /** Whether the first snapshot has arrived. Until then the list is unknown. */
+  hasSnapshot(): boolean;
+
   /** Stable, read-only snapshot of issues for rendering. */
   snapshot(): readonly Issue[];
 

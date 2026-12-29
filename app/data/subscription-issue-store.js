@@ -47,6 +47,7 @@ export function createSubscriptionIssueStore(id, options = {}) {
   let ordered = [];
   /** @type {number} */
   let last_revision = 0;
+  let has_snapshot = false;
   /** @type {Set<() => void>} */
   const listeners = new Set();
   /** @type {boolean} */
@@ -117,6 +118,7 @@ export function createSubscriptionIssueStore(id, options = {}) {
       if (rev <= last_revision) {
         return; // ignore stale snapshot
       }
+      has_snapshot = true;
       items_by_id.clear();
       const items = Array.isArray(msg.issues) ? msg.issues : [];
       for (const it of items) {
@@ -202,6 +204,9 @@ export function createSubscriptionIssueStore(id, options = {}) {
     },
     size() {
       return items_by_id.size;
+    },
+    hasSnapshot() {
+      return has_snapshot;
     },
     /**
      * @param {string} xid

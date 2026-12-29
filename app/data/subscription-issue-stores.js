@@ -162,3 +162,15 @@ export function createSubscriptionIssueStores() {
     // No recompute helpers in vNext; stores are updated directly via push
   };
 }
+
+/**
+ * Whether a list is still on its way. A change to one issue can arrive before
+ * the list does, so a few issues do not mean the list is there.
+ *
+ * @param {{ getStore?: (client_id: string) => { hasSnapshot?: () => boolean } | null } | undefined} issue_stores
+ * @param {string} client_id
+ * @returns {boolean}
+ */
+export function isLoading(issue_stores, client_id) {
+  return issue_stores?.getStore?.(client_id)?.hasSnapshot?.() === false;
+}
