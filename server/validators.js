@@ -4,6 +4,9 @@
  * @import { SubscriptionSpec } from './subscriptions.js'
  */
 
+/** The last moment a `Date` can hold. */
+const LAST_DATE_MS = 8.64e15;
+
 /** A message that breaks the protocol. Its text goes to the client. */
 export class BadRequest extends Error {}
 
@@ -78,7 +81,7 @@ function flag(value, name) {
  * @param {string} name
  */
 function epochMs(value, name) {
-  if (typeof value !== 'number' || !(value >= 0)) {
+  if (typeof value !== 'number' || !(value >= 0 && value <= LAST_DATE_MS)) {
     throw new BadRequest(`${name} must be a time in epoch ms`);
   }
   return value;

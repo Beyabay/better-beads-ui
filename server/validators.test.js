@@ -63,3 +63,12 @@ describe('all-issues params', () => {
     expect(() => parseAllIssues(params)).toThrow(BadRequest);
   });
 });
+
+test.each(['2026-01-01', -1, 1e20])(
+  'rejects closed-issues since %o',
+  (since) => {
+    const payload = { id: 'x', type: 'closed-issues', params: { since } };
+
+    expect(() => parseSubscribeList(payload)).toThrow(BadRequest);
+  }
+);

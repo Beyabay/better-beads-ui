@@ -86,7 +86,15 @@ export function mapSubscriptionToBdArgs(spec, custom_statuses = []) {
       return [...LIST, '--status', 'in_progress'];
     }
     case 'closed-issues': {
-      return [...LIST, '--status', ['closed', ...done_custom].join(',')];
+      const args = [...LIST, '--status', ['closed', ...done_custom].join(',')];
+      if (params.since) {
+        // bd records no closing time for a custom status.
+        args.push(
+          done_custom.length > 0 ? '--updated-after' : '--closed-after',
+          new Date(Number(params.since)).toISOString()
+        );
+      }
+      return args;
     }
     case 'issue-detail': {
       return ['show', String(params.id), '--json', '--include-dependents'];
@@ -250,7 +258,8 @@ export async function fetchListForSubscription(spec, options = {}) {
 }
 
 /**
- * Keep the issues closed since `params.since` (epoch ms).
+ * Keep the issues finished since `params.since` (epoch ms). An issue with a
+ * custom status has no `closed_at`, so its last update counts.
  *
  * @param {SubscriptionSpec} spec
  * @param {FetchListResultSuccess['items']} items
@@ -260,7 +269,9 @@ function applyClosedIssuesFilter(spec, items) {
   if (spec.type !== 'closed-issues' || !(since > 0)) {
     return items;
   }
-  return items.filter(({ closed_at }) => (closed_at ?? 0) >= since);
+  return items.filter(
+    ({ closed_at, updated_at }) => (closed_at ?? updated_at) >= since
+  );
 }
 
 /**
