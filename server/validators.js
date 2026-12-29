@@ -1,137 +1,137 @@
 /**
- * Validation helpers for protocol payloads.
+ * Checks for what clients send.
  *
- * Provides schema checks for subscription specs and selected mutations.
+ * @import { SubscriptionSpec } from './subscriptions.js'
+ */
+
+/** A message that breaks the protocol. Its text goes to the client. */
+export class BadRequest extends Error {}
+
+/**
+ * An id that `bd` does not read as a flag. Only {@link issueId} makes one.
+ *
+ * @typedef {string & { readonly brand: 'IssueId' }} IssueId
  */
 
 /**
- * Known subscription types supported by the server.
- *
- * @type {Set<string>}
+ * @param {unknown} value
+ * @param {string} [name] - What the message calls it.
+ * @returns {IssueId}
  */
-const SUBSCRIPTION_TYPES = new Set([
-  'all-issues',
-  'epics',
-  'blocked-issues',
-  'status-blocked-issues',
-  'ready-issues',
-  'in-progress-issues',
-  'closed-issues',
-  'custom-status-issues',
-  'issue-detail'
-]);
-
-/**
- * Validate a subscribe-list payload and normalize to a SubscriptionSpec.
- *
- * @param {unknown} payload
- * @returns {{ ok: true, id: string, spec: { type: string, params?: Record<string, string|number|boolean> } } | { ok: false, code: 'bad_request', message: string }}
- */
-export function validateSubscribeListPayload(payload) {
-  if (!payload || typeof payload !== 'object') {
-    return {
-      ok: false,
-      code: 'bad_request',
-      message: 'payload must be an object'
-    };
+export function issueId(value, name = 'id') {
+  const id = nonEmptyText(value, name);
+  if (id.startsWith('-')) {
+    throw new BadRequest(`${name} must not start with a dash`);
   }
-  const any =
-    /** @type {{ id?: unknown, type?: unknown, params?: unknown }} */ (payload);
+  return /** @type {IssueId} */ (id);
+}
 
-  const id = typeof any.id === 'string' ? any.id : '';
+/**
+ * @param {unknown} value
+ * @param {string} name
+ */
+export function text(value, name) {
+  if (typeof value !== 'string') {
+    throw new BadRequest(`${name} must be a string`);
+  }
+  return value;
+}
+
+/**
+ * @param {unknown} value
+ * @param {string} name
+ * @returns {string} The text without the space around it.
+ */
+export function nonEmptyText(value, name) {
+  const trimmed = text(value, name).trim();
+  if (trimmed.length === 0) {
+    throw new BadRequest(`${name} must not be empty`);
+  }
+  return trimmed;
+}
+
+/**
+ * @param {unknown} value
+ * @param {readonly string[]} allowed
+ * @param {string} name
+ */
+export function oneOf(value, allowed, name) {
+  if (typeof value !== 'string' || !allowed.includes(value)) {
+    throw new BadRequest(`${name} must be one of: ${allowed.join(', ')}`);
+  }
+  return value;
+}
+
+/**
+ * @param {unknown} value
+ * @param {string} name
+ */
+function flag(value, name) {
+  if (typeof value !== 'boolean') {
+    throw new BadRequest(`${name} must be a boolean`);
+  }
+  return value;
+}
+
+/**
+ * @param {unknown} value
+ * @param {string} name
+ */
+function epochMs(value, name) {
+  if (typeof value !== 'number' || !(value >= 0)) {
+    throw new BadRequest(`${name} must be a time in epoch ms`);
+  }
+  return value;
+}
+
+/**
+ * The lists a client can follow, with the params each one takes.
+ *
+ * @type {Record<string, Record<string, (value: unknown, name: string) => string | number | boolean>>}
+ */
+const LIST_PARAMS = {
+  'all-issues': { closed: flag, parent: issueId },
+  epics: {},
+  'blocked-issues': {},
+  'status-blocked-issues': {},
+  'ready-issues': {},
+  'in-progress-issues': {},
+  'closed-issues': { since: epochMs },
+  'custom-status-issues': {},
+  'issue-detail': { id: issueId }
+};
+
+/**
+ * Check a `subscribe-list` payload.
+ *
+ * @param {Record<string, unknown>} payload
+ * @returns {{ id: string, spec: SubscriptionSpec }}
+ */
+export function parseSubscribeList(payload) {
+  const id = text(payload.id, 'id');
   if (id.length === 0) {
-    return {
-      ok: false,
-      code: 'bad_request',
-      message: 'payload.id must be a non-empty string'
-    };
+    throw new BadRequest('id must not be empty');
   }
-
-  const type = typeof any.type === 'string' ? any.type : '';
-  if (type.length === 0 || !SUBSCRIPTION_TYPES.has(type)) {
-    return {
-      ok: false,
-      code: 'bad_request',
-      message: `payload.type must be one of: ${Array.from(SUBSCRIPTION_TYPES).join(', ')}`
-    };
+  const type = oneOf(payload.type, Object.keys(LIST_PARAMS), 'type');
+  const { params = {} } = payload;
+  if (!params || typeof params !== 'object' || Array.isArray(params)) {
+    throw new BadRequest('params must be an object');
   }
-
-  /** @type {Record<string, string|number|boolean> | undefined} */
-  let params;
-  if (any.params !== undefined) {
-    if (
-      !any.params ||
-      typeof any.params !== 'object' ||
-      Array.isArray(any.params)
-    ) {
-      return {
-        ok: false,
-        code: 'bad_request',
-        message: 'payload.params must be an object when provided'
-      };
-    }
-    params = /** @type {Record<string, string|number|boolean>} */ (any.params);
+  if (type === 'issue-detail' && !('id' in params)) {
+    throw new BadRequest('params.id is missing');
   }
-
-  // Per-type param schemas
-  if (type === 'issue-detail') {
-    const id = String(params?.id ?? '').trim();
-    if (id.length === 0) {
-      return {
-        ok: false,
-        code: 'bad_request',
-        message: 'params.id must be a non-empty string'
-      };
+  /** @type {NonNullable<SubscriptionSpec['params']>} */
+  const parsed = {};
+  for (const [name, value] of Object.entries(params)) {
+    if (!Object.hasOwn(LIST_PARAMS[type], name)) {
+      throw new BadRequest(`type ${type} does not take params.${name}`);
     }
-    params = { id };
-  } else if (type === 'closed-issues') {
-    if (params && 'since' in params) {
-      const since = params.since;
-      const n = typeof since === 'number' ? since : Number.NaN;
-      if (!Number.isFinite(n) || n < 0) {
-        return {
-          ok: false,
-          code: 'bad_request',
-          message: 'params.since must be a non-negative number (epoch ms)'
-        };
-      }
-      params = { since: n };
-    } else {
-      params = undefined;
+    const param = LIST_PARAMS[type][name](value, `params.${name}`);
+    // Off is the default, and the default has one key.
+    if (param !== false) {
+      parsed[name] = param;
     }
-  } else if (type === 'all-issues') {
-    const { closed = false, parent, ...rest } = params || {};
-    const parent_id = typeof parent === 'string' ? parent.trim() : '';
-    if (
-      typeof closed !== 'boolean' ||
-      (parent !== undefined && parent_id.length === 0) ||
-      Object.keys(rest).length > 0
-    ) {
-      return {
-        ok: false,
-        code: 'bad_request',
-        message:
-          'type all-issues accepts only params.closed (boolean) and params.parent (non-empty string)'
-      };
-    }
-    params =
-      closed || parent_id
-        ? {
-            ...(closed ? { closed } : {}),
-            ...(parent_id ? { parent: parent_id } : {})
-          }
-        : undefined;
-  } else {
-    // Other types do not accept params
-    if (params && Object.keys(params).length > 0) {
-      return {
-        ok: false,
-        code: 'bad_request',
-        message: `type ${type} does not accept params`
-      };
-    }
-    params = undefined;
   }
-
-  return { ok: true, id, spec: { type, params } };
+  const has_params = Object.keys(parsed).length > 0;
+  return { id, spec: { type, params: has_params ? parsed : undefined } };
 }

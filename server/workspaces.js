@@ -1,13 +1,16 @@
 /**
  * @import { BdPriority } from './bd.js'
  * @import { FetchListResult } from './list-adapters.js'
+ * @import { HandlerResult } from './results.js'
  * @import { Subscription, SubscriptionSpec } from './subscriptions.js'
+ * @import { IssueId } from './validators.js'
  */
 import path from 'node:path';
 import { runBdJson } from './bd.js';
 import { resolveWorkspaceDatabase } from './db.js';
 import { fetchListForSubscription } from './list-adapters.js';
 import { debug } from './logging.js';
+import { bdFailure } from './results.js';
 import { FollowedList } from './subscriptions.js';
 
 const log = debug('workspaces');
@@ -25,10 +28,6 @@ const CACHE_LIMIT = 500;
  *   refresh_delay_ms?: number
  * }} WorkspaceOptions - Without `watchDb`, only edits made through the server
  *   refresh the lists.
- */
-
-/**
- * @typedef {{ ok: true, items: unknown[] } | { ok: false, error: { code: string, message: string } }} CommentsResult
  */
 
 /**
@@ -50,7 +49,7 @@ export class Workspace {
   #lists = new Map();
   /** @type {Map<string, FetchListResult>} */
   #issue_details = new Map();
-  /** @type {Map<string, CommentsResult>} */
+  /** @type {Map<string, HandlerResult>} */
   #comments = new Map();
   #cache_generation = 0;
 
@@ -174,21 +173,36 @@ export class Workspace {
   }
 
   /**
-   * The comments of an issue.
+   * An issue as the detail list has it.
    *
-   * @param {string} id
-   * @returns {Promise<CommentsResult>}
+   * @param {IssueId} id
+   * @returns {Promise<HandlerResult>}
+   */
+  async showIssue(id) {
+    const spec = { type: 'issue-detail', params: { id } };
+    const result = await this.#fetchList(spec, 'interactive');
+    if (!result.ok) {
+      return result;
+    }
+    const [issue] = result.items;
+    return issue
+      ? { ok: true, value: issue }
+      : bdFailure(`Issue ${id} not found`);
+  }
+
+  /**
+   * @param {IssueId} id
+   * @returns {Promise<HandlerResult>} The list of comments.
    */
   getComments(id) {
     return this.#cached(this.#comments, id, async () => {
       const args = ['comments', id, '--json'];
       const res = await runBdJson(args, { cwd: this.root_dir });
       if (res.code !== 0) {
-        const message = res.stderr || 'bd failed';
-        return { ok: false, error: { code: 'bd_error', message } };
+        return bdFailure(res.stderr);
       }
-      const items = Array.isArray(res.stdoutJson) ? res.stdoutJson : [];
-      return { ok: true, items };
+      const comments = Array.isArray(res.stdoutJson) ? res.stdoutJson : [];
+      return { ok: true, value: comments };
     });
   }
 

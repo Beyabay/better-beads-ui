@@ -1,6 +1,6 @@
 import { createServer } from 'node:http';
 import { beforeEach, describe, expect, test, vi } from 'vitest';
-import { runBdJson } from './bd.js';
+import { runBd } from './bd.js';
 import { fetchListForSubscription } from './list-adapters.js';
 import { attachWsServer, handleMessage } from './ws.js';
 
@@ -85,8 +85,11 @@ describe('refresh after an edit', () => {
     mFetch.mockClear();
 
     // Prepare mutation stubs
-    const mJson = /** @type {import('vitest').Mock} */ (runBdJson);
-    mJson.mockResolvedValueOnce({ code: 0, stdoutJson: { id: 'UI-99' } });
+    vi.mocked(runBd).mockResolvedValueOnce({
+      code: 0,
+      stdout: '{"id":"UI-99"}',
+      stderr: ''
+    });
 
     // Fire a mutation
     const ws = makeSocket();
@@ -120,8 +123,11 @@ describe('refresh after an edit', () => {
     );
     mFetch.mockClear();
 
-    const mJson = /** @type {import('vitest').Mock} */ (runBdJson);
-    mJson.mockResolvedValueOnce({ code: 0, stdoutJson: { id: 'UI-100' } });
+    vi.mocked(runBd).mockResolvedValueOnce({
+      code: 0,
+      stdout: '{"id":"UI-100"}',
+      stderr: ''
+    });
 
     const ws = makeSocket();
     await handleMessage(

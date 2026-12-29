@@ -1,10 +1,11 @@
 /**
  * @import { AddressInfo } from 'node:net'
  */
+import { Buffer } from 'node:buffer';
 import { once } from 'node:events';
 import { createServer } from 'node:http';
 import { WebSocket } from 'ws';
-import { attachWsServer } from '../server/ws.js';
+import { attachWsServer, handleMessage } from '../server/ws.js';
 
 /**
  * Start the WebSocket server on a free port.
@@ -79,4 +80,26 @@ async function connect(url) {
       await once(socket, 'close');
     }
   };
+}
+
+/**
+ * Send one message from a new connection, without a network.
+ *
+ * @param {string} type
+ * @param {unknown} [payload]
+ * @returns {Promise<any>} The reply.
+ */
+export async function requestOnce(type, payload) {
+  /** @type {any[]} */
+  const sent = [];
+  const ws = /** @type {any} */ ({
+    readyState: 1,
+    OPEN: 1,
+    send: (/** @type {string} */ text) => sent.push(JSON.parse(text))
+  });
+  await handleMessage(
+    ws,
+    Buffer.from(JSON.stringify({ id: 'r', type, payload }))
+  );
+  return sent.at(-1);
 }
