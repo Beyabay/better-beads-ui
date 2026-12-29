@@ -15,7 +15,7 @@ function selectScope(label) {
   trigger.click();
   const option = Array.from(
     dropdown.querySelectorAll('.filter-dropdown__option--scope')
-  ).find((opt) => (opt.textContent || '').trim() === label);
+  ).find((opt) => (opt.textContent || '').trim().startsWith(label));
   const radio = /** @type {HTMLInputElement} */ (
     option?.querySelector('input[type="radio"]')
   );
@@ -169,11 +169,9 @@ describe('issues view — status filter model', () => {
   });
 
   test('leaving the Ready scope for a status narrows to that status', async () => {
-    selectScope('Ready only');
+    selectScope('Ready to start');
     await settle();
 
-    selectScope('By status');
-    await settle();
     toggleStatus('Open');
     await settle();
 
@@ -192,7 +190,7 @@ describe('issues view — status filter model', () => {
     toggleStatus('Open');
     await settle();
 
-    selectScope('Ready only');
+    selectScope('Ready to start');
     await settle();
 
     expect(lastIssuesSpecType()).toBe('ready-issues');
@@ -242,7 +240,7 @@ describe('issues view — status filter model', () => {
   test('fast toggles settle on the subscription of the final selection', async () => {
     // No awaits in between: both toggles land before any subscription resolves.
     toggleStatus('In progress');
-    selectScope('Ready only');
+    selectScope('Ready to start');
     await settle();
 
     expect(lastIssuesSpecType()).toBe('ready-issues');
@@ -268,8 +266,7 @@ describe('issues view — status filter model', () => {
   });
 
   test('fast toggles back out of the Ready scope keep the last selection', async () => {
-    selectScope('Ready only');
-    selectScope('By status');
+    selectScope('Ready to start');
     toggleStatus('In progress');
     await settle();
 

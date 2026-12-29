@@ -42,7 +42,7 @@ function checkedStatusLabels() {
 }
 
 /**
- * The label of the selected scope radio.
+ * The text of the selected scope radio, or '' while single statuses are picked.
  *
  * @returns {string}
  */
@@ -271,7 +271,7 @@ describe('issues view — status filter persistence', () => {
 
     await reload();
 
-    expect(selectedScopeLabel()).toBe('Ready only');
+    expect(selectedScopeLabel()).toContain('Ready to start');
     expect(lastIssuesSpecType()).toBe('ready-issues');
   });
 
@@ -283,7 +283,7 @@ describe('issues view — status filter persistence', () => {
 
     await reload();
 
-    expect(selectedScopeLabel()).toBe('By status');
+    expect(selectedScopeLabel()).toBe('');
     expect(checkedStatusLabels()).toEqual(['Open']);
     expect(lastIssuesSpecType()).toBe('all-issues');
     expect(rowIds()).toEqual(['A-1']);
@@ -310,7 +310,7 @@ describe('issues view — status filter persistence', () => {
     await reload();
 
     expect(checkedStatusLabels()).toEqual([]);
-    expect(selectedScopeLabel()).toBe('By status');
+    expect(selectedScopeLabel()).toContain('Open work');
     expect(rowIds()).toEqual(['A-1', 'B-1', 'C-1']);
   });
 

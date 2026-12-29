@@ -1,14 +1,18 @@
 /**
  * @import { MessageType } from './protocol.js'
- * @import { StatusFilter } from './utils/status.js'
- * @import { WantedList } from './data/tab-subscriptions.js'
  */
 import { html, render } from 'lit-html';
-import { createListSelectors } from './data/list-selectors.js';
+import {
+  loadPreferences,
+  savePreferences,
+  saveWorkspace,
+  savedWorkspace
+} from './data/preferences.js';
 import { createDataLayer } from './data/providers.js';
 import { createSubscriptionIssueStores } from './data/subscription-issue-stores.js';
 import { createSubscriptionStore } from './data/subscriptions-store.js';
 import { createTabSubscriptions } from './data/tab-subscriptions.js';
+import { listsFor } from './data/view-lists.js';
 import {
   createHashRouter,
   parseHash,
@@ -17,27 +21,25 @@ import {
 } from './router.js';
 import { createStore } from './state.js';
 import { createActivityIndicator } from './utils/activity-indicator.js';
-import { ISSUE_TYPES } from './utils/issue-type.js';
+import { errorText } from './utils/errors.js';
 import { issueHashFor } from './utils/issue-url.js';
-import { normalizeLabelFilter } from './utils/label-filter.js';
 import { debug } from './utils/logging.js';
-import {
-  getCustomStatuses,
-  isDoneStatus,
-  normalizeStatusFilters,
-  openCustomStatuses,
-  setCustomStatuses
-} from './utils/status.js';
+import { listenForShortcuts } from './utils/shortcuts.js';
+import { getCustomStatuses, setCustomStatuses } from './utils/status.js';
+import { initTheme, toggleTheme } from './utils/theme.js';
 import { showToast } from './utils/toast.js';
+import { workspaceName } from './utils/workspace-name.js';
 import { createBoardView } from './views/board.js';
 import { createDetailView } from './views/detail.js';
 import { createEpicsView } from './views/epics.js';
 import { createFatalErrorDialog } from './views/fatal-error-dialog.js';
 import { createIssueDialog } from './views/issue-dialog.js';
-import { createLabelPicker } from './views/label-picker.js';
 import { createListView } from './views/list.js';
 import { createTopNav } from './views/nav.js';
 import { createNewIssueDialog } from './views/new-issue-dialog.js';
+import { createPalette } from './views/palette.js';
+import { createShortcutsDialog } from './views/shortcuts-dialog.js';
+import { createSuggestions } from './views/suggestions.js';
 import { createWorkspacePicker } from './views/workspace-picker.js';
 import { createWsClient } from './ws.js';
 
@@ -52,6 +54,7 @@ export function bootstrap(root_element) {
 
   // Render route shells (nav is mounted in header)
   const shell = html`
+    <h1 class="visually-hidden" id="view-title"></h1>
     <section id="issues-root" class="route issues">
       <aside id="list-panel" class="panel"></aside>
     </section>
@@ -141,8 +144,23 @@ export function bootstrap(root_element) {
         }
       });
     }
-    // Derived list selectors: render from per-subscription snapshots
-    const listSelectors = createListSelectors(sub_issue_stores);
+
+    // One change can fail every list on the screen: say it once.
+    let list_error_at = -Infinity;
+    client.on('list-error', (payload) => {
+      const p = /** @type {any} */ (payload);
+      if (
+        !String(p?.id).startsWith('tab:') ||
+        Date.now() - list_error_at < 10_000
+      ) {
+        return;
+      }
+      list_error_at = Date.now();
+      showToast(
+        `This list may be out of date: ${errorText(p.error, 'Beads did not answer')}`,
+        'error'
+      );
+    });
 
     const tab_subscriptions = createTabSubscriptions({
       subscribeList: (client_id, spec) =>
@@ -167,6 +185,7 @@ export function bootstrap(root_element) {
     async function clearAndResubscribe() {
       log('clearing all subscriptions for workspace switch');
       tab_subscriptions.clearStores();
+      epics_view.leave();
       // The detail dialog follows the workspace. The store subscriber only
       // subscribes when the selected id changes, so re-subscribe it here,
       // ahead of the lists so the open issue does not wait for them.
@@ -180,9 +199,11 @@ export function bootstrap(root_element) {
         subscribeDetail(s.selected_id);
       }
       await tab_subscriptions.reset();
-      tab_subscriptions.sync(listsForView(store.getState()));
+      tab_subscriptions.sync(listsFor(store.getState()));
       // The new workspace may configure other custom statuses
       void loadCustomStatuses();
+      void loadLabels();
+      void checkJira();
     }
 
     /**
@@ -195,15 +216,60 @@ export function bootstrap(root_element) {
         const result = await client.send('get-statuses', {});
         if (result && Array.isArray(result.custom_statuses)) {
           setCustomStatuses(result.custom_statuses);
-          const custom_statuses = [...getCustomStatuses()];
-          window.localStorage.setItem(
-            'beads-ui.statuses',
-            JSON.stringify(custom_statuses)
-          );
-          store.setState({ custom_statuses });
+          store.setState({ custom_statuses: [...getCustomStatuses()] });
         }
       } catch (err) {
         log('failed to load custom statuses: %o', err);
+      }
+    }
+
+    /** Say so when the installed bd is older than what this app is made for. */
+    async function checkBeadsVersion() {
+      const notice = document.getElementById('app-notice');
+      try {
+        const bd = await client.send('get-capabilities', {});
+        if (notice && bd?.bd_supported === false) {
+          notice.textContent = `Some things may not work: Beads ${bd.bd_version} is installed, and this app needs ${bd.bd_minimum} or newer.`;
+          notice.hidden = false;
+        }
+      } catch (err) {
+        log('failed to read the bd version: %o', err);
+      }
+    }
+
+    let has_jira = false;
+
+    /** The Jira actions only show in a workspace that is set up for Jira. */
+    async function checkJira() {
+      try {
+        const jira = await client.send('jira-status', {});
+        has_jira = jira?.configured === true;
+      } catch (err) {
+        has_jira = false;
+        log('failed to read the Jira status: %o', err);
+      }
+      detail?.setJira(has_jira);
+    }
+
+    async function pullFromJira() {
+      showToast('Getting issues from Jira…');
+      try {
+        await tracked_send('jira-pull', {});
+        showToast('Issues from Jira are up to date', 'success');
+      } catch (err) {
+        showToast(errorText(err, 'Jira did not answer'), 'error');
+      }
+    }
+
+    /** Load the labels the filter offers. */
+    async function loadLabels() {
+      try {
+        const result = await client.send('list-labels', {});
+        if (Array.isArray(result)) {
+          store.setState({ labels: result.map(String) });
+        }
+      } catch (err) {
+        log('failed to load labels: %o', err);
       }
     }
 
@@ -230,12 +296,12 @@ export function bootstrap(root_element) {
             }
           });
           // Persist preference
-          window.localStorage.setItem('beads-ui.workspace', workspace_path);
+          saveWorkspace(workspace_path);
           // Clear and resubscribe if workspace actually changed
           if (result.changed) {
             await clearAndResubscribe();
             showToast(
-              'Switched to ' + getProjectName(workspace_path),
+              'Switched to ' + workspaceName(workspace_path),
               'success',
               2000
             );
@@ -246,18 +312,6 @@ export function bootstrap(root_element) {
         showToast('Failed to switch workspace', 'error', 3000);
         throw err;
       }
-    }
-
-    /**
-     * Extract project name from path.
-     *
-     * @param {string} path
-     * @returns {string}
-     */
-    function getProjectName(path) {
-      if (!path) return 'Unknown';
-      const parts = path.split('/').filter(Boolean);
-      return parts.length > 0 ? parts[parts.length - 1] : 'Unknown';
     }
 
     /**
@@ -291,7 +345,8 @@ export function bootstrap(root_element) {
             path: ws.path,
             database: ws.database,
             pid: ws.pid,
-            version: ws.version
+            version: ws.version,
+            branch: ws.branch
           }));
           const current = result.current
             ? {
@@ -312,7 +367,7 @@ export function bootstrap(root_element) {
               : available.find((/** @type {{ path: string }} */ ws) =>
                   sameWorkspace(ws.path, linked)
                 );
-          const saved = window.localStorage.getItem('beads-ui.workspace');
+          const saved = savedWorkspace();
           /** @type {string | null} */
           let target = null;
           if (linked_ws) {
@@ -338,7 +393,7 @@ export function bootstrap(root_element) {
             if (linked_ws) {
               // The server is already there, so nothing switches, but the
               // link still decides where a later reload lands.
-              window.localStorage.setItem('beads-ui.workspace', linked_ws.path);
+              saveWorkspace(linked_ws.path);
             }
             // Another client may have moved the server since this tab
             // subscribed. No switch is sent here, so nothing else would
@@ -407,101 +462,8 @@ export function bootstrap(root_element) {
       };
       client.onConnection(onConn);
     }
-    // Register the custom statuses remembered from the last page load before
-    // the persisted filters are normalized; the server's answer replaces them.
-    try {
-      const raw_statuses = window.localStorage.getItem('beads-ui.statuses');
-      if (raw_statuses) {
-        setCustomStatuses(JSON.parse(raw_statuses));
-      }
-    } catch (err) {
-      log('custom statuses parse error: %o', err);
-    }
-    // Load persisted filters (status/search/type/label) from localStorage
-    /** @type {{ status: StatusFilter[], search: string, type: string, label: string }} */
-    let persisted_filters = { status: [], search: '', type: '', label: '' };
-    try {
-      const raw = window.localStorage.getItem('beads-ui.filters');
-      if (raw) {
-        const obj = JSON.parse(raw);
-        if (obj && typeof obj === 'object') {
-          const ALLOWED = ISSUE_TYPES;
-          let parsed_type = '';
-          if (typeof obj.type === 'string' && ALLOWED.includes(obj.type)) {
-            parsed_type = obj.type;
-          } else if (Array.isArray(obj.types)) {
-            // Backwards compatibility: pick first valid from previous array format
-            let first_valid = '';
-            for (const it of obj.types) {
-              if (ALLOWED.includes(String(it))) {
-                first_valid = /** @type {string} */ (it);
-                break;
-              }
-            }
-            parsed_type = first_valid;
-          }
-          persisted_filters = {
-            // Tolerates the legacy scalar form and drops unknown members; an
-            // entirely invalid value degrades to "all issues".
-            status: normalizeStatusFilters(obj.status),
-            search: typeof obj.search === 'string' ? obj.search : '',
-            type: parsed_type,
-            label: normalizeLabelFilter(obj.label)
-          };
-        }
-      }
-    } catch (err) {
-      log('filters parse error: %o', err);
-    }
-    // Load last-view from storage
-    /** @type {'issues'|'epics'|'board'} */
-    let last_view = 'issues';
-    try {
-      const raw_view = window.localStorage.getItem('beads-ui.view');
-      if (
-        raw_view === 'issues' ||
-        raw_view === 'epics' ||
-        raw_view === 'board'
-      ) {
-        last_view = raw_view;
-      }
-    } catch (err) {
-      log('view parse error: %o', err);
-    }
-    // Load board preferences
-    /** @type {{ closed_filter: 'today'|'3'|'7' }} */
-    let persistedBoard = { closed_filter: 'today' };
-    try {
-      const raw_board = window.localStorage.getItem('beads-ui.board');
-      if (raw_board) {
-        const obj = JSON.parse(raw_board);
-        if (obj && typeof obj === 'object') {
-          const cf = String(obj.closed_filter || 'today');
-          if (cf === 'today' || cf === '3' || cf === '7') {
-            persistedBoard.closed_filter = cf;
-          }
-        }
-      }
-    } catch (err) {
-      log('board prefs parse error: %o', err);
-    }
-
-    const store = createStore({
-      filters: persisted_filters,
-      view: last_view,
-      board: persistedBoard,
-      custom_statuses: [...getCustomStatuses()]
-    });
-    let persisted_filters_json = JSON.stringify({
-      status: persisted_filters.status,
-      search: persisted_filters.search,
-      type: persisted_filters.type,
-      label: persisted_filters.label
-    });
-    let persisted_board_json = JSON.stringify({
-      closed_filter: persistedBoard.closed_filter
-    });
-    let persisted_view_value = last_view;
+    const store = createStore(loadPreferences());
+    savePreferences(store);
     // A link can also arrive in a loaded tab: pasted into the address bar,
     // reached with back or forward, or clicked inside the board. Resolve its
     // workspace as on a fresh load. This listener is added before the router
@@ -518,13 +480,8 @@ export function bootstrap(root_element) {
      * @param {string} type
      * @param {unknown} payload
      */
-    const transport = async (type, payload) => {
-      try {
-        return await tracked_send(/** @type {MessageType} */ (type), payload);
-      } catch {
-        return [];
-      }
-    };
+    const transport = (type, payload) =>
+      tracked_send(/** @type {MessageType} */ (type), payload);
     // Top navigation (optional mount)
     if (nav_mount) {
       createTopNav(nav_mount, store, router);
@@ -533,28 +490,22 @@ export function bootstrap(root_element) {
     // Workspace picker (mount now that store exists)
     const workspace_mount = document.getElementById('workspace-picker');
     if (workspace_mount) {
-      // A label belongs to one workspace's issues: picking another workspace
-      // clears the label filter. Restoring the saved workspace on load keeps it.
+      // Labels, people and epics belong to one workspace: picking another
+      // clears those filters. Restoring the saved workspace on load keeps them.
       createWorkspacePicker(workspace_mount, store, async (workspace_path) => {
         await handleWorkspaceChange(workspace_path);
-        store.setState({ filters: { label: '' } });
+        store.setState({ filters: { label: '', assignee: '', epic: '' } });
       });
-    }
-    // Label picker: one label filter shared by the Issues, Board and Epics views
-    const label_mount = document.getElementById('label-picker');
-    if (label_mount) {
-      createLabelPicker(label_mount, store, transport);
     }
     // Load workspaces after WebSocket is connected
     void loadWorkspaces();
-    void loadCustomStatuses();
 
     // Global New Issue dialog (UI-106) mounted at root so it is always visible
     const new_issue_dialog = createNewIssueDialog(
       root_element,
       (type, payload) => tracked_send(type, payload),
       router,
-      store
+      sub_issue_stores
     );
     // Header button
     try {
@@ -568,27 +519,9 @@ export function bootstrap(root_element) {
       // ignore missing header
     }
 
-    // Local transport shim: for list-issues, serve from local listSelectors;
-    // otherwise forward to ws transport for mutations/show.
-    /**
-     * @param {MessageType} type
-     * @param {unknown} payload
-     */
-    const listTransport = async (type, payload) => {
-      if (type === 'list-issues') {
-        try {
-          return listSelectors.selectIssuesFor('tab:issues');
-        } catch (err) {
-          log('list selectors failed: %o', err);
-          return [];
-        }
-      }
-      return transport(type, payload);
-    };
-
     const issues_view = createListView(
       list_mount,
-      /** @type {any} */ (listTransport),
+      transport,
       (hash) => {
         const id = parseHash(hash);
         if (id) {
@@ -596,46 +529,55 @@ export function bootstrap(root_element) {
         }
       },
       store,
-      subscriptions,
       sub_issue_stores
     );
-    // Persist filter changes to localStorage
-    store.subscribe((s) => {
-      const data = {
-        status: normalizeStatusFilters(s.filters.status),
-        search: s.filters.search,
-        type: typeof s.filters.type === 'string' ? s.filters.type : '',
-        label: s.filters.label
-      };
-      const next_json = JSON.stringify(data);
-      if (next_json !== persisted_filters_json) {
-        window.localStorage.setItem('beads-ui.filters', next_json);
-        persisted_filters_json = next_json;
-      }
-    });
-    // Persist board preferences
-    store.subscribe((s) => {
-      const next_json = JSON.stringify({
-        closed_filter: s.board.closed_filter
-      });
-      if (next_json !== persisted_board_json) {
-        window.localStorage.setItem('beads-ui.board', next_json);
-        persisted_board_json = next_json;
-      }
-    });
     void issues_view.load();
 
-    // Dialog for issue details (UI-104)
-    const dialog = createIssueDialog(detail_mount, store, () => {
-      // Close: clear selection and return to current view
-      const s = store.getState();
+    /**
+     * The issue before or after another one, in the order the view behind the
+     * panel shows them.
+     *
+     * @param {string | null} id
+     * @param {1 | -1} step
+     */
+    function neighbourOf(id, step) {
+      const root = document.getElementById(`${store.getState().view}-root`);
+      const ids = Array.from(
+        root?.querySelectorAll('[data-issue-id]') || [],
+        (el) => el.getAttribute('data-issue-id') || ''
+      );
+      const index = ids.indexOf(id || '');
+      return index === -1 ? null : ids[index + step] || null;
+    }
+
+    /**
+     * @param {'issues' | 'epics' | 'board'} view
+     */
+    function closeIssue(view) {
+      // The router keeps a selected issue in the address.
       store.setState({ selected_id: null });
-      try {
-        /** @type {'issues'|'epics'|'board'} */
-        const v = s.view || 'issues';
-        router.gotoView(v);
-      } catch {
-        // ignore
+      router.gotoView(view);
+    }
+
+    const dialog = createIssueDialog(detail_mount, {
+      onClose: () => closeIssue(store.getState().view),
+      canStep: (step) =>
+        neighbourOf(store.getState().selected_id, step) !== null,
+      onStep(step) {
+        const id = neighbourOf(store.getState().selected_id, step);
+        if (id) {
+          router.gotoIssue(id);
+        }
+      },
+      linkFor(id) {
+        const { view, workspace } = store.getState();
+        const link = new URL(window.location.href);
+        link.hash =
+          issueHashFor(view, id) +
+          (workspace.current
+            ? `&workspace=${encodeURIComponent(workspace.current.path)}`
+            : '');
+        return link.href;
       }
     });
 
@@ -664,9 +606,7 @@ export function bootstrap(root_element) {
         if (id) {
           router.gotoIssue(id);
         } else {
-          // No issue ID - navigate to view (closes dialog)
-          const view = parseView(hash);
-          router.gotoView(view);
+          closeIssue(parseView(hash));
         }
       },
       sub_issue_stores
@@ -726,7 +666,7 @@ export function bootstrap(root_element) {
         })
         .catch((err) => {
           log('detail subscribe failed: %o', err);
-          showFatalFromError(err, 'issue details');
+          detail?.showError(id, err);
         });
     }
 
@@ -783,95 +723,9 @@ export function bootstrap(root_element) {
       data,
       (id) => router.gotoIssue(id),
       store,
-      subscriptions,
       sub_issue_stores,
       transport
     );
-    /**
-     * Compute subscription spec for Issues tab based on filters.
-     *
-     * A lone selection can be served by a dedicated server-side list; a union
-     * of several statuses cannot, so it falls back to all-issues and lets the
-     * list view narrow the rows client-side.
-     *
-     * @param {{ status?: unknown }} filters
-     * @returns {{ type: string, params?: Record<string, string|number|boolean> }}
-     */
-    function computeIssuesSpec(filters) {
-      const selected = normalizeStatusFilters(filters?.status);
-      if (selected.length === 1) {
-        if (selected[0] === 'ready') {
-          return { type: 'ready-issues' };
-        }
-        if (selected[0] === 'in_progress') {
-          return { type: 'in-progress-issues' };
-        }
-      }
-      // Finished statuses only (`closed`, custom `done` ones): the closed list
-      // holds them all, and the list view narrows the rows client-side.
-      if (selected.length > 0 && selected.every((s) => isDoneStatus(s))) {
-        return { type: 'closed-issues' };
-      }
-      // No selection, a status without a dedicated list (e.g. open), or a
-      // union of several: fetch everything and filter locally.
-      return { type: 'all-issues' };
-    }
-
-    /**
-     * The lists the active view needs, by client id.
-     *
-     * The Blocked column has two sources: `bd blocked` reports only issues
-     * blocked by a dependency, so issues whose stored status is `blocked` need
-     * a list of their own. One list holds every open custom status; the Board
-     * splits it into a column per status.
-     *
-     * @param {{ view: 'issues'|'epics'|'board', filters: any }} s
-     * @returns {Record<string, WantedList>}
-     */
-    function listsForView(s) {
-      if (s.view === 'issues') {
-        return {
-          'tab:issues': {
-            spec: computeIssuesSpec(s.filters || {}),
-            title: 'issues list'
-          }
-        };
-      }
-      if (s.view === 'epics') {
-        return { 'tab:epics': { spec: { type: 'epics' }, title: 'epics' } };
-      }
-      /** @type {Record<string, WantedList>} */
-      const lists = {
-        'tab:board:ready': {
-          spec: { type: 'ready-issues' },
-          title: 'board (Ready)'
-        },
-        'tab:board:in-progress': {
-          spec: { type: 'in-progress-issues' },
-          title: 'board (In Progress)'
-        },
-        'tab:board:closed': {
-          spec: { type: 'closed-issues' },
-          title: 'board (Closed)'
-        },
-        'tab:board:blocked': {
-          spec: { type: 'blocked-issues' },
-          title: 'board (Blocked)'
-        },
-        'tab:board:status-blocked': {
-          spec: { type: 'status-blocked-issues' },
-          title: 'board (Blocked)'
-        }
-      };
-      if (openCustomStatuses().length > 0) {
-        lists['tab:board:custom'] = {
-          spec: { type: 'custom-status-issues' },
-          title: 'board (custom statuses)'
-        };
-      }
-      return lists;
-    }
-
     /**
      * Manage route visibility and list subscriptions per view.
      *
@@ -885,87 +739,132 @@ export function bootstrap(root_element) {
         board_root.hidden = s.view !== 'board';
         // detail_mount visibility handled in subscription above
       }
+      const view_title = document.getElementById('view-title');
+      if (view_title) {
+        view_title.textContent = {
+          issues: 'Issues',
+          epics: 'Epics',
+          board: 'Board'
+        }[s.view];
+      }
       // Ensure subscriptions for the active tab before loading the view to
       // avoid empty initial renders due to racing list-delta.
-      tab_subscriptions.sync(listsForView(s));
-      if (!s.selected_id && s.view === 'epics') {
+      tab_subscriptions.sync(listsFor(s));
+      if (s.view === 'epics') {
         void epics_view.load();
+      } else {
+        epics_view.leave();
       }
       if (!s.selected_id && s.view === 'board') {
         void board_view.load();
-      }
-      if (s.view !== persisted_view_value) {
-        window.localStorage.setItem('beads-ui.view', s.view);
-        persisted_view_value = s.view;
       }
     };
     store.subscribe(onRouteChange);
     // Ensure initial state is reflected (fixes reload on #/epics)
     onRouteChange(store.getState());
+    // After the lists: the server runs one bd command at a time.
+    void loadCustomStatuses();
+    void loadLabels();
+    void checkJira();
+    void checkBeadsVersion();
 
-    // Keyboard shortcuts: Ctrl/Cmd+N opens new issue; Ctrl/Cmd+Enter submits inside dialog
-    window.addEventListener('keydown', (ev) => {
-      const is_modifier = ev.ctrlKey || ev.metaKey;
-      const key = String(ev.key || '').toLowerCase();
-      const target = /** @type {HTMLElement} */ (ev.target);
-      const tag =
-        target && target.tagName ? String(target.tagName).toLowerCase() : '';
-      const is_editable =
-        tag === 'input' ||
-        tag === 'textarea' ||
-        tag === 'select' ||
-        (target &&
-          typeof target.isContentEditable === 'boolean' &&
-          target.isContentEditable);
-      if (is_modifier && key === 'n') {
-        // Do not hijack when typing in inputs; common UX
-        if (!is_editable) {
-          ev.preventDefault();
-          new_issue_dialog.open();
+    createSuggestions(
+      document.body.appendChild(document.createElement('div')),
+      sub_issue_stores
+    );
+    // After the views, so that the list behind the panel is up to date.
+    sub_issue_stores.subscribe(() => dialog.refresh());
+    const shortcuts_dialog = createShortcutsDialog(root_element);
+    const palette = createPalette(root_element, {
+      issue_stores: sub_issue_stores,
+      subscribeList: (client_id, spec) =>
+        subscriptions.subscribeList(client_id, spec),
+      gotoIssue: (id) => router.gotoIssue(id),
+      getCommands: () => [
+        {
+          title: 'New issue',
+          hint: 'C',
+          glyph: 'plus',
+          run: () => new_issue_dialog.open()
+        },
+        {
+          title: 'Go to Issues',
+          hint: '1',
+          glyph: 'list',
+          run: () => router.gotoView('issues')
+        },
+        {
+          title: 'Go to Board',
+          hint: '2',
+          glyph: 'board',
+          run: () => router.gotoView('board')
+        },
+        {
+          title: 'Go to Epics',
+          hint: '3',
+          glyph: 'epics',
+          run: () => router.gotoView('epics')
+        },
+        ...(has_jira
+          ? [
+              {
+                title: 'Get issues from Jira',
+                glyph: /** @type {const} */ ('arrow_down'),
+                run: () => void pullFromJira()
+              }
+            ]
+          : []),
+        {
+          title: 'Switch between light and dark',
+          hint: 'T',
+          glyph: 'moon',
+          run: toggleTheme
+        },
+        {
+          title: 'Keyboard shortcuts',
+          hint: '?',
+          glyph: 'keyboard',
+          run: () => shortcuts_dialog.open()
         }
-      }
+      ]
+    });
+    document
+      .getElementById('search-btn')
+      ?.addEventListener('click', () => palette.open());
+
+    /** From there the view itself moves the focus. */
+    function focusFirstIssue() {
+      /** @type {HTMLElement | null} */
+      const first = document.querySelector(
+        '.route:not([hidden]) :is(tr, .board-card, .epic-header__title)[data-issue-id]'
+      );
+      first?.focus();
+    }
+
+    listenForShortcuts({
+      n: { ctrl: true, run: () => new_issue_dialog.open() },
+      k: { ctrl: true, everywhere: true, run: () => palette.open() },
+      '/': { run: () => palette.open() },
+      c: { run: () => new_issue_dialog.open() },
+      1: { run: () => router.gotoView('issues') },
+      2: { run: () => router.gotoView('board') },
+      3: { run: () => router.gotoView('epics') },
+      f: {
+        run: () =>
+          /** @type {HTMLElement | null} */ (
+            document.querySelector('.route:not([hidden]) .filters input')
+          )?.focus()
+      },
+      j: { run: focusFirstIssue },
+      t: { run: toggleTheme },
+      '?': { run: () => shortcuts_dialog.open() }
     });
   }
 }
 
 if (typeof window !== 'undefined' && typeof document !== 'undefined') {
   window.addEventListener('DOMContentLoaded', () => {
-    // Initialize theme from saved preference or OS preference
-    try {
-      const saved = window.localStorage.getItem('beads-ui.theme');
-      const prefersDark =
-        window.matchMedia &&
-        window.matchMedia('(prefers-color-scheme: dark)').matches;
-      const initial =
-        saved === 'dark' || saved === 'light'
-          ? saved
-          : prefersDark
-            ? 'dark'
-            : 'light';
-      document.documentElement.setAttribute('data-theme', initial);
-      const sw = /** @type {HTMLInputElement|null} */ (
-        document.getElementById('theme-switch')
-      );
-      if (sw) {
-        sw.checked = initial === 'dark';
-      }
-    } catch {
-      // ignore theme init errors
-    }
-
-    // Wire up theme switch in header
-    const themeSwitch = /** @type {HTMLInputElement|null} */ (
-      document.getElementById('theme-switch')
-    );
-    if (themeSwitch) {
-      themeSwitch.addEventListener('change', () => {
-        const mode = themeSwitch.checked ? 'dark' : 'light';
-        document.documentElement.setAttribute('data-theme', mode);
-        window.localStorage.setItem('beads-ui.theme', mode);
-      });
-    }
-
-    /** @type {HTMLElement|null} */
+    initTheme();
     const app_root = document.getElementById('app');
     if (app_root) {
       bootstrap(app_root);

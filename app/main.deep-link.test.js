@@ -74,9 +74,33 @@ describe('deep link on initial load (UI-44)', () => {
     const title = /** @type {HTMLElement} */ (
       document.getElementById('issue-dialog-title')
     );
-    expect(title && title.textContent).toBe('UI-2');
+    expect(title.textContent?.trim()).toBe('UI-2');
 
     // The list renders asynchronously from push-only stores; dialog is open
     // and shows the correct id, which is sufficient for deep-link behavior.
+  });
+
+  test('offers the previous issue once the list behind the link arrives', async () => {
+    window.location.hash = '#/issues?issue=UI-2';
+    document.body.innerHTML = '<main id="app"></main>';
+    const client = /** @type {any} */ (createWsClient());
+    bootstrap(/** @type {HTMLElement} */ (document.getElementById('app')));
+    const previous = () =>
+      /** @type {HTMLButtonElement} */ (
+        document.querySelector('#issue-dialog [aria-label="Previous issue"]')
+      );
+    await vi.waitFor(() => expect(previous()).not.toBeNull());
+
+    client._trigger('snapshot', {
+      type: 'snapshot',
+      id: 'tab:issues',
+      revision: 1,
+      issues
+    });
+    await vi.waitFor(() =>
+      expect(document.querySelector('[data-issue-id="UI-1"]')).not.toBeNull()
+    );
+
+    expect(previous().disabled).toBe(false);
   });
 });

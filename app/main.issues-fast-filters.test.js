@@ -19,7 +19,7 @@ function toggleFilter(dropdownIndex, optionText) {
   // Find and click the checkbox
   const option = Array.from(
     dropdown.querySelectorAll('.filter-dropdown__option')
-  ).find((opt) => opt.textContent?.includes(optionText));
+  ).find((opt) => opt.textContent?.trim() === optionText);
   const checkbox = /** @type {HTMLInputElement} */ (
     option?.querySelector('input[type="checkbox"]')
   );
@@ -39,7 +39,7 @@ function selectScope(label) {
   trigger.click();
   const option = Array.from(
     dropdown.querySelectorAll('.filter-dropdown__option--scope')
-  ).find((opt) => (opt.textContent || '').trim() === label);
+  ).find((opt) => (opt.textContent || '').trim().startsWith(label));
   const radio = /** @type {HTMLInputElement} */ (
     option?.querySelector('input[type="radio"]')
   );
@@ -135,10 +135,8 @@ describe('issues view — fast filter switching', () => {
 
     // Quickly toggle status: all -> ready -> in_progress before any server data
     // all -> ready
-    selectScope('Ready only');
-    // ready -> in_progress (fast); the Ready scope disables the status
-    // checkboxes, so leaving it is part of the switch
-    selectScope('By status');
+    selectScope('Ready to start');
+    // ready -> in_progress
     toggleFilter(0, 'In progress');
     // Allow store subscriptions and sub_issue_stores.register to run
     await Promise.resolve();
