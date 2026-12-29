@@ -1,9 +1,17 @@
+/**
+ * @import { ChildProcess } from 'node:child_process'
+ * @import { BdCommand } from './bd-binary.js'
+ */
 import { spawn } from 'node:child_process';
+import fs from 'node:fs';
+import { findBd } from './bd-binary.js';
 import { resolveDbPath } from './db.js';
 import { debug } from './logging.js';
 
 const log = debug('bd');
 const BD_INTERACTIVE_BURST_LIMIT = 4;
+const BD_NOT_FOUND =
+  'bd was not found. Install Beads (https://github.com/gastownhall/beads#-installation), or set the environment variable BD_BIN to the path of bd.';
 
 /**
  * @typedef {'interactive' | 'background'} BdPriority
@@ -51,16 +59,36 @@ export async function getGitUserName(options = {}) {
 }
 
 /**
- * Resolve the bd executable path.
+ * The bd in use. Replaced when bd was moved, removed or upgraded.
  *
- * @returns {string}
+ * @typedef {{ lookup: string, modified_at: number, command: BdCommand }} BdInstall
  */
-export function getBdBin() {
-  const env_value = process.env.BD_BIN;
-  if (env_value && env_value.length > 0) {
-    return env_value;
+
+/** @type {BdInstall | null} */
+let known_bd = null;
+
+/**
+ * @returns {BdInstall | null}
+ */
+function getBdInstall() {
+  const lookup = `${process.env.BD_BIN}\0${process.env.PATH}`;
+  if (
+    known_bd?.lookup === lookup &&
+    known_bd.modified_at === modifiedAt(known_bd.command)
+  ) {
+    return known_bd;
   }
-  return 'bd';
+  const command = findBd();
+  known_bd = command && { lookup, modified_at: modifiedAt(command), command };
+  return known_bd;
+}
+
+/**
+ * @param {BdCommand} command
+ */
+function modifiedAt({ command, args: [script] }) {
+  const stat = fs.statSync(script || command, { throwIfNoEntry: false });
+  return stat ? stat.mtimeMs : 0;
 }
 
 /**
@@ -85,8 +113,11 @@ export function runBd(args, options = {}) {
  * @param {{ cwd?: string, env?: Record<string, string | undefined>, timeout_ms?: number }} [options]
  * @returns {Promise<{ code: number, stdout: string, stderr: string }>}
  */
-function runBdUnlocked(args, options = {}) {
-  const bin = getBdBin();
+async function runBdUnlocked(args, options = {}) {
+  const bd = getBdInstall()?.command;
+  if (!bd) {
+    return { code: 127, stdout: '', stderr: BD_NOT_FOUND };
+  }
 
   // Set BEADS_DB only when the workspace has a local SQLite DB.
   // Do not force BEADS_DB from global fallback paths; this can override
@@ -100,19 +131,26 @@ function runBdUnlocked(args, options = {}) {
     env_with_db.BEADS_DB = db_path.path;
   }
 
+  const cwd = options.cwd || process.cwd();
   const spawn_opts = {
-    cwd: options.cwd || process.cwd(),
+    cwd,
     env: env_with_db,
     shell: false,
     windowsHide: true
   };
 
   /** @type {string[]} */
-  const final_args = buildBdArgs(args);
+  const final_args = [...bd.args, ...buildBdArgs(args)];
+
+  /** @type {ChildProcess} */
+  let child;
+  try {
+    child = spawn(bd.command, final_args, spawn_opts);
+  } catch (err) {
+    return startFailure(bd, cwd, err);
+  }
 
   return new Promise((resolve) => {
-    const child = spawn(bin, final_args, spawn_opts);
-
     /** @type {string[]} */
     const out_chunks = [];
     /** @type {string[]} */
@@ -155,9 +193,8 @@ function runBdUnlocked(args, options = {}) {
     };
 
     child.on('error', (err) => {
-      // Treat spawn error as an immediate non-zero exit; log for diagnostics.
-      log('spawn error running %s %o', bin, err);
-      finish(127);
+      clearTimeout(timer);
+      resolve(startFailure(bd, cwd, err));
     });
     child.on('close', (code) => {
       const exit_code = Number(code || 0);
@@ -174,6 +211,21 @@ function runBdUnlocked(args, options = {}) {
       finish(code);
     });
   });
+}
+
+/**
+ * The result of a bd call for which no process could be started.
+ *
+ * @param {BdCommand} bd
+ * @param {string} cwd
+ * @param {unknown} err
+ */
+function startFailure(bd, cwd, err) {
+  log('spawn error running %s %o', bd.command, err);
+  const stderr = fs.existsSync(cwd)
+    ? `bd could not be started: ${/** @type {Error} */ (err).message}`
+    : `The workspace folder ${cwd} does not exist.`;
+  return { code: 127, stdout: '', stderr };
 }
 
 /**
