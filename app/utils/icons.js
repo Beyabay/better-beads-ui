@@ -18,6 +18,7 @@ const PATHS = {
   chevron_left: svg`<path d="m10 4-4 4 4 4" />`,
   arrow_up: svg`<path d="M8 13V3.5M4.5 7 8 3.5 11.5 7" />`,
   arrow_down: svg`<path d="M8 3v9.5M4.5 9 8 12.5 11.5 9" />`,
+  more: svg`<path d="M3.25 8h.01M8 8h.01M12.75 8h.01" stroke-width="2.25" />`,
   move: svg`<path d="M2.5 5.5h9M9 3l2.5 2.5L9 8M13.5 10.5h-9M7 8l-2.5 2.5L7 13" />`,
   link: svg`<path d="M6.75 9.25a2.5 2.5 0 0 0 3.6.1l2.1-2.1a2.5 2.5 0 0 0-3.55-3.55l-.9.9" /><path d="M9.25 6.75a2.5 2.5 0 0 0-3.6-.1l-2.1 2.1A2.5 2.5 0 0 0 7.1 12.3l.9-.9" />`,
   trash: svg`<path d="M2.75 4.25h10.5M6 4.25V2.75h4v1.5M4 4.25l.6 9h6.8l.6-9M6.75 7v3.5M9.25 7v3.5" />`,

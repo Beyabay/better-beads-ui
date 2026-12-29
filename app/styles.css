@@ -1356,12 +1356,11 @@ tr:hover .row-title__edit,
 /* ---------- Board ---------- */
 
 .board-root {
-  position: relative;
   display: grid;
-  grid-auto-columns: minmax(262px, 1fr);
+  grid-auto-columns: minmax(240px, 1fr);
   grid-auto-flow: column;
-  gap: 12px;
-  padding: 0 var(--gutter) 16px;
+  gap: 16px;
+  padding: 10px var(--gutter) 0;
   overflow: auto hidden;
 }
 
@@ -1373,27 +1372,25 @@ tr:hover .row-title__edit,
   display: flex;
   flex-direction: column;
   min-height: 0;
-  background: var(--sunken);
-  border-radius: var(--radius-large);
 }
 
 .board-column__header {
   display: flex;
   flex: none;
-  gap: 8px;
+  gap: 6px;
   align-items: center;
-  justify-content: space-between;
-  height: 44px;
-  padding: 0 8px 0 14px;
+  height: 42px;
+  padding: 0 4px 14px 18px;
 }
 
 .board-column__title {
   display: flex;
-  gap: 8px;
+  gap: 9px;
   align-items: center;
   min-width: 0;
-  font-size: 14px;
-  font-weight: 650;
+  font-size: 23px;
+  font-weight: 700;
+  line-height: 28px;
 }
 
 .board-column__title-text {
@@ -1404,35 +1401,77 @@ tr:hover .row-title__edit,
 
 .board-column__count {
   color: var(--ink-faint);
-  font-variant-numeric: tabular-nums;
-  font-weight: 450;
+  font-weight: 500;
 }
 
+.board-column__header .select-pill {
+  margin-left: auto;
+}
+
+@property --fade {
+  syntax: '<length>';
+  initial-value: 0px;
+  inherits: false;
+}
+
+.board-column .skeleton {
+  padding: 3px 10px;
+}
+
+/* The sheet of a lane, as long as its work. While there is more below, it
+   melts into the ground instead of ending. */
 .board-column__body {
-  position: relative;
-  flex: 1;
   min-height: 0;
-  padding: 2px 8px 12px;
+  padding: 8px;
+  margin-bottom: 16px;
   overflow: hidden auto;
+  background: var(--surface);
+  border-radius: var(--radius-large);
+  mask-image: linear-gradient(#000 calc(100% - var(--fade)), transparent);
+  scrollbar-width: none;
+  animation: soft-end linear both;
+  animation-timeline: scroll(self);
 }
 
-.board-column__cards {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
+.board-column--empty .board-column__body {
+  flex: 1;
+  background: none;
+  mask-image: none;
 }
 
 .board-column__empty {
-  padding: 18px 8px;
+  display: grid;
+  gap: 16px;
+  justify-items: center;
+  padding-top: 88px;
   color: var(--ink-faint);
-  font-size: 13px;
   text-align: center;
 }
 
-.board-column--drag-over {
-  background: var(--accent-soft);
+.board-column__empty:not(:has(.froggor)) {
+  padding-top: 4px;
+  padding-left: 10px;
+  justify-items: start;
+}
+
+.board-column--drag-over .board-column__body {
   outline: 2px solid var(--accent);
   outline-offset: -2px;
+}
+
+/* An empty lane has no sheet to frame, so a pale one appears. */
+.board-column--empty.board-column--drag-over .board-column__body {
+  background: color-mix(in srgb, var(--surface) 45%, transparent);
+  outline: none;
+}
+
+/* A card over his lane wakes him up. */
+.board-column--drag-over .froggor__asleep {
+  display: none;
+}
+
+.board-column--drag-over .froggor__awake {
+  display: block !important;
 }
 
 .is-dragging .board-column__body {
@@ -1440,47 +1479,106 @@ tr:hover .row-title__edit,
 }
 
 .board-card {
-  flex: none;
-  padding: 10px 12px 11px;
-  background: var(--surface);
-  border: 1px solid var(--line);
-  border-radius: 9px;
+  position: relative;
+  padding: 11px 32px 11px 10px;
+  border-radius: var(--radius);
   cursor: pointer;
+  transition: background 0.12s;
 }
 
-.board-card:hover {
-  border-color: var(--line-strong);
+.board-card:is(:hover, :focus-visible, :focus-within) {
+  background: var(--hover);
+}
+
+.board-card--open,
+.board-card--open:hover {
+  background: var(--accent-soft);
+}
+
+.board-card:focus-visible {
+  outline-offset: -2px;
 }
 
 .board-card--dragging {
-  opacity: 0.45;
+  opacity: 0.35;
 }
 
-.board-card__top {
-  display: flex;
-  gap: 8px;
-  align-items: center;
-  height: 22px;
+.board-card__title {
+  display: -webkit-box;
+  overflow: hidden;
+  font-weight: 600;
+  line-height: 21px;
+  overflow-wrap: anywhere;
+  text-wrap: pretty;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 4;
 }
 
-.board-card__top .type-badge > span {
-  display: none;
+/* Both lines share one place, so nothing moves when they swap. */
+.board-card__line {
+  display: grid;
+  margin-top: 2px;
+  color: var(--ink-faint);
+  font-size: var(--small);
+  line-height: 20px;
+  text-wrap: balance;
+}
+
+.board-card__line > * {
+  grid-area: 1 / 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  transition: opacity 0.12s;
+}
+
+.board-card__details {
+  overflow: hidden;
+  opacity: 0;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.board-card:is(:hover, :focus-visible, :focus-within)
+  .has-details
+  > .board-card__facts {
+  opacity: 0;
+}
+
+.board-card:is(:hover, :focus-visible, :focus-within) .board-card__details {
+  opacity: 1;
+}
+
+.board-card__mark {
+  position: absolute;
+  top: 13px;
+  right: 10px;
+}
+
+.board-card__mark .bead {
+  display: block;
+  color: var(--blocked);
 }
 
 .board-card__move {
-  position: relative;
+  position: absolute;
+  right: 4px;
+  bottom: 6px;
   display: grid;
   place-items: center;
-  width: 26px;
-  height: 26px;
-  margin: -2px -5px -2px auto;
+  width: 28px;
+  height: 28px;
   color: var(--ink-faint);
-  border-radius: 6px;
+  border-radius: 50%;
+  opacity: 0;
+}
+
+.board-card:is(:hover, :focus-visible, :focus-within) .board-card__move {
+  opacity: 1;
 }
 
 .board-card__move:hover {
   color: var(--ink);
-  background: var(--hover);
+  background: var(--surface);
 }
 
 .board-card__move:has(:focus-visible) {
@@ -1494,40 +1592,7 @@ tr:hover .row-title__edit,
   opacity: 0;
 }
 
-.board-card__title {
-  display: -webkit-box;
-  margin: 3px 0 9px;
-  overflow: hidden;
-  font-weight: 550;
-  line-height: 1.35;
-  overflow-wrap: anywhere;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 3;
-}
-
-.board-card__blocked {
-  margin: -4px 0 9px;
-  color: var(--blocked);
-  font-size: 12.5px;
-  overflow-wrap: anywhere;
-}
-
-.board-card__meta {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-  align-items: center;
-}
-
-.board-card__meta .priority-badge > span {
-  display: none;
-}
-
-.board-card__meta .avatar {
-  margin-left: auto;
-}
-
-#closed-col .board-card__title {
+.board-column .show-more {
   color: var(--ink-soft);
 }
 
@@ -2742,63 +2807,136 @@ dialog[open]::backdrop {
     text-align: end;
   }
 
-  /* One lane fills the screen; swipe or tap a tab for the next. */
-  .lane-tabs {
-    display: flex;
-    flex: none;
-    gap: 6px;
-    padding: 0 var(--gutter) 8px;
-    overflow-x: auto;
-    scrollbar-width: none;
-  }
-
-  .lane-tab {
-    flex: none;
-    height: 40px;
-    padding: 0 12px;
-    color: var(--ink-soft);
-    background: none;
-    border: 1px solid var(--line);
-    border-radius: 20px;
-    font-size: 14px;
-    font-weight: 550;
-  }
-
-  .lane-tab__count {
-    color: var(--ink-faint);
-    font-weight: 450;
-  }
-
-  .lane-tab[data-current] {
-    color: var(--accent);
-    background: var(--accent-soft);
-    border-color: transparent;
-  }
-
+  /* One lane fills the screen; swipe, or use the bar, for the next. */
   .board-root {
-    grid-auto-columns: calc(100vw - 2 * var(--gutter) - 14px);
-    gap: 8px;
-    padding-bottom: 0;
+    grid-auto-columns: 100%;
+    gap: 10px;
+    padding-top: 0;
     overscroll-behavior-x: contain;
+    scroll-behavior: smooth;
     scroll-padding-inline: var(--gutter);
     scroll-snap-type: x mandatory;
     scrollbar-width: none;
   }
 
   .board-column {
-    border-bottom-right-radius: 0;
-    border-bottom-left-radius: 0;
     scroll-snap-align: start;
   }
 
-  .board-card__move {
-    width: 44px;
-    height: 40px;
-    margin: -10px -10px -8px auto;
+  .board-column__header {
+    height: 70px;
+    padding: 16px 92px 14px 0;
   }
 
-  .select-pill--quiet {
-    height: 36px;
+  .board-column__header .bead {
+    display: none;
+  }
+
+  /* Only the lane on the screen has its name there. */
+  .board-column__header {
+    transition: opacity 0.16s;
+  }
+
+  .board-column:not([data-current]) .board-column__header {
+    opacity: 0;
+  }
+
+  .board-column__title {
+    font-size: 34px;
+    line-height: 40px;
+  }
+
+  .board-column__header .select-pill {
+    height: 44px;
+    margin: 6px 0 0;
+    font-size: 15px;
+  }
+
+  .board-column__header .select-pill select {
+    padding: 0 24px 0 6px;
+  }
+
+  .board-column__header .select-pill .icon {
+    right: 6px;
+  }
+
+  .board-column__body {
+    margin-bottom: 0;
+  }
+
+  .board-card {
+    padding: 12px 48px 12px 12px;
+  }
+
+  .board-card__title {
+    font-size: 18px;
+    line-height: 23px;
+  }
+
+  .board-card__line {
+    font-size: 15px;
+  }
+
+  .board-card__line .mono {
+    font-size: inherit;
+  }
+
+  .board-card__mark {
+    top: 16px;
+    right: 14px;
+  }
+
+  .lane-tabs {
+    position: relative;
+    display: flex;
+    flex: none;
+    align-items: flex-start;
+    height: var(--bottom-bar);
+    padding: 10px 8px 0;
+    margin-right: 78px;
+    overflow-x: auto;
+    mask-image: linear-gradient(
+      90deg,
+      transparent,
+      #000 8px calc(100% - 8px),
+      transparent
+    );
+    scroll-behavior: smooth;
+    scrollbar-width: none;
+  }
+
+  .lane-tab {
+    display: grid;
+    flex: 1 0 auto;
+    gap: 6px;
+    align-content: center;
+    justify-items: center;
+    min-width: 56px;
+    height: 56px;
+    padding: 0 5px;
+    color: var(--ink-faint);
+    background: none;
+    border: 0;
+    border-radius: 16px;
+    font-size: 14px;
+    line-height: 16px;
+  }
+
+  .lane-tab__name {
+    max-width: 88px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .lane-tab[aria-current='true'] {
+    color: var(--ink);
+    background: var(--surface);
+    font-weight: 700;
+  }
+
+  .lane-tab:focus-visible {
+    outline-offset: -2px;
   }
 
   /* Epics */
@@ -3020,19 +3158,26 @@ dialog[open]::backdrop {
   }
 }
 
-@keyframes slide {
-  from {
-    transform: translateX(-100%);
-  }
-
-  to {
-    transform: translateX(340%);
+@keyframes breathe {
+  50% {
+    transform: scaleY(1.03);
   }
 }
 
-@keyframes breathe {
+@keyframes nod {
+  50% {
+    transform: translateY(-3px);
+  }
+}
+
+@keyframes soft-end {
+  from,
+  80% {
+    --fade: 48px;
+  }
+
   to {
-    opacity: 0.45;
+    --fade: 0px;
   }
 }
 
