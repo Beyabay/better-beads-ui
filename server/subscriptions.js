@@ -1,5 +1,5 @@
 /**
- * @import { BdPriority } from './bd.js'
+ * @import { BdPriority } from './bd-queue.js'
  * @import { FetchListResult } from './list-adapters.js'
  */
 import { hash } from 'node:crypto';

@@ -1,5 +1,5 @@
 /**
- * @import { BdPriority } from './bd.js'
+ * @import { BdPriority } from './bd-queue.js'
  * @import { FetchListResult } from './list-adapters.js'
  * @import { HandlerResult } from './results.js'
  * @import { Subscription, SubscriptionSpec } from './subscriptions.js'

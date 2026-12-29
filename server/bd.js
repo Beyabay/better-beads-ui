@@ -1,15 +1,16 @@
 /**
  * @import { ChildProcess } from 'node:child_process'
  * @import { BdCommand } from './bd-binary.js'
+ * @import { BdPriority } from './bd-queue.js'
  */
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import { findBd } from './bd-binary.js';
+import { inBdTurn } from './bd-queue.js';
 import { resolveDbPath } from './db.js';
 import { debug } from './logging.js';
 
 const log = debug('bd');
-const BD_INTERACTIVE_BURST_LIMIT = 4;
 /** The oldest bd the UI is tested with. */
 const BD_MINIMUM = '1.0.0';
 /**
@@ -35,18 +36,6 @@ const LOCK_RETRY_MS = [100, 200, 400, 800, 1600];
 const BD_STOPPED = 124;
 const BD_NOT_FOUND =
   'bd was not found. Install Beads (https://github.com/gastownhall/beads#-installation), or set the environment variable BD_BIN to the path of bd.';
-
-/**
- * @typedef {'interactive' | 'background'} BdPriority
- * @typedef {{ operation: () => Promise<any>, resolve: (value: any) => void, reject: (error: unknown) => void }} BdQueueTask
- */
-
-/** @type {BdQueueTask[]} */
-const bd_queue_interactive = [];
-/** @type {BdQueueTask[]} */
-const bd_queue_background = [];
-let bd_queue_running = false;
-let bd_queue_interactive_burst = 0;
 
 /**
  * Get the git user name from git config.
@@ -129,7 +118,7 @@ function modifiedAt({ command, args: [script] }) {
  * @returns {Promise<{ code: number, stdout: string, stderr: string }>}
  */
 export function runBd(args, options = {}) {
-  return withBdRunQueue(() => runBdWithRetry(args, options), options.priority);
+  return inBdTurn(() => runBdWithRetry(args, options), options.priority);
 }
 
 /**
@@ -350,73 +339,6 @@ function buildBdArgs(args) {
     final_args.unshift('--sandbox');
   }
   return final_args;
-}
-
-/**
- * Serialize `bd` invocations.
- * Dolt embedded mode can crash when multiple `bd` processes run concurrently
- * against the same workspace.
- *
- * Interactive work is dequeued before watcher-driven list refreshes. A bounded
- * burst prevents background refreshes from starving under sustained activity.
- *
- * @template T
- * @param {() => Promise<T>} operation
- * @param {BdPriority} [priority]
- * @returns {Promise<T>}
- */
-function withBdRunQueue(operation, priority = 'interactive') {
-  return new Promise((resolve, reject) => {
-    const queue =
-      priority === 'background' ? bd_queue_background : bd_queue_interactive;
-    queue.push({ operation, resolve, reject });
-    void pumpBdQueue();
-  });
-}
-
-/** Drain queued bd operations one at a time. */
-async function pumpBdQueue() {
-  if (bd_queue_running) {
-    return;
-  }
-  bd_queue_running = true;
-  try {
-    for (;;) {
-      const task = nextBdQueueTask();
-      if (!task) {
-        break;
-      }
-      try {
-        task.resolve(await task.operation());
-      } catch (err) {
-        task.reject(err);
-      }
-    }
-  } finally {
-    bd_queue_running = false;
-  }
-}
-
-/**
- * Select the next task while keeping background work bounded.
- *
- * @returns {BdQueueTask | undefined}
- */
-function nextBdQueueTask() {
-  if (bd_queue_interactive.length === 0) {
-    bd_queue_interactive_burst = 0;
-    return bd_queue_background.shift();
-  }
-  if (bd_queue_background.length === 0) {
-    bd_queue_interactive_burst = 0;
-    return bd_queue_interactive.shift();
-  }
-  if (bd_queue_interactive_burst >= BD_INTERACTIVE_BURST_LIMIT) {
-    bd_queue_interactive_burst = 0;
-    return bd_queue_background.shift();
-  }
-  bd_queue_interactive_burst += 1;
-  return bd_queue_interactive.shift();
 }
 
 /**

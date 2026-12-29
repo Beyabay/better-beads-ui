@@ -1,8 +1,10 @@
 /**
  * @import { CustomStatus } from '../app/protocol.js'
+ * @import { BdPriority } from './bd-queue.js'
  * @import { SubscriptionSpec } from './subscriptions.js'
  */
 import { STATUSES } from '../app/protocol.js';
+import { inBdTurn } from './bd-queue.js';
 import { runBdJson } from './bd.js';
 import { debug } from './logging.js';
 import { getCustomStatuses } from './statuses.js';
@@ -166,10 +168,19 @@ export function normalizeIssueList(value) {
  * Errors do not throw; they are surfaced as a structured object.
  *
  * @param {SubscriptionSpec} spec
- * @param {{ cwd?: string, priority?: 'interactive' | 'background' }} [options] - Optional bd command settings
+ * @param {{ cwd?: string, priority?: BdPriority }} [options] - Optional bd command settings
  * @returns {Promise<FetchListResult>}
  */
-export async function fetchListForSubscription(spec, options = {}) {
+export function fetchListForSubscription(spec, options = {}) {
+  return inBdTurn(() => fetchList(spec, options), options.priority);
+}
+
+/**
+ * @param {SubscriptionSpec} spec
+ * @param {{ cwd?: string, priority?: BdPriority }} options
+ * @returns {Promise<FetchListResult>}
+ */
+async function fetchList(spec, options) {
   /** @type {readonly CustomStatus[]} */
   let custom_statuses = [];
   if (CUSTOM_STATUS_AWARE_TYPES.has(String(spec.type))) {

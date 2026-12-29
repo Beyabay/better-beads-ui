@@ -2,6 +2,7 @@
  * @import { CustomStatus } from '../app/protocol.js'
  */
 import { parseCustomStatusList } from '../app/protocol.js';
+import { inBdTurn } from './bd-queue.js';
 import { runBdJson } from './bd.js';
 import { debug } from './logging.js';
 
@@ -14,7 +15,7 @@ const log = debug('statuses');
  */
 const CUSTOM_STATUSES_TTL_MS = 10_000;
 
-/** @type {Map<string, { expires_at: number, value: Promise<CustomStatus[]> }>} */
+/** @type {Map<string, { expires_at: number, value: CustomStatus[] }>} */
 const CACHE = new Map();
 
 /**
@@ -26,16 +27,28 @@ const CACHE = new Map();
  * @param {{ cwd?: string }} [options]
  * @returns {Promise<CustomStatus[]>}
  */
-export function getCustomStatuses(options = {}) {
-  const key = options.cwd || '';
-  const now = Date.now();
-  const cached = CACHE.get(key);
-  if (cached && cached.expires_at > now) {
-    return cached.value;
-  }
-  const value = loadCustomStatuses(options.cwd);
-  CACHE.set(key, { expires_at: now + CUSTOM_STATUSES_TTL_MS, value });
-  return value;
+export async function getCustomStatuses(options = {}) {
+  const { cwd = '' } = options;
+  return (
+    cachedStatuses(cwd) ??
+    inBdTurn(async () => {
+      // The call before this one may have asked the same.
+      const cached = cachedStatuses(cwd);
+      if (cached) {
+        return cached;
+      }
+      const value = await loadCustomStatuses(options.cwd);
+      const expires_at = Date.now() + CUSTOM_STATUSES_TTL_MS;
+      CACHE.set(cwd, { expires_at, value });
+      return value;
+    })
+  );
+}
+
+/** @param {string} cwd */
+function cachedStatuses(cwd) {
+  const cached = CACHE.get(cwd);
+  return cached && cached.expires_at > Date.now() ? cached.value : null;
 }
 
 /**
