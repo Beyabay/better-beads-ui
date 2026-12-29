@@ -1,3 +1,6 @@
+import { html } from 'lit-html';
+import { icon } from './icons.js';
+
 /**
  * Agent-lease and workgraph lifecycle helpers.
  *
@@ -83,23 +86,22 @@ export function hasLiveLease(issue, now_ms = Date.now()) {
  * `workgraph_phase`.
  *
  * @param {{ metadata?: Record<string, unknown> | null }} issue
- * @returns {HTMLSpanElement | null}
  */
-export function createPhaseBadge(issue) {
+export function phaseBadge(issue) {
   const meta = workgraphMeta(issue);
   if (!meta.phase) {
     return null;
   }
-  const el = document.createElement('span');
-  el.className = `wg-badge wg-badge--phase is-${meta.phase}`;
-  el.setAttribute('role', 'img');
   const label = meta.risk_tier
     ? `Workgraph phase: ${meta.phase} (risk ${meta.risk_tier})`
     : `Workgraph phase: ${meta.phase}`;
-  el.setAttribute('title', label);
-  el.setAttribute('aria-label', label);
-  el.textContent = meta.phase;
-  return el;
+  return html`<span
+    class="wg-badge wg-badge--phase is-${meta.phase}"
+    role="img"
+    title=${label}
+    aria-label=${label}
+    >${meta.phase}</span
+  >`;
 }
 
 /**
@@ -108,9 +110,8 @@ export function createPhaseBadge(issue) {
  *
  * @param {{ metadata?: Record<string, unknown> | null }} issue
  * @param {number} [now_ms]
- * @returns {HTMLSpanElement | null}
  */
-export function createLeaseBadge(issue, now_ms = Date.now()) {
+export function leaseBadge(issue, now_ms = Date.now()) {
   if (!hasLiveLease(issue, now_ms)) {
     return null;
   }
@@ -120,14 +121,14 @@ export function createLeaseBadge(issue, now_ms = Date.now()) {
     /** @type {number} */ (meta.lease_expires_at_ms),
     now_ms
   );
-  const el = document.createElement('span');
-  el.className = 'wg-badge wg-badge--lease';
-  el.setAttribute('role', 'img');
   const label = `Leased by ${holder}, ${remaining} remaining`;
-  el.setAttribute('title', label);
-  el.setAttribute('aria-label', label);
-  el.textContent = `\u{1F512} ${shortHolder(holder)} · ${remaining}`;
-  return el;
+  return html`<span
+    class="wg-badge wg-badge--lease"
+    role="img"
+    title=${label}
+    aria-label=${label}
+    >${icon('lock')}${shortHolder(holder)} · ${remaining}</span
+  >`;
 }
 
 /**

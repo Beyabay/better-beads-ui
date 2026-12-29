@@ -1,13 +1,23 @@
+import { render } from 'lit-html';
 import { describe, expect, test } from 'vitest';
 import {
-  createLeaseBadge,
-  createPhaseBadge,
   hasLiveLease,
+  leaseBadge,
   leaseRemainingLabel,
+  phaseBadge,
   workgraphMeta
 } from './workgraph-badge.js';
 
 const NOW = Date.parse('2026-08-18T12:00:00Z');
+
+/**
+ * @param {unknown} template
+ */
+function rendered(template) {
+  const mount = document.createElement('div');
+  render(template, mount);
+  return mount.querySelector('[role="img"]');
+}
 
 describe('utils/workgraph-badge', () => {
   test('reads phase and lease keys off issue metadata', () => {
@@ -76,45 +86,45 @@ describe('utils/workgraph-badge', () => {
     expect(leaseRemainingLabel(NOW + 72 * 3_600_000, NOW)).toBe('3d');
   });
 
-  test('creates a phase badge with phase class and text', () => {
-    const el = createPhaseBadge({
-      metadata: { workgraph_phase: 'judging', workgraph_risk_tier: 'high' }
-    });
+  test('names the phase and the risk', () => {
+    const badge = rendered(
+      phaseBadge({
+        metadata: { workgraph_phase: 'judging', workgraph_risk_tier: 'high' }
+      })
+    );
 
-    expect(el).not.toBe(null);
-    expect(el?.className).toBe('wg-badge wg-badge--phase is-judging');
-    expect(el?.textContent).toBe('judging');
-    expect(el?.getAttribute('title')).toBe(
+    expect(badge?.textContent).toBe('judging');
+    expect(badge?.getAttribute('aria-label')).toBe(
       'Workgraph phase: judging (risk high)'
     );
   });
 
-  test('returns null phase badge without workgraph metadata', () => {
-    expect(createPhaseBadge({})).toBe(null);
-    expect(createPhaseBadge({ metadata: { lease_holder: 'w' } })).toBe(null);
+  test('shows no phase without workgraph metadata', () => {
+    expect(phaseBadge({})).toBe(null);
+    expect(phaseBadge({ metadata: { lease_holder: 'w' } })).toBe(null);
   });
 
-  test('creates a lease badge with shortened holder and remaining time', () => {
-    const el = createLeaseBadge(
-      {
-        metadata: {
-          lease_holder: 'workgraph-run/abc123',
-          lease_expires_at: '2026-08-18T12:12:00Z'
-        }
-      },
-      NOW
+  test('shortens the lease holder and shows the remaining time', () => {
+    const badge = rendered(
+      leaseBadge(
+        {
+          metadata: {
+            lease_holder: 'workgraph-run/abc123',
+            lease_expires_at: '2026-08-18T12:12:00Z'
+          }
+        },
+        NOW
+      )
     );
 
-    expect(el).not.toBe(null);
-    expect(el?.className).toBe('wg-badge wg-badge--lease');
-    expect(el?.textContent).toBe('\u{1F512} workgraph-run · 12m');
-    expect(el?.getAttribute('title')).toBe(
+    expect(badge?.textContent?.trim()).toBe('workgraph-run · 12m');
+    expect(badge?.getAttribute('aria-label')).toBe(
       'Leased by workgraph-run/abc123, 12m remaining'
     );
   });
 
-  test('returns null lease badge for an expired lease', () => {
-    const el = createLeaseBadge(
+  test('shows no expired lease', () => {
+    const badge = leaseBadge(
       {
         metadata: {
           lease_holder: 'w',
@@ -124,6 +134,6 @@ describe('utils/workgraph-badge', () => {
       NOW
     );
 
-    expect(el).toBe(null);
+    expect(badge).toBe(null);
   });
 });
