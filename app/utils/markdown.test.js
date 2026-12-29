@@ -111,4 +111,39 @@ describe('utils/markdown', () => {
     // DOMPurify removes/neutralizes javascript: links
     expect(hrefs.some((h) => h.startsWith('javascript:'))).toBe(false);
   });
+
+  test('leaves out what could change the page around the text', () => {
+    const host = document.createElement('div');
+
+    render(
+      html`<div>
+        ${renderMarkdown(
+          [
+            '<style>.app-header { display: none }</style>',
+            '<form><input name="password"><button>Sign in</button></form>',
+            '<p id="app" class="app-header" style="position: fixed" data-draft>Hello</p>',
+            '<dialog open>Hi</dialog>'
+          ].join('\n\n')
+        )}
+      </div>`,
+      host
+    );
+
+    expect(
+      host.querySelector(
+        'style, form, input, button, dialog, [style], [class], [id], [data-draft]'
+      )
+    ).toBeNull();
+    expect(host.textContent).toContain('Hello');
+  });
+
+  test('keeps the checkboxes of a task list, which cannot be ticked', () => {
+    const host = document.createElement('div');
+
+    render(html`<div>${renderMarkdown('- [x] a\n- [ ] b')}</div>`, host);
+
+    const boxes = Array.from(host.querySelectorAll('input'));
+    expect(boxes.map((box) => box.checked)).toEqual([true, false]);
+    expect(boxes.every((box) => box.disabled)).toBe(true);
+  });
 });
