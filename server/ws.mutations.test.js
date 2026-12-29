@@ -517,6 +517,29 @@ describe('ws mutation handlers', () => {
     expect(obj.payload && obj.payload.created).toBe(true);
   });
 
+  test.each([
+    ['update-status', { id: '--db=/other', status: 'open' }],
+    ['add-comment', { id: '--db=/other', text: 'hi' }],
+    ['delete-issue', { id: ' --db=/other' }],
+    ['dep-add', { a: 'UI-1', b: '--db=/other' }],
+    ['dep-add', { a: 'UI-1', b: 'UI-2', view_id: '--db=/other' }],
+    ['subscribe-list', { id: 's', type: 'issue-detail', params: { id: '-x' } }]
+  ])(
+    '%s refuses an issue id that bd reads as a flag',
+    async (type, payload) => {
+      const ws = makeStubSocket();
+
+      await handleMessage(
+        /** @type {any} */ (ws),
+        Buffer.from(JSON.stringify({ id: 'flag-id', type, payload }))
+      );
+
+      expect(JSON.parse(ws.sent[0]).error.code).toBe('bad_request');
+      expect(runBd).not.toHaveBeenCalled();
+      expect(runBdJson).not.toHaveBeenCalled();
+    }
+  );
+
   test('write handlers run bd in the active workspace cwd', async () => {
     const mRun = /** @type {import('vitest').Mock} */ (runBd);
     const mJson = /** @type {import('vitest').Mock} */ (runBdJson);
