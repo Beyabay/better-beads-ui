@@ -53,6 +53,13 @@ a generated `id`.
 - `update-due` payload: `{ id: string, due: string }`, where `due` is the picked
   day (`YYYY-MM-DD`) or `''` to clear it. The server stores 10:00 UTC of that
   day. Reply payload is the updated issue.
+- `jira-status` payload: `{}`. Reply payload:
+  `{ configured: boolean, last_sync: string, pending_push: number }`.
+- `jira-pull` payload: `{}`. Imports from Jira. Reply payload:
+  `{ summary: string }`, the output of `bd`.
+- `jira-push` payload: `{ id: string }`. Sends that one issue to Jira. Reply
+  payload: `{ summary: string }`. The server runs `jira-pull` and `jira-push`
+  only for these messages.
 - `list-ready` payload: `{}`
 - Removed in v2: `subscribe-updates` and the `issues-changed` event. All list
   and detail updates flow via per-subscription push envelopes
@@ -80,6 +87,9 @@ a generated `id`.
 - `create-issue` →
   `bd create --json --title=<t> --type=<type> --priority=<n> --description=<d> --labels=<csv> --assignee=<a> --parent=<id> --due=<date>`
 - `update-due` → `bd update <id> --due <day>T10:00:00Z`, or `--due ''`
+- `jira-status` → `bd jira status --json`
+- `jira-pull` → `bd jira sync --pull`
+- `jira-push` → `bd jira push <id>`
 - `list-ready` → `bd ready --json`
 - `list-labels` → `bd label list-all --json`
 - `get-statuses` → `bd statuses --json`

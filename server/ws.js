@@ -18,6 +18,7 @@ import { refuseHost, refuseOrigin } from './access.js';
 import { getBdCapabilities, getGitUserName, runBd, runBdJson } from './bd.js';
 import { resolveWorkspaceDatabase } from './db.js';
 import { updateDue } from './due.js';
+import { jiraPull, jiraPush, jiraStatus } from './jira.js';
 import { fetchListForSubscription } from './list-adapters.js';
 import { debug } from './logging.js';
 import { getAvailableWorkspaces } from './registry-watcher.js';
@@ -32,7 +33,11 @@ const log = debug('ws');
  *
  * @type {Map<string, (payload: unknown, options: { cwd?: string }) => Promise<HandlerResult>>}
  */
-const WRITE_HANDLERS = new Map([['update-due', updateDue]]);
+const WRITE_HANDLERS = new Map([
+  ['update-due', updateDue],
+  ['jira-pull', jiraPull],
+  ['jira-push', jiraPush]
+]);
 
 /**
  * @typedef {{ id: string, updated_at: number, closed_at: number | null } & Record<string, unknown>} SubscriptionIssue
@@ -836,6 +841,18 @@ function hasFlagLikeId(req) {
 }
 
 /**
+ * @param {WebSocket} ws
+ * @param {RequestEnvelope} req
+ * @param {HandlerResult} result
+ */
+function sendResult(ws, req, result) {
+  const reply = result.ok
+    ? makeOk(req, result.value)
+    : makeError(req, result.code, result.message);
+  ws.send(JSON.stringify(reply));
+}
+
+/**
  * Handle an incoming message frame and respond to the same socket.
  *
  * @param {WebSocket} ws
@@ -1028,12 +1045,15 @@ export async function handleMessage(ws, data) {
   if (write) {
     clearDetailCaches();
     const result = await write(req.payload, bd_options);
-    if (!result.ok) {
-      ws.send(JSON.stringify(makeError(req, result.code, result.message)));
-      return;
+    sendResult(ws, req, result);
+    if (result.ok) {
+      triggerMutationRefreshOnce();
     }
-    ws.send(JSON.stringify(makeOk(req, result.value)));
-    triggerMutationRefreshOnce();
+    return;
+  }
+
+  if (req.type === 'jira-status') {
+    sendResult(ws, req, await jiraStatus(req.payload, bd_options));
     return;
   }
 
