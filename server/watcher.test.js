@@ -221,6 +221,22 @@ describe('watchDb with embedded Dolt', () => {
     handle.close();
   });
 
+  test.each([
+    ['.beads'],
+    [path.join('.beads', 'embeddeddolt')],
+    [path.join('.beads', 'beads.db')]
+  ])('reports a change when BEADS_DB is %s', (beads_db) => {
+    vi.stubEnv('BEADS_DB', path.join(root_dir, beads_db));
+    const onChange = vi.fn();
+    const handle = watchDb(path.resolve('/elsewhere'), onChange);
+
+    fake_files.set(manifest_path, 'root-2');
+    vi.advanceTimersByTime(5000);
+
+    expect(onChange).toHaveBeenCalledTimes(1);
+    handle.close();
+  });
+
   /**
    * The cooldown may delay a change, but must not lose it.
    */
