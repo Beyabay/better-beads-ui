@@ -1,7 +1,7 @@
 /**
  * @import { Server } from 'node:http'
  * @import { RawData, WebSocket } from 'ws'
- * @import { MessageType } from '../app/protocol.js'
+ * @import { MessageType, RequestEnvelope } from '../app/protocol.js'
  */
 import path from 'node:path';
 import { WebSocketServer } from 'ws';
@@ -730,6 +730,23 @@ export function attachWsServer(http_server, options = {}) {
 }
 
 /**
+ * Whether a request names an issue by an id that `bd` would read as a flag,
+ * for example `--db=/another/database`.
+ *
+ * @param {RequestEnvelope} req
+ */
+function hasFlagLikeId(req) {
+  const payload = /** @type {any} */ (req.payload) || {};
+  return [
+    payload.id,
+    payload.a,
+    payload.b,
+    payload.view_id,
+    payload.params?.id
+  ].some((id) => typeof id === 'string' && id.trim().startsWith('-'));
+}
+
+/**
  * Handle an incoming message frame and respond to the same socket.
  *
  * @param {WebSocket} ws
@@ -770,6 +787,15 @@ export async function handleMessage(ws, data) {
   // "no beads database found" for any workspace selected via set-workspace.
   // See mantoni/beads-ui#87.
   const bd_options = { cwd: CURRENT_WORKSPACE?.root_dir };
+
+  if (hasFlagLikeId(req)) {
+    ws.send(
+      JSON.stringify(
+        makeError(req, 'bad_request', 'An issue id must not start with a dash')
+      )
+    );
+    return;
+  }
 
   // Dispatch known types here as we implement them. For now, only a ping utility.
   if (req.type === /** @type {MessageType} */ ('ping')) {
