@@ -28,6 +28,8 @@ import { Workspaces } from './workspaces.js';
 import { WRITES, runWrite } from './writes.js';
 
 const log = debug('ws');
+/** Far more than the longest text that `bd` can store. */
+const MAX_MESSAGE_BYTES = 4 * 1024 * 1024;
 
 /**
  * What one client looks at.
@@ -214,6 +216,7 @@ export function attachWsServer(http_server, options = {}) {
   const wss = new WebSocketServer({
     server: http_server,
     path: ws_path,
+    maxPayload: MAX_MESSAGE_BYTES,
     verifyClient: ({ req }, done) => {
       const { host, origin } = req.headers;
       const refusal =
@@ -240,6 +243,10 @@ export function attachWsServer(http_server, options = {}) {
 
     ws.on('message', (data) => {
       void handleMessage(ws, data);
+    });
+
+    ws.on('error', (err) => {
+      log('client sent a broken message: %s', err.message);
     });
 
     ws.on('close', () => {
