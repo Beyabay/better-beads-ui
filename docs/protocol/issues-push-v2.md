@@ -1,102 +1,64 @@
-# Subscription Push Protocol — per‑subscription full‑issue envelopes (Breaking)
+# How followed lists stay up to date
 
-```
-Date: 2025-10-26
-Status: Implemented
-Owner: agent
-```
+A client follows lists of issues. The server sends each list once in full and
+after that only what changed. `app/protocol.md` names the lists and every other
+message.
 
-This document specifies the push‑only protocol used by beads‑ui to deliver list
-updates from the local server to the client. It replaces the legacy
-notify‑then‑fetch model. There is no version negotiation or fallback.
-
-## Overview
-
-- Transport: single WebSocket connection per client
-- Encoding: JSON text frames
-- Subscriptions: one client‑chosen `id` per active list subscription
-- Delivery: per‑subscription envelopes with full issue payloads
-- Messages: `snapshot` | `upsert` | `delete`
-- Ordering: strictly increasing `revision` per subscription key and connection
-
-## Envelopes
+## Pushes
 
 ```ts
-export type SnapshotEnvelope = {
-  type: 'snapshot';
-  id: string; // client subscription id
-  revision: number; // starts at 1 and increments per envelope
-  issues: Issue[]; // full list for this subscription
-};
-
-export type UpsertEnvelope = {
-  type: 'upsert';
-  id: string;
-  revision: number;
-  issue: Issue; // full issue payload
-};
-
-export type DeleteEnvelope = {
-  type: 'delete';
-  id: string;
-  revision: number;
-  issue_id: string; // id only
-};
+type Push = {
+  id: string; // the id the client picked in subscribe-list
+  key: string; // the list it follows under that id: type and params
+  revision: number; // grows with every push of the connection
+} & (
+  | { type: 'snapshot'; issues: Issue[] } // the whole list
+  | { type: 'upsert'; issue: Issue } // new or changed, in full
+  | { type: 'delete'; issue_id: string } // no longer in the list
+  | { type: 'list-error'; error: { code: string; message: string } }
+);
 ```
 
-Notes
+- `key` is the type with the params sorted by name, for example
+  `all-issues?closed=true&parent=UI-1`. The reply to `subscribe-list` carries
+  the same `key`. A push with another `key` than the one the client asked for
+  last under that `id` belongs to an older request.
+- `revision` counts the pushes of all lists of the connection. For one list it
+  grows but skips numbers, and its first snapshot rarely has 1. After a
+  reconnect it starts again.
+- After a `list-error` the client keeps the issues it has. The next refresh that
+  works sends what changed since.
+- An `issue-detail` list gets a `delete` when somebody deletes the issue.
 
-- Server serializes refresh runs per subscription key and emits envelopes in
-  `revision` order. Clients MUST ignore any envelope with `revision <=` the last
-  applied for the same `id`.
-- Clients SHOULD treat `upsert` as idempotent and MAY additionally guard on an
-  `issue.updated_at` timestamp to ignore stale updates racing with local state.
+## Following a list
 
-## Handshake (subscribe‑list)
-
-Client subscribes to a list with a chosen `id`, a `type`, and optional `params`.
-
-Client → Server
-
-```json
-{
-  "id": "req-1",
-  "type": "subscribe-list",
-  "payload": { "id": "ready", "type": "ready-issues" }
-}
+```mermaid
+sequenceDiagram
+  participant C as Client
+  participant S as Server
+  C->>S: subscribe-list { id, type, params }
+  S-->>C: snapshot { id, key, revision, issues }
+  S-->>C: reply { id, key }
+  S-->>C: upsert / delete { id, key, revision, … }
+  C->>S: unsubscribe-list { id }
+  S-->>C: reply { id, unsubscribed: true }
 ```
 
-Server → Client
+The snapshot comes before the reply. When the list cannot be loaded, the reply
+is an error with `details.key`, there is no snapshot, and the client does not
+follow the list.
 
-```json
-{
-  "id": "req-1",
-  "ok": true,
-  "type": "subscribe-list",
-  "payload": { "id": "ready", "key": "ready-issues:{}" }
-}
-```
+The last `subscribe-list` or `unsubscribe-list` for an `id` wins:
 
-Immediately after the ack, the server sends a `snapshot` envelope containing the
-full list for that subscription `id` with `revision: 1`.
+- A `subscribe-list` replaces the list under the same `id`, also one that is
+  still loading. The older request gets the reply `{ id, superseded: true }` and
+  no pushes.
+- A `subscribe-list` for a list the client already follows sends a fresh
+  snapshot.
+- A `set-workspace` that changes the workspace drops every list of the
+  connection in the same way.
 
-```json
-{
-  "id": "evt-1730000000000",
-  "ok": true,
-  "type": "snapshot",
-  "payload": {
-    "type": "snapshot",
-    "id": "ready",
-    "revision": 1,
-    "issues": [{ "id": "UI-1", "title": "..." }]
-  }
-}
-```
-
-## Updates
-
-Subsequent refreshes emit `upsert` and `delete` envelopes as the list changes.
+## Example
 
 ```json
 {
@@ -105,75 +67,22 @@ Subsequent refreshes emit `upsert` and `delete` envelopes as the list changes.
   "type": "upsert",
   "payload": {
     "type": "upsert",
-    "id": "ready",
-    "revision": 2,
-    "issue": { "id": "UI-2", "status": "in_progress" }
+    "id": "tab:ready",
+    "key": "ready-issues",
+    "revision": 12,
+    "issue": { "id": "UI-2", "title": "…", "status": "open" }
   }
 }
 ```
 
-```json
-{
-  "id": "evt-1730000000200",
-  "ok": true,
-  "type": "delete",
-  "payload": {
-    "type": "delete",
-    "id": "ready",
-    "revision": 3,
-    "issue_id": "UI-9"
-  }
-}
-```
+## In the server
 
-## Reconnect Behavior
-
-- On reconnect, clients resubscribe using the same `id` values as needed. The
-  server treats this as a new connection and sends a fresh `snapshot` with
-  `revision: 1` for each active subscription.
-
-## Diagrams
-
-```mermaid
-sequenceDiagram
-  participant C as Client
-  participant S as Server
-  C->>S: subscribe-list { id, type, params }
-  S-->>C: ack { id, key }
-  S-->>C: snapshot { id, schema, revision:1, issues:[...] }
-  S-->>C: upsert/delete { id, schema, revision:n, ... }
-```
-
-```mermaid
-stateDiagram-v2
-  [*] --> Idle
-  Idle --> Subscribed: subscribe-list(id)
-  Subscribed --> Subscribed: snapshot(rev=1)
-  Subscribed --> Subscribed: upsert/delete(rev++)
-  Subscribed --> Idle: unsubscribe-list(id) / disconnect
-```
-
-## Client Responsibilities
-
-- Maintain one `SubscriptionIssueStore` per active subscription `id`.
-- Apply envelopes strictly in `revision` order; ignore stale revisions.
-- Render list components from `store.snapshot()` (deterministic order).
-- Dispose stores on route/tab changes.
-
-Detail view
-
-- Detail pages use the same mechanism with a single‑item subscription, e.g.
-  `{ type: 'issue-detail', params: { id: 'UI-1' } }` under a client id like
-  `detail:UI-1`. The server returns a one‑element list for `snapshot` and
-  `upsert` events.
-
-## Rollout and Compatibility
-
-- Breaking change: no flags and no compatibility layer with the legacy
-  notify‑then‑fetch flow. Update both client and server together.
-
-## See Also
-
-- ADR 002 — Per‑Subscription Stores and Full‑Issue Push
-- `docs/data-exchange-subscription-plan.md` (server refresh and publish model)
-- `docs/subscription-issue-store.md` (store API and usage examples)
+- `server/workspaces.js` has one `Workspace` per folder. It is shared by the
+  connections on that folder and holds their lists, caches and database watcher.
+  The watcher runs while at least one connection is on the folder.
+- `server/subscriptions.js` has one `FollowedList` per `key` in a workspace.
+  Clients that follow the same list share its `bd` call. Each one gets what it
+  does not have yet: a snapshot, or the changes.
+- A change in the database or an edit through the UI refreshes every followed
+  list of the workspace. One refresh runs at a time. Changes that arrive
+  meanwhile cause one more refresh after it.

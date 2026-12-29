@@ -1,13 +1,7 @@
-# beads-ui Architecture (v2)
+# Architecture
 
-Note (2025-10-26)
-
-- beads-ui has migrated to a push‑only protocol for lists and details. The
-  server no longer implements legacy read RPCs `list-issues` and `epic-status`.
-  For the normative protocol reference, see `docs/protocol/issues-push-v2.md`.
-
-This document describes the high‑level architecture of beads‑ui and the v2
-push‑only data flow used between the browser SPA and the local Node.js server.
+This document describes the high‑level architecture of beads‑ui and the data
+flow used between the browser SPA and the local Node.js server.
 
 ## Overview
 
@@ -46,14 +40,19 @@ push‑only data flow used between the browser SPA and the local Node.js server.
 
 - Server (server/)
   - Web: `server/app.js` (Express app), `server/index.js` (startup and wiring)
-  - WebSocket: `server/ws.js` (attach server, parse, validate, dispatch
-    handlers, broadcast events)
+  - WebSocket: `server/ws.js` (connections, the messages that read, replies),
+    `server/writes.js` (the messages that change issues), `server/validators.js`
+    (what clients may send)
+  - Lists: `server/workspaces.js` (one per project folder: lists, caches,
+    watcher, refresh), `server/subscriptions.js` (who follows a list and what
+    changed), `server/list-adapters.js` (the `bd` call of each list)
   - Access: `server/access.js` (refuse foreign origins and host names)
-  - bd bridge: `server/bd-binary.js` (find `bd`), `server/bd.js` (run one `bd`
-    at a time, leave out flags the installed version lacks, retry on a locked
-    database, JSON helpers)
+  - bd bridge: `server/bd-binary.js` (find `bd`), `server/bd-queue.js` (one `bd`
+    at a time, people before refreshes), `server/bd.js` (run it with a time
+    limit, leave out flags the installed version lacks, retry on a locked
+    database)
   - DB resolution/watch: `server/db.js` (resolve active DB path),
-    `server/watcher.js` (schedule list refresh)
+    `server/watcher.js` (report changes)
   - Config: `server/config.js` (bind to `127.0.0.1`, default port 3000)
 
 ## Data Flow
@@ -63,69 +62,30 @@ push‑only data flow used between the browser SPA and the local Node.js server.
 2. Server validates and maps the request to a `bd` command (no shell; args array
    only).
 3. Server replies with `{ id, ok, type, payload }` or `{ id, ok:false, error }`.
-4. Independent of requests, the DB watcher schedules a refresh for active list
-   subscriptions; clients receive `snapshot`/`upsert`/`delete` envelopes.
+4. The edit, and every change the watcher reports, refreshes the lists that
+   clients follow in that workspace. Clients receive `snapshot`, `upsert` and
+   `delete`.
 
-## Protocol (v2.0.0)
-
-Envelope shapes (see `app/protocol.md` and `docs/protocol/issues-push-v2.md`):
-
-- Request: `{ id: string, type: string, payload?: any }`
-- Reply:
-  `{ id: string, ok: boolean, type: string, payload?: any, error?: { code: string, message: string, details?: any } }`
-
-Push‑only subscriptions for lists and details:
-
-- Client subscribes via `subscribe-list` with `{ id, type, params? }`.
-- Server acks the subscription and immediately publishes a `snapshot` envelope
-  with the full list for that subscription id followed by `upsert`/`delete`
-  envelopes as data changes. Clients render from local per‑subscription stores.
-
-Common message types (mutations only; list reads removed):
-
-- `update-status` payload:
-  `{ id: string, status: 'open'|'in_progress'|'blocked'|'deferred'|'closed' }`
-  (the human-settable statuses; `pinned` and `hooked` are bd's to manage and are
-  rejected), or any custom status the workspace configures in bd's
-  `status.custom`
-- `get-statuses` payload: `{}`; replies
-  `{ custom_statuses: Array<{ name: string, category: string }> }` from
-  `bd statuses --json`
-- `edit-text` payload:
-  `{ id: string, field: 'title'|'description'|'acceptance'|'notes'|'design', value: string }`
-- `update-priority` payload: `{ id: string, priority: 0|1|2|3|4 }`
-- `dep-add` payload: `{ a: string, b: string, view_id?: string }`
-- `dep-remove` payload: `{ a: string, b: string, view_id?: string }`
-- `create-issue` payload:
-  `{ title: string, type?: string, priority?: 0|1|2|3|4, description?: string, labels?: string[], assignee?: string, parent?: string, due?: string }`;
-  replies `{ created: true, id: string }`
-- `get-capabilities` payload: `{}`; replies
-  `{ bd_version: string, bd_minimum: string, bd_supported: boolean }`
-
-When a list cannot be refreshed, its subscribers get a `list-error` event with
-`{ id, error }` and keep the issues they have.
-
-Removed in v2:
-
-- `list-issues`, `epic-status`, `subscribe-updates` and the legacy
-  `issues-changed` event.
+Every connection has its own workspace, so tabs and phones can look at different
+projects at once. `app/protocol.md` is the reference for the messages and
+`docs/protocol/issues-push-v2.md` for the lists.
 
 ## UI → bd Command Mapping
 
-- Lists and details: push‑only via `subscribe-list` (no list reads)
-- Update status:
-  `bd update <id> --status <open|in_progress|blocked|deferred|closed|custom>`
+- Lists: `server/list-adapters.js`. Rows are read with `--brief`, without the
+  long texts.
 - Custom statuses: `bd statuses --json`. Each is folded into the list queries by
   its bd category: `all-issues` names every open status explicitly
   (`bd list --status open,…,<custom>`, since a default `bd list` omits the
   `frozen` and `done` ones), `closed-issues` adds the `done` ones, and the
   Board's `custom-status-issues` lists the open ones, one column each.
-- Update priority: `bd update <id> --priority <0..4>`
-- Edit title: `bd update <id> --title <text>`
-- Edit description: `bd update <id> --description <text>`
-- Edit acceptance: `bd update <id> --acceptance-criteria <text>`
+- Edits: `server/writes.js`, mostly `bd update <id> --<field> <value>`
+- Description and design: `--body-file -` and `--design-file -`, with the text
+  as the input of `bd`. A `-` means that input anyway, and a command line has no
+  room for a long text.
+- Notes: with `--force`, or `--clear-notes` for an empty text, because `bd` 1.4
+  protects existing notes
 - Link dependency: `bd dep add <a> <b>` (a depends on b)
-- Unlink dependency: `bd dep remove <a> <b>`
 - Create issue: `bd create --json --title=<title>` and one `--name=value` for
   each other field, so that a value may start with a dash
 
@@ -135,6 +95,9 @@ Rationale
 - Avoid shell invocation; pass args array to `spawn` to prevent injection.
 - Run `bd` in the folder of the workspace. `BEADS_DB` is set only for a
   workspace with a local SQLite file; otherwise `bd` finds its database itself.
+- `bd` runs one at a time for all workspaces, because an embedded Dolt database
+  can crash otherwise. A call is stopped after a minute (Jira after two), so
+  that it cannot hold up the others for good.
 - Reads run with `--readonly`, so that looking at an issue does not change the
   issue that `bd` commands without an id apply to.
 
@@ -183,8 +146,7 @@ Notes
 ## Error Model and Versioning
 
 - Error object: `{ code: string, message: string, details?: any }`
-- Common codes: `bad_request`, `not_found`, `bd_error`, `unknown_type`,
-  `bad_json`
+- The codes are listed in `app/protocol.md`.
 
 ## Security and Local Boundaries
 
@@ -198,13 +160,18 @@ Notes
   a flag.
 - Basic input validation at the WS boundary; unknown or malformed messages
   produce structured errors.
+- A broken frame or a message over 4 MB ends only the connection it came from.
 - No shell usage; `spawn` with args only; environment opt‑in via `BD_BIN`.
+- `bd` and `git` are looked up on the `PATH` and started by their full path.
+  Windows would otherwise prefer a `git.exe` in the project folder.
 
 ## Watcher Design
 
 - The server resolves the active beads database (see `docs/db-watching.md`).
-- File watcher schedules list refresh; the server publishes subscription
-  envelopes. UI re-renders from local per-subscription stores.
+- Each workspace somebody uses has one watcher. It stops with the last
+  connection on that workspace.
+- The watcher asks the workspace for a refresh, the refresh pushes what changed,
+  and the UI re-renders from its local stores.
 
 ## Risks & Open Questions
 
