@@ -1,5 +1,4 @@
 import { html } from 'lit-html';
-import { icon } from './icons.js';
 
 /**
  * Agent-lease and workgraph lifecycle helpers.
@@ -82,7 +81,7 @@ export function hasLiveLease(issue, now_ms = Date.now()) {
 }
 
 /**
- * Create a lifecycle-phase badge, or null when the issue has no known
+ * The lifecycle phase as a quiet word, or null when the issue has no known
  * `workgraph_phase`.
  *
  * @param {{ metadata?: Record<string, unknown> | null }} issue
@@ -105,8 +104,8 @@ export function phaseBadge(issue) {
 }
 
 /**
- * Create a lease badge showing the holder and remaining time, or null when
- * the issue has no live lease.
+ * Who holds the issue and for how long, as quiet words, or null when the
+ * issue has no live lease.
  *
  * @param {{ metadata?: Record<string, unknown> | null }} issue
  * @param {number} [now_ms]
@@ -127,7 +126,7 @@ export function leaseBadge(issue, now_ms = Date.now()) {
     role="img"
     title=${label}
     aria-label=${label}
-    >${icon('lock')}${shortHolder(holder)} · ${remaining}</span
+    >held by ${shortHolder(holder)} for ${remaining}</span
   >`;
 }
 
