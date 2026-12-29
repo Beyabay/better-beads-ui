@@ -19,6 +19,7 @@ export async function startWsServer(options) {
   await once(server, 'listening');
   const { port } = /** @type {AddressInfo} */ (server.address());
   return {
+    port,
     /** Connect one browser tab. */
     connect: () => connect(`ws://127.0.0.1:${port}/ws`),
     async close() {
