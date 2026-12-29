@@ -77,18 +77,18 @@ Run `bdui start` in another project to add that one to the same page.
   <img src="media/readme/before-after.webp" width="760" alt="The same board with the same issues on the same phone. In beads-ui 0.12.6 the page is wider than the screen and is cut off at the right. In Better Beads UI it fits.">
 </p>
 
-|                                               | beads-ui 0.12.6           | Better Beads UI                              |
-| --------------------------------------------- | ------------------------- | -------------------------------------------- |
-| **Sideways scrolling on a 390 px wide phone** | 252 px                    | **0 px**                                     |
-| **Sideways scrolling on a 320 px wide phone** | 322 px                    | **0 px**                                     |
-| **Move a card on a touch screen**             | Cards can only be dragged | A menu on each card                          |
-| **Search**                                    | The Issues view           | Every issue from every view, closed ones too |
-| **Filter by label, person and epic**          | No                        | In every view                                |
-| **Due dates**                                 | No                        | Set them, see them, spot late ones           |
-| **Ready and Closed lists**                    | Stop at 1,000 issues      | Complete                                     |
-| **`bd` from npm on Windows**                  | Every call fails          | Works                                        |
-| **Another program has the database locked**   | An error                  | Tries again for about 3 seconds              |
-| **Docker image and Jira**                     | No                        | Yes                                          |
+|                                               | beads-ui 0.12.6           | Better Beads UI                                          |
+| --------------------------------------------- | ------------------------- | -------------------------------------------------------- |
+| **Sideways scrolling on a 390 px wide phone** | 252 px                    | **0 px**                                                 |
+| **Sideways scrolling on a 320 px wide phone** | 322 px                    | **0 px**                                                 |
+| **Move a card on a touch screen**             | Cards can only be dragged | A menu on each card                                      |
+| **Search**                                    | The Issues view           | Every issue from every view, closed ones too             |
+| **Filter by label, person and epic**          | No                        | Label and person in every view, epic in Issues and Board |
+| **Due dates**                                 | No                        | Set them, see them, spot late ones                       |
+| **Ready and Closed lists**                    | Stop at 1,000 issues      | Complete                                                 |
+| **`bd` from npm on Windows**                  | Every call fails          | Works                                                    |
+| **Another program has the database locked**   | An error                  | Tries again for about 3 seconds                          |
+| **Docker image and Jira**                     | No                        | Yes                                                      |
 
 <details>
 <summary><strong>How we measured the scrolling</strong></summary>
