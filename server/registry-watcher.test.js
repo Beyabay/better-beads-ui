@@ -42,7 +42,7 @@ describe('getRegistryPath', () => {
       env: { BEADS_REGISTRY_DIR: '/custom/dir', XDG_DATA_HOME: '/data' }
     });
 
-    expect(result).toBe(path.join('/custom/dir', 'registry.json'));
+    expect(result).toBe(path.resolve('/custom/dir', 'registry.json'));
   });
 
   test('prefers legacy ~/.beads over XDG_DATA_HOME when it exists', () => {
