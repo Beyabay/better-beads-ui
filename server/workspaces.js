@@ -20,6 +20,14 @@ const CACHE_LIMIT = 500;
  */
 
 /**
+ * @typedef {{
+ *   watchDb?: WatchDatabase,
+ *   refresh_delay_ms?: number
+ * }} WorkspaceOptions - Without `watchDb`, only edits made through the server
+ *   refresh the lists.
+ */
+
+/**
  * @typedef {{ ok: true, items: unknown[] } | { ok: false, error: { code: string, message: string } }} CommentsResult
  */
 
@@ -32,8 +40,12 @@ export class Workspace {
   #users = new Set();
   /** @type {{ close: () => void } | undefined} */
   #watcher;
-  /** @type {() => { close: () => void }} */
-  #watch;
+  #watchDb;
+  #refresh_delay_ms;
+  /** @type {{ timer: ReturnType<typeof setTimeout>, due_at: number } | null} */
+  #scheduled = null;
+  #is_refreshing = false;
+  #refresh_again = false;
   /** @type {Map<string, FollowedList>} */
   #lists = new Map();
   /** @type {Map<string, FetchListResult>} */
@@ -45,16 +57,13 @@ export class Workspace {
   /**
    * @param {string} root_dir
    * @param {string} db_path
-   * @param {(workspace: Workspace) => { close: () => void }} watch
+   * @param {Required<WorkspaceOptions>} options
    */
-  constructor(root_dir, db_path, watch) {
+  constructor(root_dir, db_path, { watchDb, refresh_delay_ms }) {
     this.root_dir = root_dir;
     this.db_path = db_path;
-    this.#watch = () => watch(this);
-    /** @type {ReturnType<typeof setTimeout> | null} */
-    this.refresh_timer = null;
-    /** @type {{ resolve: () => void } | null} */
-    this.mutation_gate = null;
+    this.#watchDb = watchDb;
+    this.#refresh_delay_ms = refresh_delay_ms;
   }
 
   /**
@@ -66,7 +75,7 @@ export class Workspace {
     if (this.#users.size === 0) {
       // Nobody heard of the changes made since the last user left.
       this.clearCaches();
-      this.#watcher = this.#watch();
+      this.#watcher = this.#watchDb(this.root_dir, () => this.requestRefresh());
     }
     this.#users.add(user);
   }
@@ -118,16 +127,50 @@ export class Workspace {
     }
   }
 
-  /** Load every list again that somebody follows. */
-  async refreshLists() {
+  /**
+   * Load every followed list again soon, because the database changed. Changes
+   * in quick succession share one refresh, and one refresh runs at a time.
+   *
+   * @param {number} [within_ms] - How long the change may wait at most.
+   */
+  requestRefresh(within_ms = this.#refresh_delay_ms) {
     this.clearCaches();
-    await Promise.all(
-      Array.from(this.#lists, async ([key, list]) => {
-        const is_detail = list.spec.type === 'issue-detail';
-        await list.reload(is_detail ? 'interactive' : 'background');
-        this.#dropUnused(key, list);
-      })
-    );
+    if (this.#is_refreshing) {
+      this.#refresh_again = true;
+      return;
+    }
+    const due_at = Date.now() + within_ms;
+    if (this.#scheduled) {
+      if (this.#scheduled.due_at <= due_at) {
+        return;
+      }
+      clearTimeout(this.#scheduled.timer);
+    }
+    const timer = setTimeout(() => {
+      this.#scheduled = null;
+      void this.#refresh();
+    }, within_ms);
+    timer.unref();
+    this.#scheduled = { timer, due_at };
+  }
+
+  async #refresh() {
+    this.#is_refreshing = true;
+    try {
+      await Promise.all(
+        Array.from(this.#lists, async ([key, list]) => {
+          const is_detail = list.spec.type === 'issue-detail';
+          await list.reload(is_detail ? 'interactive' : 'background');
+          this.#dropUnused(key, list);
+        })
+      );
+    } finally {
+      this.#is_refreshing = false;
+      if (this.#refresh_again) {
+        this.#refresh_again = false;
+        this.requestRefresh();
+      }
+    }
   }
 
   /**
@@ -208,13 +251,16 @@ export class Workspaces {
   /** @type {Map<string, Workspace>} */
   #by_key = new Map();
 
+  #options;
+
   /**
    * @param {string} start_dir - The workspace of a new connection.
-   * @param {(workspace: Workspace) => { close: () => void }} watch
+   * @param {WorkspaceOptions} [options]
    */
-  constructor(start_dir, watch) {
+  constructor(start_dir, options = {}) {
+    const { watchDb = () => ({ close() {} }), refresh_delay_ms = 75 } = options;
     this.start_dir = start_dir;
-    this.watch = watch;
+    this.#options = { watchDb, refresh_delay_ms };
   }
 
   /** @param {string} dir */
@@ -225,7 +271,7 @@ export class Workspaces {
     let workspace = this.#by_key.get(key);
     if (!workspace) {
       log('open %s (%s)', root_dir, db_path);
-      workspace = new Workspace(root_dir, db_path, this.watch);
+      workspace = new Workspace(root_dir, db_path, this.#options);
       this.#by_key.set(key, workspace);
     }
     return workspace;

@@ -40,51 +40,8 @@ const WRITE_HANDLERS = new Map([
   ['jira-push', jiraPush]
 ]);
 
-let REFRESH_DEBOUNCE_MS = 75;
-
-/**
- * Refresh the lists of a workspace once after a mutation: when the watcher
- * reports the change, or after `timeout_ms`. Until then the watcher starts no
- * refresh of its own.
- *
- * @param {Workspace} workspace
- * @param {number} [timeout_ms]
- */
-function triggerMutationRefreshOnce(workspace, timeout_ms = 500) {
-  workspace.clearCaches();
-  if (workspace.mutation_gate) {
-    return;
-  }
-  /** @type {Promise<void>} */
-  const change = new Promise((resolve) => {
-    workspace.mutation_gate = { resolve };
-    setTimeout(resolve, timeout_ms).unref?.();
-  });
-  void change.then(async () => {
-    await workspace.refreshLists();
-    workspace.mutation_gate = null;
-  });
-}
-
-/**
- * Schedule a coalesced refresh of the lists of a workspace.
- *
- * @param {Workspace} workspace
- */
-function scheduleListRefresh(workspace) {
-  if (workspace.mutation_gate) {
-    workspace.mutation_gate.resolve();
-    return;
-  }
-  if (workspace.refresh_timer) {
-    clearTimeout(workspace.refresh_timer);
-  }
-  workspace.refresh_timer = setTimeout(() => {
-    workspace.refresh_timer = null;
-    void workspace.refreshLists();
-  }, REFRESH_DEBOUNCE_MS);
-  workspace.refresh_timer.unref?.();
-}
+/** How long an edit waits for the watcher to report it, in ms. */
+const EDIT_REFRESH_MS = 500;
 
 /**
  * What one client looks at.
@@ -99,17 +56,7 @@ function scheduleListRefresh(workspace) {
 /** @type {WeakMap<WebSocket, Connection>} */
 const CONNECTIONS = new WeakMap();
 
-let WORKSPACES = openWorkspaces(process.cwd());
-
-/**
- * @param {string} start_dir
- * @param {WatchDatabase} [watchDb]
- */
-function openWorkspaces(start_dir, watchDb = () => ({ close() {} })) {
-  return new Workspaces(start_dir, (workspace) =>
-    watchDb(workspace.root_dir, () => scheduleListRefresh(workspace))
-  );
-}
+let WORKSPACES = new Workspaces(process.cwd());
 
 /**
  * The state of a connection. A new one is on the start workspace.
@@ -230,24 +177,17 @@ export function labelNames(value) {
  * Attach a WebSocket server to an existing HTTP server.
  *
  * @param {Server} http_server
- * @param {{ path?: string, heartbeat_ms?: number, refresh_debounce_ms?: number, root_dir?: string, host?: string, watchDb?: WatchDatabase }} [options] - Without `watchDb`, only edits made through the server refresh the lists.
+ * @param {{ path?: string, heartbeat_ms?: number, refresh_debounce_ms?: number, root_dir?: string, host?: string, watchDb?: WatchDatabase }} [options]
  * @returns {{ wss: WebSocketServer }}
  */
 export function attachWsServer(http_server, options = {}) {
   const ws_path = options.path || '/ws';
 
-  WORKSPACES = openWorkspaces(
-    options.root_dir || process.cwd(),
-    options.watchDb
-  );
+  WORKSPACES = new Workspaces(options.root_dir || process.cwd(), {
+    watchDb: options.watchDb,
+    refresh_delay_ms: options.refresh_debounce_ms
+  });
   const heartbeat_ms = options.heartbeat_ms ?? 30000;
-  if (typeof options.refresh_debounce_ms === 'number') {
-    const n = options.refresh_debounce_ms;
-    if (Number.isFinite(n) && n >= 0) {
-      REFRESH_DEBOUNCE_MS = n;
-    }
-  }
-
   const wss = new WebSocketServer({
     server: http_server,
     path: ws_path,
@@ -524,7 +464,7 @@ export async function handleMessage(ws, data) {
     const result = await write(req.payload, bd_options);
     sendResult(ws, req, result);
     if (result.ok) {
-      triggerMutationRefreshOnce(workspace);
+      workspace.requestRefresh(EDIT_REFRESH_MS);
     }
     return;
   }
@@ -570,11 +510,7 @@ export async function handleMessage(ws, data) {
       return;
     }
     ws.send(JSON.stringify(makeOk(req, shown.stdoutJson)));
-    try {
-      triggerMutationRefreshOnce(workspace);
-    } catch {
-      // ignore
-    }
+    workspace.requestRefresh(EDIT_REFRESH_MS);
     return;
   }
 
@@ -628,12 +564,7 @@ export async function handleMessage(ws, data) {
       return;
     }
     ws.send(JSON.stringify(makeOk(req, shown.stdoutJson)));
-    // After mutation, refresh active subscriptions once (watcher or timeout)
-    try {
-      triggerMutationRefreshOnce(workspace);
-    } catch {
-      // ignore
-    }
+    workspace.requestRefresh(EDIT_REFRESH_MS);
     return;
   }
 
@@ -678,11 +609,7 @@ export async function handleMessage(ws, data) {
       return;
     }
     ws.send(JSON.stringify(makeOk(req, shown.stdoutJson)));
-    try {
-      triggerMutationRefreshOnce(workspace);
-    } catch {
-      // ignore
-    }
+    workspace.requestRefresh(EDIT_REFRESH_MS);
     return;
   }
 
@@ -724,11 +651,7 @@ export async function handleMessage(ws, data) {
       return;
     }
     ws.send(JSON.stringify(makeOk(req, shown.stdoutJson)));
-    try {
-      triggerMutationRefreshOnce(workspace);
-    } catch {
-      // ignore
-    }
+    workspace.requestRefresh(EDIT_REFRESH_MS);
     return;
   }
 
@@ -789,11 +712,7 @@ export async function handleMessage(ws, data) {
       return;
     }
     ws.send(JSON.stringify(makeOk(req, shown.stdoutJson)));
-    try {
-      triggerMutationRefreshOnce(workspace);
-    } catch {
-      // ignore
-    }
+    workspace.requestRefresh(EDIT_REFRESH_MS);
     return;
   }
 
@@ -815,12 +734,7 @@ export async function handleMessage(ws, data) {
     }
     const { id = '' } = /** @type {any} */ (res.stdoutJson) || {};
     ws.send(JSON.stringify(makeOk(req, { created: true, id })));
-    // Refresh active subscriptions once (watcher or timeout)
-    try {
-      triggerMutationRefreshOnce(workspace);
-    } catch {
-      // ignore
-    }
+    workspace.requestRefresh(EDIT_REFRESH_MS);
     return;
   }
 
@@ -861,11 +775,7 @@ export async function handleMessage(ws, data) {
       return;
     }
     ws.send(JSON.stringify(makeOk(req, shown.stdoutJson)));
-    try {
-      triggerMutationRefreshOnce(workspace);
-    } catch {
-      // ignore
-    }
+    workspace.requestRefresh(EDIT_REFRESH_MS);
     return;
   }
 
@@ -906,11 +816,7 @@ export async function handleMessage(ws, data) {
       return;
     }
     ws.send(JSON.stringify(makeOk(req, shown.stdoutJson)));
-    try {
-      triggerMutationRefreshOnce(workspace);
-    } catch {
-      // ignore
-    }
+    workspace.requestRefresh(EDIT_REFRESH_MS);
     return;
   }
 
@@ -953,11 +859,7 @@ export async function handleMessage(ws, data) {
       return;
     }
     ws.send(JSON.stringify(makeOk(req, shown.stdoutJson)));
-    try {
-      triggerMutationRefreshOnce(workspace);
-    } catch {
-      // ignore
-    }
+    workspace.requestRefresh(EDIT_REFRESH_MS);
     return;
   }
 
@@ -1000,11 +902,7 @@ export async function handleMessage(ws, data) {
       return;
     }
     ws.send(JSON.stringify(makeOk(req, shown.stdoutJson)));
-    try {
-      triggerMutationRefreshOnce(workspace);
-    } catch {
-      // ignore
-    }
+    workspace.requestRefresh(EDIT_REFRESH_MS);
     return;
   }
 
@@ -1105,11 +1003,7 @@ export async function handleMessage(ws, data) {
       return;
     }
     ws.send(JSON.stringify(makeOk(req, { deleted: true, id })));
-    try {
-      triggerMutationRefreshOnce(workspace);
-    } catch {
-      // ignore
-    }
+    workspace.requestRefresh(EDIT_REFRESH_MS);
     return;
   }
 
