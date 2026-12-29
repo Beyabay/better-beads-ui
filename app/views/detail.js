@@ -88,6 +88,42 @@ import { emptyState, skeletonRows } from './empty-state.js';
  * @typedef {'description' | 'acceptance' | 'design' | 'notes'} TextField
  */
 
+/**
+ * What somebody typed into an issue and did not save yet. `before` is the text
+ * the edit started with.
+ *
+ * @typedef {Object} TypedText
+ * @property {{ field: TextField | 'title' | 'assignee', text: string, before: string, is_saving?: boolean } | null} draft
+ * @property {string} label_text
+ * @property {string} comment_text
+ * @property {boolean} is_commenting
+ */
+
+/**
+ * @returns {TypedText}
+ */
+function nothingTyped() {
+  return {
+    draft: null,
+    label_text: '',
+    comment_text: '',
+    is_commenting: false
+  };
+}
+
+/**
+ * Whether there is text that is neither saved nor on its way.
+ *
+ * @param {TypedText} typed
+ */
+function hasUnsavedText({ draft, label_text, comment_text, is_commenting }) {
+  return Boolean(
+    (draft && !draft.is_saving) ||
+    label_text.trim() ||
+    (comment_text.trim() && !is_commenting)
+  );
+}
+
 /** @type {readonly { field: TextField, title: string }[]} */
 const TEXT_SECTIONS = [
   { field: 'description', title: 'Description' },
@@ -113,13 +149,15 @@ function textOf(issue, field) {
  * @param {(type: string, payload?: unknown) => Promise<unknown>} sendFn - RPC transport.
  * @param {(hash: string) => void} [navigateFn] - Navigation function; defaults to setting location.hash.
  * @param {any} [issue_stores] - Issue stores for live updates.
+ * @param {() => string} [getWorkspace] - Two workspaces can use the same ids.
  * @returns {{ load: (id: string) => Promise<void>, setJira: (is_configured: boolean) => void, showError: (id: string, err: unknown) => void, clear: () => void, destroy: () => void }} View API.
  */
 export function createDetailView(
   mount_element,
   sendFn,
   navigateFn = (hash) => (window.location.hash = hash),
-  issue_stores = undefined
+  issue_stores = undefined,
+  getWorkspace = () => ''
 ) {
   const log = debug('views:detail');
   /** @type {IssueDetail | null} */
@@ -134,18 +172,15 @@ export function createDetailView(
    */
   let saves = { count: 0, last: Promise.resolve(), saved: {} };
   /**
-   * The field being edited, with the text typed so far. A push from the server
-   * renders the view again, and must not replace what is being typed.
-   *
-   * @type {{ field: TextField | 'title' | 'assignee', text: string, is_saving?: boolean } | null}
+   * The text typed into this issue. A push from the server renders the view
+   * again, and must not replace what is being typed.
    */
-  let draft = null;
+  let typed = nothingTyped();
+  /** The same for the issues that were open before. @type {Map<string, TypedText>} */
+  const typed_by_issue = new Map();
   let load_error = '';
   let has_jira = false;
   let is_pushing = false;
-  let label_text = '';
-  let comment_text = '';
-  let is_commenting = false;
   /** @type {Set<string>} */
   const comments_loading = new Set();
   /** @type {Map<string, number>} */
@@ -270,7 +305,7 @@ export function createDetailView(
    * @param {string} text
    */
   function startEdit(field, text) {
-    draft = { field, text };
+    typed.draft = { field, text, before: text };
     doRender();
     const input = /** @type {HTMLTextAreaElement | HTMLInputElement | null} */ (
       mount_element.querySelector('[data-draft]')
@@ -282,7 +317,7 @@ export function createDetailView(
   }
 
   function cancelEdit() {
-    draft = null;
+    typed.draft = null;
     doRender();
   }
 
@@ -290,16 +325,14 @@ export function createDetailView(
     const input = /** @type {HTMLTextAreaElement | HTMLInputElement | null} */ (
       mount_element.querySelector('[data-draft]')
     );
+    const edited = typed;
+    const { draft } = edited;
     if (!current || !draft || !input || draft.is_saving) {
       return;
     }
-    const { field } = draft;
+    const { field, before } = draft;
     const text = input.value;
     draft.text = text;
-    const before =
-      field === 'title' || field === 'assignee'
-        ? current[field] || ''
-        : textOf(current, field);
     if (text === before) {
       cancelEdit();
       return;
@@ -319,13 +352,11 @@ export function createDetailView(
             `Failed to save ${field}`
           );
     // A failed save keeps the text, so it can be tried again.
-    if (draft?.field === field) {
-      draft.is_saving = false;
-      if (is_saved) {
-        cancelEdit();
-      }
-      doRender();
+    draft.is_saving = false;
+    if (is_saved && edited.draft === draft) {
+      edited.draft = null;
     }
+    doRender();
   }
 
   /**
@@ -352,8 +383,10 @@ export function createDetailView(
    * @param {Event} ev
    */
   function onDraftInput(ev) {
-    if (draft) {
-      draft.text = /** @type {HTMLInputElement} */ (ev.currentTarget).value;
+    if (typed.draft) {
+      typed.draft.text = /** @type {HTMLInputElement} */ (
+        ev.currentTarget
+      ).value;
     }
   }
 
@@ -362,7 +395,7 @@ export function createDetailView(
       <button
         type="button"
         class="btn primary"
-        ?disabled=${draft?.is_saving}
+        ?disabled=${typed.draft?.is_saving}
         @click=${() => void saveEdit()}
       >
         Save
@@ -390,6 +423,7 @@ export function createDetailView(
    */
   function textSection(issue, { field, title }) {
     const text = textOf(issue, field);
+    const { draft } = typed;
     if (draft?.field === field) {
       return html`<section class="text-section ${field}">
         <h3 class="props-card__title">${title}</h3>
@@ -438,7 +472,7 @@ export function createDetailView(
   function addTextButtons(issue) {
     const missing = TEXT_SECTIONS.filter(
       ({ field }) =>
-        draft?.field !== field && textOf(issue, field).trim() === ''
+        typed.draft?.field !== field && textOf(issue, field).trim() === ''
     );
     if (missing.length === 0) {
       return null;
@@ -462,6 +496,7 @@ export function createDetailView(
    * @param {IssueDetail} issue
    */
   function titleTemplate(issue) {
+    const { draft } = typed;
     if (draft?.field === 'title') {
       return html`<div class="detail-title">
         <h2>
@@ -677,6 +712,7 @@ export function createDetailView(
    * @param {IssueDetail} issue
    */
   function assigneeTemplate(issue) {
+    const { draft } = typed;
     if (draft?.field === 'assignee') {
       return html`<input
           type="text"
@@ -814,10 +850,11 @@ export function createDetailView(
           autocomplete="off"
           placeholder="Add label"
           aria-label="Add label"
-          .value=${label_text}
+          .value=${typed.label_text}
           @input=${(/** @type {Event} */ ev) => {
-            label_text = /** @type {HTMLInputElement} */ (ev.currentTarget)
-              .value;
+            typed.label_text = /** @type {HTMLInputElement} */ (
+              ev.currentTarget
+            ).value;
           }}
         />
         <button type="submit" class="icon-button" aria-label="Add" title="Add">
@@ -831,14 +868,15 @@ export function createDetailView(
    */
   async function onAddLabel(ev) {
     ev.preventDefault();
-    const label = label_text.trim();
+    const edited = typed;
+    const label = edited.label_text.trim();
     if (!current || !label) {
       return;
     }
     if (
       await save('label-add', { id: current.id, label }, 'Failed to add label')
     ) {
-      label_text = '';
+      edited.label_text = '';
       doRender();
     }
   }
@@ -961,26 +999,29 @@ export function createDetailView(
   }
 
   async function onCommentSubmit() {
-    const text = comment_text.trim();
-    if (!current || is_commenting || !text) {
+    const edited = typed;
+    const text = edited.comment_text.trim();
+    if (!current || edited.is_commenting || !text) {
       return;
     }
     const { id } = current;
-    is_commenting = true;
+    edited.is_commenting = true;
     doRender();
     try {
       const comments = await sendFn('add-comment', { id, text });
-      if (Array.isArray(comments) && current?.id === id) {
-        current.comments = comments;
-        comments_loaded_counts.set(id, comments.length);
-        comments_load_errors.delete(id);
-        comment_text = '';
+      if (Array.isArray(comments)) {
+        edited.comment_text = '';
+        if (current?.id === id) {
+          current.comments = comments;
+          comments_loaded_counts.set(id, comments.length);
+          comments_load_errors.delete(id);
+        }
       }
     } catch (err) {
       log('add comment failed %s %o', id, err);
       showToast(errorText(err, 'Failed to add comment'), 'error');
     } finally {
-      is_commenting = false;
+      edited.is_commenting = false;
       doRender();
     }
   }
@@ -989,6 +1030,7 @@ export function createDetailView(
    * @param {IssueDetail} issue
    */
   function commentsTemplate(issue) {
+    const { comment_text, is_commenting } = typed;
     const comments = issue.comments || [];
     const error = comments_load_errors.get(issue.id);
     return html`<section class="comments">
@@ -1037,8 +1079,9 @@ export function createDetailView(
           .value=${comment_text}
           ?disabled=${is_commenting}
           @input=${(/** @type {Event} */ ev) => {
-            comment_text = /** @type {HTMLTextAreaElement} */ (ev.currentTarget)
-              .value;
+            typed.comment_text = /** @type {HTMLTextAreaElement} */ (
+              ev.currentTarget
+            ).value;
             doRender();
           }}
           @keydown=${(/** @type {KeyboardEvent} */ ev) => {
@@ -1189,16 +1232,35 @@ export function createDetailView(
     }
   );
 
+  /**
+   * @param {string} id
+   */
+  const typedKey = (id) => `${getWorkspace()}\n${id}`;
+
+  /** Put the typed text of this issue away until it opens again. */
+  function leaveIssue() {
+    if (!current_id) {
+      return;
+    }
+    if (typed.draft?.text === typed.draft?.before) {
+      typed.draft = null;
+    }
+    typed_by_issue.set(typedKey(current_id), typed);
+    if (current && hasUnsavedText(typed)) {
+      showToast(`Your text in ${current_id} is kept until you reload the page`);
+    }
+  }
+
   return {
     async load(id) {
+      leaveIssue();
       current_id = id ? String(id) : null;
       current = null;
       saves = { count: 0, last: Promise.resolve(), saved: {} };
       load_error = '';
-      draft = null;
-      label_text = '';
-      comment_text = '';
-      is_commenting = false;
+      typed =
+        (current_id && typed_by_issue.get(typedKey(current_id))) ||
+        nothingTyped();
       if (current_id) {
         comments_load_errors.delete(current_id);
         refreshFromStore();
@@ -1224,9 +1286,9 @@ export function createDetailView(
       }
     },
     clear() {
+      leaveIssue();
       current_id = null;
       current = null;
-      draft = null;
       comments_load_errors.clear();
       doRender();
     },

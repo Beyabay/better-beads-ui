@@ -586,7 +586,8 @@ export function bootstrap(root_element) {
           router.closeIssue(parseView(hash));
         }
       },
-      sub_issue_stores
+      sub_issue_stores,
+      () => store.getState().workspace.current?.path || ''
     );
 
     const detail_panel = detail_mount;
@@ -598,7 +599,6 @@ export function bootstrap(root_element) {
       const id = store.getState().selected_id;
       if (!id) {
         dialog.close();
-        detail?.clear();
         detail_panel.hidden = true;
         closeDetail();
       } else if (id !== active_detail_id && !is_choosing_workspace) {
@@ -616,6 +616,7 @@ export function bootstrap(root_element) {
 
     function closeDetail() {
       active_detail_id = null;
+      detail?.clear();
       lists.sync('detail', {});
     }
 
