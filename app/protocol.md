@@ -93,7 +93,7 @@ a generated `id`.
   `--acceptance-criteria <a>` or `--notes <n>` or `--design <z>`
 - `update-priority` → `bd update <id> --priority <n>`
 - `create-issue` →
-  `bd create --json --title=<t> --type=<type> --priority=<n> --description=<d> --labels=<csv> --assignee=<a> --parent=<id> --due=<date>`
+  `bd create --json --title=<t> --type=<type> --priority=<n> --description=<d> --labels=<csv> --assignee=<a> --parent=<id> --due=<day>T10:00:00Z`
 - `update-due` → `bd update <id> --due <day>T10:00:00Z`, or `--due ''`
 - `jira-status` → `bd jira status --json`
 - `jira-pull` → `bd jira sync --pull`

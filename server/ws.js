@@ -17,7 +17,7 @@ import { ISSUE_TYPES } from '../app/utils/issue-type.js';
 import { refuseHost, refuseOrigin } from './access.js';
 import { getBdCapabilities, getGitUserName, runBd, runBdJson } from './bd.js';
 import { resolveWorkspaceDatabase } from './db.js';
-import { updateDue } from './due.js';
+import { dueValue, updateDue } from './due.js';
 import { readGitBranch } from './git-branch.js';
 import { jiraPull, jiraPush, jiraStatus } from './jira.js';
 import { fetchListForSubscription } from './list-adapters.js';
@@ -820,17 +820,21 @@ function parseCreateIssue(payload) {
     const fields = labels.map((l) => `"${l.trim().replaceAll('"', '""')}"`);
     args.push(`--labels=${fields.join(',')}`);
   }
-  for (const name of ['description', 'assignee', 'parent', 'due']) {
+  for (const name of ['description', 'assignee', 'parent']) {
     const value = payload[name] ?? '';
     if (typeof value !== 'string') {
       return { ok: false, message: `${name} must be a string` };
     }
-    if (name === 'due' && value && !/^\d{4}-\d{2}-\d{2}$/.test(value)) {
-      return { ok: false, message: 'due must be a date like 2027-01-31' };
-    }
     if (value) {
       args.push(`--${name}=${value}`);
     }
+  }
+  const due = dueValue(String(payload.due ?? ''));
+  if (due === null) {
+    return { ok: false, message: 'due must be a date like 2027-01-31' };
+  }
+  if (due) {
+    args.push(`--due=${due}`);
   }
   return { ok: true, args };
 }
