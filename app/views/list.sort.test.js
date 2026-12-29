@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, test } from 'vitest';
 import { createSubscriptionIssueStore } from '../data/subscription-issue-store.js';
+import { createStore } from '../state.js';
 import { createListView } from './list.js';
 
 /**
@@ -24,25 +25,10 @@ async function mountList(issues, store, navigate = undefined) {
     async () => [],
     navigate,
     store,
-    undefined,
     issue_stores
   );
   await view.load();
   return { mount, view };
-}
-
-/**
- * Minimal store double holding the list filters.
- *
- * @param {any} filters
- */
-function createTestStore(filters) {
-  const state = { selected_id: null, view: 'issues', filters };
-  return {
-    getState: () => state,
-    setState: () => {},
-    subscribe: () => () => {}
-  };
 }
 
 /**
@@ -145,7 +131,8 @@ describe('views/list: sorting by column', () => {
       'Status',
       'Assignee',
       'Priority',
-      'Deps'
+      'Links',
+      'Updated'
     ]);
     for (const th of Array.from(mount.querySelectorAll('thead th'))) {
       expect(th.querySelector('button')).not.toBeNull();
@@ -183,7 +170,7 @@ describe('views/list: sorting by column', () => {
       { id: 'C-2', title: 'Zed', status: 'closed', closed_at: 3 },
       { id: 'C-3', title: 'Moth', status: 'closed', closed_at: 2 }
     ];
-    const store = createTestStore({ status: ['closed'], search: '', type: '' });
+    const store = createStore({ filters: { status: ['closed'] } });
     const { mount } = await mountList(closed, store);
 
     expect(rowIds(mount)).toEqual(['C-2', 'C-3', 'C-1']);
@@ -193,7 +180,7 @@ describe('views/list: sorting by column', () => {
   });
 
   test('the sort applies to the filtered rows', async () => {
-    const store = createTestStore({ status: [], search: 'a', type: '' });
+    const store = createStore({ filters: { search: 'a' } });
     const { mount } = await mountList(ISSUES, store);
 
     clickHeader(mount, 'Title');
@@ -223,5 +210,25 @@ describe('views/list: sorting by column', () => {
     // The browser turns an Enter the page didn't cancel into a click.
     expect(ev.defaultPrevented).toBe(false);
     expect(navigated).toEqual([]);
+  });
+
+  test('the sort select of the phone layout orders the rows', async () => {
+    const { mount } = await mountList(ISSUES);
+    const select = /** @type {HTMLSelectElement} */ (
+      mount.querySelector('.select-pill--sort select')
+    );
+    /** @param {string} value */
+    const pick = (value) => {
+      select.value = value;
+      select.dispatchEvent(new Event('change', { bubbles: true }));
+    };
+    const by_default = rowIds(mount);
+
+    pick('title:asc');
+    expect(rowIds(mount)).toEqual(['UI-2', 'UI-1', 'UI-3']);
+    expect(header(mount, 'Title').getAttribute('aria-sort')).toBe('ascending');
+
+    pick('');
+    expect(rowIds(mount)).toEqual(by_default);
   });
 });

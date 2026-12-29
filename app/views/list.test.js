@@ -21,7 +21,7 @@ function toggleFilter(mount, dropdownIndex, optionText) {
   // Find and click the checkbox
   const option = Array.from(
     dropdown.querySelectorAll('.filter-dropdown__option')
-  ).find((opt) => opt.textContent?.includes(optionText));
+  ).find((opt) => opt.textContent?.trim() === optionText);
   const checkbox = /** @type {HTMLInputElement} */ (
     option?.querySelector('input[type="checkbox"]')
   );
@@ -42,7 +42,7 @@ function selectScope(mount, label) {
   trigger.click();
   const option = Array.from(
     dropdown.querySelectorAll('.filter-dropdown__option--scope')
-  ).find((opt) => (opt.textContent || '').trim() === label);
+  ).find((opt) => (opt.textContent || '').trim().startsWith(label));
   const radio = /** @type {HTMLInputElement} */ (
     option?.querySelector('input[type="radio"]')
   );
@@ -62,7 +62,7 @@ function isFilterChecked(mount, dropdownIndex, optionText) {
   const dropdown = dropdowns[dropdownIndex];
   const option = Array.from(
     dropdown.querySelectorAll('.filter-dropdown__option')
-  ).find((opt) => opt.textContent?.includes(optionText));
+  ).find((opt) => opt.textContent?.trim() === optionText);
   const checkbox = /** @type {HTMLInputElement} */ (
     option?.querySelector('input[type="checkbox"]')
   );
@@ -146,7 +146,6 @@ describe('views/list', () => {
         window.location.hash = hash;
       },
       undefined,
-      undefined,
       issueStores
     );
     await view.load();
@@ -184,7 +183,6 @@ describe('views/list', () => {
       async () => [],
       undefined,
       undefined,
-      undefined,
       issue_stores
     );
 
@@ -217,7 +215,6 @@ describe('views/list', () => {
     const view = createListView(
       mount,
       async () => [],
-      undefined,
       undefined,
       undefined,
       issueStores
@@ -291,7 +288,6 @@ describe('views/list', () => {
     const view = createListView(
       mount,
       async () => [],
-      undefined,
       undefined,
       undefined,
       issueStores
@@ -389,11 +385,10 @@ describe('views/list', () => {
       async () => [],
       undefined,
       undefined,
-      undefined,
       issueStores
     );
     await view.load();
-    selectScope(mount, 'Ready only');
+    selectScope(mount, 'Ready to start');
     // switch subscription key and apply ready membership
     issueStores.getStore('tab:issues').applyPush({
       type: 'snapshot',
@@ -443,33 +438,7 @@ describe('views/list', () => {
       }
     ];
 
-    /** @type {{ state: any, subs: ((s:any)=>void)[], getState: () => any, setState: (patch:any)=>void, subscribe: (fn:(s:any)=>void)=>()=>void }} */
-    const store = {
-      state: {
-        selected_id: null,
-        filters: { status: 'all', search: '', type: 'bug' }
-      },
-      subs: [],
-      getState() {
-        return this.state;
-      },
-      setState(patch) {
-        this.state = {
-          ...this.state,
-          ...(patch || {}),
-          filters: { ...this.state.filters, ...(patch.filters || {}) }
-        };
-        for (const fn of this.subs) {
-          fn(this.state);
-        }
-      },
-      subscribe(fn) {
-        this.subs.push(fn);
-        return () => {
-          this.subs = this.subs.filter((f) => f !== fn);
-        };
-      }
-    };
+    const store = createStore({ filters: { type: ['bug'] } });
 
     const issueStores = createTestIssueStores();
     issueStores.getStore('tab:issues').applyPush({
@@ -483,7 +452,6 @@ describe('views/list', () => {
       async () => [],
       undefined,
       store,
-      undefined,
       issueStores
     );
     await view.load();
@@ -522,13 +490,12 @@ describe('views/list', () => {
       async () => [],
       undefined,
       undefined,
-      undefined,
       issueStores
     );
     await view.load();
     expect(mount.querySelectorAll('tr.issue-row').length).toBe(2);
 
-    selectScope(mount, 'Ready only');
+    selectScope(mount, 'Ready to start');
     issueStores.getStore('tab:issues').applyPush({
       type: 'snapshot',
       id: 'tab:issues',
@@ -565,14 +532,13 @@ describe('views/list', () => {
       async () => [],
       undefined,
       undefined,
-      undefined,
       issueStores
     );
     await view.load();
     expect(mount.querySelectorAll('tr.issue-row').length).toBe(2);
 
     // Switch to ready (subscription now maps to ready-issues)
-    selectScope(mount, 'Ready only');
+    selectScope(mount, 'Ready to start');
     issueStores.getStore('tab:issues').applyPush({
       type: 'snapshot',
       id: 'tab:issues',
@@ -583,7 +549,7 @@ describe('views/list', () => {
     expect(mount.querySelectorAll('tr.issue-row').length).toBe(1);
 
     // Switch back to all; view should compose from all-issues membership
-    selectScope(mount, 'By status');
+    selectScope(mount, 'Open work');
     issueStores.getStore('tab:issues').applyPush({
       type: 'snapshot',
       id: 'tab:issues',
@@ -606,30 +572,7 @@ describe('views/list', () => {
       { id: 'UI-3', title: 'Gamma closed', status: 'closed', priority: 3 }
     ];
 
-    /** @type {{ state: any, subs: ((s:any)=>void)[], getState: () => any, setState: (patch:any)=>void, subscribe: (fn:(s:any)=>void)=>()=>void }} */
-    const store = {
-      state: { selected_id: null, filters: { status: ['open'], search: 'ga' } },
-      subs: [],
-      getState() {
-        return this.state;
-      },
-      setState(patch) {
-        this.state = {
-          ...this.state,
-          ...(patch || {}),
-          filters: { ...this.state.filters, ...(patch.filters || {}) }
-        };
-        for (const fn of this.subs) {
-          fn(this.state);
-        }
-      },
-      subscribe(fn) {
-        this.subs.push(fn);
-        return () => {
-          this.subs = this.subs.filter((f) => f !== fn);
-        };
-      }
-    };
+    const store = createStore({ filters: { status: ['open'], search: 'ga' } });
 
     const issueStores = createTestIssueStores();
     issueStores.getStore('tab:issues').applyPush({
@@ -643,7 +586,6 @@ describe('views/list', () => {
       async () => [],
       undefined,
       store,
-      undefined,
       issueStores
     );
     await view.load();
@@ -684,7 +626,6 @@ describe('views/list', () => {
     const view = createListView(
       mount,
       async () => [],
-      undefined,
       undefined,
       undefined,
       issueStores
@@ -733,7 +674,6 @@ describe('views/list', () => {
       async () => [],
       undefined,
       undefined,
-      undefined,
       issueStores
     );
     await view.load();
@@ -776,7 +716,6 @@ describe('views/list', () => {
       async () => [],
       undefined,
       undefined,
-      undefined,
       issueStores
     );
     await view.load();
@@ -810,7 +749,6 @@ describe('views/list', () => {
       async () => [],
       undefined,
       undefined,
-      undefined,
       issueStores
     );
     await view.load();
@@ -827,7 +765,11 @@ describe('views/list', () => {
 
     // Ready is a scope, not a status: it is a server-side membership and
     // cannot be unioned with the client-side status filter.
-    expect(labelsOf('scope')).toEqual(['By status', 'Ready only']);
+    expect(labelsOf('scope')).toEqual([
+      expect.stringContaining('Open work'),
+      expect.stringContaining('Ready to start'),
+      expect.stringContaining('Everything')
+    ]);
     expect(labelsOf('status')).toEqual([
       'Open',
       'In progress',
@@ -861,7 +803,6 @@ describe('views/list', () => {
       async () => [],
       undefined,
       undefined,
-      undefined,
       issueStores
     );
     await view.load();
@@ -891,7 +832,6 @@ describe('views/list', () => {
     const view = createListView(
       mount,
       async () => [],
-      undefined,
       undefined,
       undefined,
       issueStores
@@ -934,7 +874,6 @@ describe('views/list', () => {
       async () => [],
       undefined,
       store,
-      undefined,
       issueStores
     );
 
@@ -968,7 +907,6 @@ describe('views/list', () => {
       async () => [],
       undefined,
       store,
-      undefined,
       issueStores
     );
     await view.load();

@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'vitest';
 import { createSubscriptionIssueStore } from '../data/subscription-issue-store.js';
+import { createStore } from '../state.js';
 import { createListView } from './list.js';
 
 /**
@@ -26,7 +27,7 @@ function selectScope(mount, label) {
   const dropdown = mount.querySelectorAll('.filter-dropdown')[0];
   const option = Array.from(
     dropdown.querySelectorAll('.filter-dropdown__option--scope')
-  ).find((opt) => (opt.textContent || '').trim() === label);
+  ).find((opt) => (opt.textContent || '').trim().startsWith(label));
   const radio = /** @type {HTMLInputElement} */ (
     option?.querySelector('input[type="radio"]')
   );
@@ -78,52 +79,10 @@ function scopeRadio(mount, label) {
   const dropdown = mount.querySelectorAll('.filter-dropdown')[0];
   const option = Array.from(
     dropdown.querySelectorAll('.filter-dropdown__option--scope')
-  ).find((opt) => (opt.textContent || '').trim() === label);
+  ).find((opt) => (opt.textContent || '').trim().startsWith(label));
   return /** @type {HTMLInputElement} */ (
     option?.querySelector('input[type="radio"]')
   );
-}
-
-/**
- * Minimal store double recording the last `filters.status` written.
- *
- * @param {any} [initial_filters]
- */
-function createTestStore(initial_filters) {
-  /** @type {any} */
-  const store = {
-    state: {
-      selected_id: null,
-      view: 'issues',
-      filters: initial_filters || { status: [], search: '', type: '' }
-    },
-    /** @type {((s: any) => void)[]} */
-    subs: [],
-    getState() {
-      return store.state;
-    },
-    /** @param {any} patch */
-    setState(patch) {
-      store.state = {
-        ...store.state,
-        ...(patch || {}),
-        filters: { ...store.state.filters, ...(patch.filters || {}) }
-      };
-      for (const fn of store.subs) {
-        fn(store.state);
-      }
-    },
-    /** @param {(s: any) => void} fn */
-    subscribe(fn) {
-      store.subs.push(fn);
-      return () => {
-        store.subs = store.subs.filter(
-          /** @param {(s: any) => void} f */ (f) => f !== fn
-        );
-      };
-    }
-  };
-  return store;
 }
 
 function createTestIssueStores() {
@@ -172,7 +131,7 @@ function createTestIssueStores() {
  * Mount a list view over the given issues.
  *
  * @param {any[]} issues - Issues delivered as the initial snapshot.
- * @param {any} [store] - Optional state store double.
+ * @param {ReturnType<typeof createStore>} [store]
  */
 async function mountList(issues, store) {
   document.body.innerHTML = '<aside id="mount" class="panel"></aside>';
@@ -189,7 +148,6 @@ async function mountList(issues, store) {
     async () => [],
     undefined,
     store,
-    undefined,
     issue_stores
   );
   await view.load();
@@ -215,23 +173,14 @@ const ISSUES = [
 ];
 
 describe('views/list — status scope vs status filters', () => {
-  test('renders Ready as a scope radio, not a status checkbox', async () => {
+  test('offers Ready as a scope, not as a status', async () => {
     const { mount } = await mountList(ISSUES);
 
-    const dropdown = mount.querySelectorAll('.filter-dropdown')[0];
-    const trigger = /** @type {HTMLButtonElement} */ (
-      dropdown.querySelector('.filter-dropdown__trigger')
-    );
-    trigger.click();
-
-    const menu = dropdown.querySelector('.filter-dropdown__menu');
-    expect(
-      Array.from(menu?.querySelectorAll('.filter-dropdown__group-label') || [])
-        .map((el) => (el.textContent || '').trim())
-        .join('|')
-    ).toBe('Scope|Status');
-    expect(menu?.querySelectorAll('.filter-dropdown__divider').length).toBe(1);
-    expect(groupLabels(mount, 'scope')).toEqual(['By status', 'Ready only']);
+    expect(groupLabels(mount, 'scope')).toEqual([
+      expect.stringContaining('Open work'),
+      expect.stringContaining('Ready to start'),
+      expect.stringContaining('Everything')
+    ]);
     expect(groupLabels(mount, 'status')).toEqual([
       'Open',
       'In progress',
@@ -242,92 +191,58 @@ describe('views/list — status scope vs status filters', () => {
     ]);
   });
 
-  test('leaving the Ready scope for a status narrows to that status', async () => {
-    const store = createTestStore();
+  test('picking a status leaves the Ready scope', async () => {
+    const store = createStore();
     const { mount } = await mountList(ISSUES, store);
 
-    selectScope(mount, 'Ready only');
-    await Promise.resolve();
-    selectScope(mount, 'By status');
-    await Promise.resolve();
+    selectScope(mount, 'Ready to start');
     toggleStatus(mount, 'Open');
-    await Promise.resolve();
 
     expect(store.getState().filters.status).toEqual(['open']);
+    expect(scopeRadio(mount, 'Ready to start').checked).toBe(false);
     expect(rowIds(mount)).toEqual(['UI-1']);
   });
 
-  test('a status toggle that reaches the Ready scope clears it', async () => {
-    const store = createTestStore();
+  test('taking out the last status goes back to the open work', async () => {
+    const store = createStore();
     const { mount } = await mountList(ISSUES, store);
 
-    selectScope(mount, 'Ready only');
-    await Promise.resolve();
-    // The checkbox is disabled in the UI, so no user can build a mixed
-    // selection this way; the handler still has to hold the invariant for the
-    // paths the UI does not gate (persisted state, another tab, the store).
-    const box = statusCheckbox(mount, 'Open');
-    box.dispatchEvent(new Event('change'));
-    await Promise.resolve();
+    toggleStatus(mount, 'Open');
+    toggleStatus(mount, 'Open');
 
-    expect(store.getState().filters.status).toEqual(['open']);
-    expect(scopeRadio(mount, 'By status').checked).toBe(true);
-    expect(rowIds(mount)).toEqual(['UI-1']);
+    expect(scopeRadio(mount, 'Open work').checked).toBe(true);
+    expect(rowIds(mount)).toEqual(['UI-1', 'UI-2', 'UI-3']);
   });
 
   test('selecting the Ready scope clears the stored statuses', async () => {
-    const store = createTestStore();
+    const store = createStore();
     const { mount } = await mountList(ISSUES, store);
 
     toggleStatus(mount, 'Open');
-    await Promise.resolve();
     toggleStatus(mount, 'Blocked');
-    await Promise.resolve();
-    selectScope(mount, 'Ready only');
-    await Promise.resolve();
+    selectScope(mount, 'Ready to start');
 
     expect(store.getState().filters.status).toEqual(['ready']);
     expect(statusCheckbox(mount, 'Open').checked).toBe(false);
     expect(statusCheckbox(mount, 'Blocked').checked).toBe(false);
   });
 
-  test('disables the status checkboxes while Ready only is selected', async () => {
-    const { mount } = await mountList(ISSUES);
-
-    selectScope(mount, 'Ready only');
-    await Promise.resolve();
-
-    expect(statusCheckbox(mount, 'Open').disabled).toBe(true);
-    expect(statusCheckbox(mount, 'Closed').disabled).toBe(true);
-
-    selectScope(mount, 'By status');
-    await Promise.resolve();
-
-    expect(statusCheckbox(mount, 'Open').disabled).toBe(false);
-  });
-
   test('renders the union of several selected statuses', async () => {
     const { mount } = await mountList(ISSUES);
 
     toggleStatus(mount, 'Open');
-    await Promise.resolve();
     toggleStatus(mount, 'Blocked');
-    await Promise.resolve();
 
     expect(rowIds(mount)).toEqual(['UI-1', 'UI-2']);
   });
 
   test('drops the Ready scope from a mixed persisted selection', async () => {
-    const store = createTestStore({
-      status: ['ready', 'blocked'],
-      search: '',
-      type: ''
-    });
+    const store = createStore({ filters: { status: ['ready', 'blocked'] } });
 
     const { mount } = await mountList(ISSUES, store);
 
     expect(rowIds(mount)).toEqual(['UI-2']);
-    expect(scopeRadio(mount, 'By status').checked).toBe(true);
+    expect(scopeRadio(mount, 'Ready to start').checked).toBe(false);
     expect(statusCheckbox(mount, 'Blocked').checked).toBe(true);
   });
 });

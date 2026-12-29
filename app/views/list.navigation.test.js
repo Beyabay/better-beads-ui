@@ -81,16 +81,13 @@ describe('views/list navigation', () => {
       async () => [],
       undefined,
       undefined,
-      undefined,
       issueStores
     );
     await view.load();
 
     // Focus Title cell (3rd column) in first row
     const first_title = /** @type {HTMLElement} */ (
-      mount.querySelector(
-        'tbody tr.issue-row:nth-child(1) td:nth-child(3) .editable'
-      )
+      mount.querySelector('tbody tr.issue-row:nth-child(1) td:nth-child(3) a')
     );
     first_title.focus();
     expect(document.activeElement).toBe(first_title);
@@ -101,9 +98,7 @@ describe('views/list navigation', () => {
     );
 
     const second_title = /** @type {HTMLElement} */ (
-      mount.querySelector(
-        'tbody tr.issue-row:nth-child(2) td:nth-child(3) .editable'
-      )
+      mount.querySelector('tbody tr.issue-row:nth-child(2) td:nth-child(3) a')
     );
     expect(document.activeElement).toBe(second_title);
   });
@@ -146,15 +141,12 @@ describe('views/list navigation', () => {
       async () => [],
       undefined,
       undefined,
-      undefined,
       issueStores
     );
     await view.load();
 
     const third_title = /** @type {HTMLElement} */ (
-      mount.querySelector(
-        'tbody tr.issue-row:nth-child(3) td:nth-child(3) .editable'
-      )
+      mount.querySelector('tbody tr.issue-row:nth-child(3) td:nth-child(3) a')
     );
     third_title.focus();
     third_title.dispatchEvent(
@@ -162,9 +154,7 @@ describe('views/list navigation', () => {
     );
 
     const second_title = /** @type {HTMLElement} */ (
-      mount.querySelector(
-        'tbody tr.issue-row:nth-child(2) td:nth-child(3) .editable'
-      )
+      mount.querySelector('tbody tr.issue-row:nth-child(2) td:nth-child(3) a')
     );
     expect(document.activeElement).toBe(second_title);
   });
@@ -198,7 +188,6 @@ describe('views/list navigation', () => {
     const view = createListView(
       mount,
       async () => [],
-      undefined,
       undefined,
       undefined,
       issueStores
@@ -249,7 +238,6 @@ describe('views/list navigation', () => {
     const view = createListView(
       mount,
       async () => [],
-      undefined,
       undefined,
       undefined,
       issueStores

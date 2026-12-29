@@ -83,7 +83,7 @@ describe('views/list inline edits', () => {
             type: 'upsert',
             id: 'tab:issues',
             revision: 2,
-            issues: [updated]
+            issue: updated
           });
         }
         return {};
@@ -98,14 +98,7 @@ describe('views/list inline edits', () => {
       issues: current
     });
 
-    const view = createListView(
-      mount,
-      send,
-      undefined,
-      undefined,
-      undefined,
-      issueStores
-    );
+    const view = createListView(mount, send, undefined, undefined, issueStores);
     await view.load();
 
     const firstRow = /** @type {HTMLElement} */ (
@@ -165,7 +158,7 @@ describe('views/list inline edits', () => {
             type: 'upsert',
             id: 'tab:issues',
             revision: 2,
-            issues: [updated]
+            issue: updated
           });
         }
         return {};
@@ -180,14 +173,7 @@ describe('views/list inline edits', () => {
       issues: current
     });
 
-    const view = createListView(
-      mount,
-      send,
-      undefined,
-      undefined,
-      undefined,
-      issueStores
-    );
+    const view = createListView(mount, send, undefined, undefined, issueStores);
     await view.load();
 
     const row = /** @type {HTMLElement} */ (
@@ -247,7 +233,6 @@ describe('views/list inline edits', () => {
       async () => [],
       undefined,
       undefined,
-      undefined,
       issueStores
     );
     await view.load();
@@ -289,7 +274,6 @@ describe('views/list inline edits', () => {
       async () => [],
       undefined,
       undefined,
-      undefined,
       issueStores
     );
     await view.load();
@@ -323,5 +307,31 @@ describe('views/list inline edits', () => {
       closed: false,
       pinned: true
     });
+  });
+
+  test('shows the saved status again after a refused change', async () => {
+    document.body.innerHTML = '<aside id="mount" class="panel"></aside>';
+    const mount = /** @type {HTMLElement} */ (document.getElementById('mount'));
+    const issue_stores = createTestIssueStores();
+    issue_stores.getStore('tab:issues').applyPush({
+      type: 'snapshot',
+      id: 'tab:issues',
+      revision: 1,
+      issues: [{ id: 'UI-1', title: 'One', status: 'open' }]
+    });
+    const send = vi.fn(async () => {
+      throw new Error('refused');
+    });
+    createListView(mount, send, undefined, undefined, issue_stores);
+    const select = /** @type {HTMLSelectElement} */ (
+      mount.querySelector('select[aria-label="Status"]')
+    );
+
+    select.value = 'closed';
+    select.dispatchEvent(new Event('change'));
+    await vi.waitFor(() => expect(send).toHaveBeenCalledTimes(1));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    expect(select.value).toBe('open');
   });
 });

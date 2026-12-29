@@ -20,7 +20,7 @@ function toggleFilter(mount, dropdownIndex, optionText) {
   // Find and click the checkbox
   const option = Array.from(
     dropdown.querySelectorAll('.filter-dropdown__option')
-  ).find((opt) => opt.textContent?.includes(optionText));
+  ).find((opt) => opt.textContent?.trim() === optionText);
   const checkbox = /** @type {HTMLInputElement} */ (
     option?.querySelector('input[type="checkbox"]')
   );
@@ -41,7 +41,7 @@ function selectScope(mount, label) {
   trigger.click();
   const option = Array.from(
     dropdown.querySelectorAll('.filter-dropdown__option--scope')
-  ).find((opt) => (opt.textContent || '').trim() === label);
+  ).find((opt) => (opt.textContent || '').trim().startsWith(label));
   const radio = /** @type {HTMLInputElement} */ (
     option?.querySelector('input[type="radio"]')
   );
@@ -106,17 +106,14 @@ describe('list view — fast filter switches', () => {
       async () => [],
       undefined,
       undefined,
-      undefined,
       issueStores
     );
     await view.load();
     expect(mount.querySelectorAll('tr.issue-row').length).toBe(0);
 
     // Simulate quick switch: ready -> in_progress while snapshots arrive
-    // out-of-order. The Ready scope disables the status checkboxes, so leaving
-    // it is part of the switch.
-    selectScope(mount, 'Ready only');
-    selectScope(mount, 'By status');
+    // out-of-order.
+    selectScope(mount, 'Ready to start');
     toggleFilter(mount, 0, 'In progress');
 
     const inProg = [
