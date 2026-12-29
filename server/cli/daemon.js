@@ -355,6 +355,9 @@ function sleep(ms) {
  * @returns {number | null}
  */
 export function detectListeningPort(pid) {
+  if (process.platform === 'win32') {
+    return null;
+  }
   try {
     const output = execFileSync(
       'lsof',
