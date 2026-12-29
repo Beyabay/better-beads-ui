@@ -1190,7 +1190,7 @@ export async function handleMessage(ws, data) {
       );
       return;
     }
-    const args = ['create', title];
+    const args = ['create', `--title=${title}`];
     if (
       type !== undefined &&
       (typeof type !== 'string' || !ISSUE_TYPES.includes(type))
@@ -1345,7 +1345,10 @@ export async function handleMessage(ws, data) {
       return;
     }
     clearDetailCaches();
-    const res = await runBd(['label', 'add', id, label.trim()], bd_options);
+    const res = await runBd(
+      ['label', 'add', id, '--', label.trim()],
+      bd_options
+    );
     if (res.code !== 0) {
       ws.send(
         JSON.stringify(makeError(req, 'bd_error', res.stderr || 'bd failed'))
@@ -1389,7 +1392,10 @@ export async function handleMessage(ws, data) {
       return;
     }
     clearDetailCaches();
-    const res = await runBd(['label', 'remove', id, label.trim()], bd_options);
+    const res = await runBd(
+      ['label', 'remove', id, '--', label.trim()],
+      bd_options
+    );
     if (res.code !== 0) {
       ws.send(
         JSON.stringify(makeError(req, 'bd_error', res.stderr || 'bd failed'))
@@ -1469,11 +1475,10 @@ export async function handleMessage(ws, data) {
 
     clearDetailCaches();
 
-    // Get git user name for author attribution
     const author = await getGitUserName(bd_options);
-    const args = ['comments', 'add', id, text.trim()];
+    const args = ['comments', 'add', id, '--', text.trim()];
     if (author) {
-      args.push('--author', author);
+      args.unshift('--actor', author);
     }
 
     const res = await runBd(args, bd_options);
