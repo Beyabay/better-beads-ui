@@ -1,5 +1,24 @@
-import { describe, expect, test, vi } from 'vitest';
+import { afterEach, describe, expect, test, vi } from 'vitest';
 import { createWsClient, isDisconnected } from './ws.js';
+
+/** @type {ReturnType<typeof createWsClient>[]} */
+const clients = [];
+
+/**
+ * @param {Parameters<typeof createWsClient>[0]} [options]
+ */
+function connectClient(options) {
+  const client = createWsClient(options);
+  clients.push(client);
+  return client;
+}
+
+afterEach(() => {
+  for (const client of clients.splice(0)) {
+    client.close();
+  }
+  vi.useRealTimers();
+});
 
 /**
  * @returns {any[]}
@@ -76,7 +95,7 @@ function setupFakeWebSocket() {
 describe('app/ws client', () => {
   test('correlates replies for concurrent sends', async () => {
     const sockets = setupFakeWebSocket();
-    const client = createWsClient({
+    const client = connectClient({
       backoff: { initialMs: 5, maxMs: 5, jitterRatio: 0 }
     });
     // open connection
@@ -117,7 +136,7 @@ describe('app/ws client', () => {
   test('reconnects after close', async () => {
     vi.useFakeTimers();
     const sockets = setupFakeWebSocket();
-    const client = createWsClient({
+    const client = connectClient({
       backoff: { initialMs: 10, maxMs: 10, jitterRatio: 0 }
     });
 
@@ -141,7 +160,7 @@ describe('app/ws client', () => {
 
   test('dispatches server events', async () => {
     const sockets = setupFakeWebSocket();
-    const client = createWsClient();
+    const client = connectClient();
     sockets[0].openNow();
 
     /** @type {any[]} */
@@ -173,7 +192,7 @@ describe('app/ws client', () => {
   test('fails a waiting request when the connection is lost, and never sends it later', async () => {
     vi.useFakeTimers();
     const sockets = setupFakeWebSocket();
-    const client = createWsClient({
+    const client = connectClient({
       backoff: { initialMs: 10, maxMs: 10, jitterRatio: 0 }
     });
     const edit = client.send('update-status', { id: 'UI-1', status: 'closed' });
@@ -185,14 +204,12 @@ describe('app/ws client', () => {
 
     expect(isDisconnected(await failed)).toBe(true);
     expect(sockets[1].sent).toEqual([]);
-    client.close();
-    vi.useRealTimers();
   });
 
   test('replaces a connection that stays silent when the phone wakes up', async () => {
     vi.useFakeTimers();
     const sockets = setupFakeWebSocket();
-    const client = createWsClient({
+    const client = connectClient({
       backoff: { initialMs: 10, maxMs: 10, jitterRatio: 0 }
     });
     sockets[0].openNow();
@@ -202,14 +219,12 @@ describe('app/ws client', () => {
     await vi.advanceTimersByTimeAsync(5000);
 
     expect(sockets).toHaveLength(2);
-    client.close();
-    vi.useRealTimers();
   });
 
   test('keeps a connection that answers when the phone wakes up', async () => {
     vi.useFakeTimers();
     const sockets = setupFakeWebSocket();
-    const client = createWsClient();
+    const client = connectClient();
     sockets[0].openNow();
 
     document.dispatchEvent(new Event('visibilitychange'));
@@ -218,14 +233,12 @@ describe('app/ws client', () => {
     await vi.advanceTimersByTimeAsync(5000);
 
     expect(sockets).toHaveLength(1);
-    client.close();
-    vi.useRealTimers();
   });
 
   test('connects at once when the phone wakes up between two attempts', async () => {
     vi.useFakeTimers();
     const sockets = setupFakeWebSocket();
-    const client = createWsClient({
+    const client = connectClient({
       backoff: { initialMs: 30_000, maxMs: 30_000, jitterRatio: 0 }
     });
     sockets[0].openNow();
@@ -234,7 +247,5 @@ describe('app/ws client', () => {
     window.dispatchEvent(new Event('online'));
 
     expect(sockets).toHaveLength(2);
-    client.close();
-    vi.useRealTimers();
   });
 });
