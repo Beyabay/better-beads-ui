@@ -209,7 +209,7 @@ describe('app/ws client', () => {
   test('replaces a connection that stays silent when the phone wakes up', async () => {
     vi.useFakeTimers();
     const sockets = setupFakeWebSocket();
-    const client = connectClient({
+    connectClient({
       backoff: { initialMs: 10, maxMs: 10, jitterRatio: 0 }
     });
     sockets[0].openNow();
@@ -224,7 +224,7 @@ describe('app/ws client', () => {
   test('keeps a connection that answers when the phone wakes up', async () => {
     vi.useFakeTimers();
     const sockets = setupFakeWebSocket();
-    const client = connectClient();
+    connectClient();
     sockets[0].openNow();
 
     document.dispatchEvent(new Event('visibilitychange'));
@@ -238,7 +238,7 @@ describe('app/ws client', () => {
   test('connects at once when the phone wakes up between two attempts', async () => {
     vi.useFakeTimers();
     const sockets = setupFakeWebSocket();
-    const client = connectClient({
+    connectClient({
       backoff: { initialMs: 30_000, maxMs: 30_000, jitterRatio: 0 }
     });
     sockets[0].openNow();
