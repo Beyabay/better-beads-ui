@@ -9,8 +9,6 @@ import { fileURLToPath } from 'node:url';
  * - `root_dir` represents the directory where the process was invoked
  * (i.e., the current working directory) so DB resolution follows the
  * caller's context rather than the install location.
- * - `url` can be opened in a browser: a server bound to every address is
- * reached on localhost.
  *
  * @returns {{ host: string, port: number, app_dir: string, root_dir: string, url: string }}
  */
@@ -34,8 +32,19 @@ export function getConfig() {
     port: port_value,
     app_dir: path.resolve(package_root, 'app'),
     root_dir,
-    url: `http://${urlHost(host_value)}:${port_value}`
+    url: getServerUrl(host_value, port_value)
   };
+}
+
+/**
+ * A URL that can be opened in a browser: a server bound to every address is
+ * reached on localhost.
+ *
+ * @param {string} host
+ * @param {number} port
+ */
+export function getServerUrl(host, port) {
+  return `http://${urlHost(host)}:${port}`;
 }
 
 /**
