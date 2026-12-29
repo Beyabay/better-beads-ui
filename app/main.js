@@ -529,10 +529,15 @@ export function bootstrap(root_element) {
      */
     function neighbourOf(id, step) {
       const root = document.getElementById(`${store.getState().view}-root`);
-      const ids = Array.from(
-        root?.querySelectorAll('[data-issue-id]') || [],
-        (el) => el.getAttribute('data-issue-id') || ''
-      );
+      // The board shows an issue twice when it is in progress and blocked.
+      const ids = [
+        ...new Set(
+          Array.from(
+            root?.querySelectorAll('[data-issue-id]') || [],
+            (el) => el.getAttribute('data-issue-id') || ''
+          )
+        )
+      ];
       const index = ids.indexOf(id || '');
       return index === -1 ? null : ids[index + step] || null;
     }
