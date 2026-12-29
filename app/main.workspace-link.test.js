@@ -447,6 +447,10 @@ describe('workspace switch', () => {
   });
 
   test('keeps a comment that is being typed in its own workspace', async () => {
+    window.localStorage.setItem(
+      'beads-ui.filters',
+      JSON.stringify({ label: 'only-in-b' })
+    );
     start('#/board?issue=UI-2');
     await flush();
     const pushIssue = () =>

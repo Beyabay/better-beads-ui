@@ -24,7 +24,11 @@ import { errorText } from './utils/errors.js';
 import { issueHashFor } from './utils/issue-url.js';
 import { debug } from './utils/logging.js';
 import { listenForShortcuts } from './utils/shortcuts.js';
-import { getCustomStatuses, setCustomStatuses } from './utils/status.js';
+import {
+  builtInStatusFilters,
+  getCustomStatuses,
+  setCustomStatuses
+} from './utils/status.js';
 import { initTheme, toggleTheme } from './utils/theme.js';
 import { showToast } from './utils/toast.js';
 import { workspaceName } from './utils/workspace-name.js';
@@ -278,6 +282,31 @@ export function bootstrap(root_element) {
     let needs_settings = true;
 
     /**
+     * Remember the workspace this page is in now. Labels, people, epics and
+     * custom statuses belong to one workspace, so a change drops their filters.
+     *
+     * @param {string} path
+     * @param {WorkspaceInfo} current - The same workspace, as the server has it.
+     */
+    function rememberWorkspace(path, current) {
+      const { filters, workspace } = store.getState();
+      const before = savedWorkspace() ?? workspace.current?.path;
+      saveWorkspace(path);
+      store.setState({
+        workspace: { current },
+        filters:
+          before === path
+            ? {}
+            : {
+                label: '',
+                assignee: '',
+                epic: '',
+                status: builtInStatusFilters(filters.status)
+              }
+      });
+    }
+
+    /**
      * Move this page to another workspace. The server drops the lists of this
      * connection, so they are asked for again.
      *
@@ -294,13 +323,7 @@ export function bootstrap(root_element) {
         closeDetail();
         lists.restart();
       }
-      // Labels, people and epics belong to one workspace.
-      const is_other = path !== savedWorkspace();
-      saveWorkspace(path);
-      store.setState({
-        workspace: { current: toWorkspace(result.workspace) },
-        filters: is_other ? { label: '', assignee: '', epic: '' } : {}
-      });
+      rememberWorkspace(path, toWorkspace(result.workspace));
       showWorkspace();
     }
 
@@ -358,8 +381,8 @@ export function bootstrap(root_element) {
             linked_path ?? available.find(({ path }) => path === saved)?.path;
           if (target && target !== current?.path) {
             await enterWorkspace(target);
-          } else if (linked_path) {
-            saveWorkspace(linked_path);
+          } else if (current && (linked_path || saved)) {
+            rememberWorkspace(current.path, current);
           }
           if (linked_path) {
             forgetLinkedWorkspace(linked);

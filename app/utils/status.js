@@ -174,6 +174,15 @@ export function normalizeStatusFilters(value) {
 }
 
 /**
+ * A status filter without the custom statuses, which belong to one workspace.
+ *
+ * @param {readonly StatusFilter[]} selected
+ */
+export function builtInStatusFilters(selected) {
+  return selected.filter((s) => STATUS_FILTER_VALUES.includes(s));
+}
+
+/**
  * Whether two status filter selections are equal.
  *
  * @param {readonly StatusFilter[]} a
