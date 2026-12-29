@@ -13,6 +13,7 @@ import {
   makeOk
 } from '../app/protocol.js';
 import { ISSUE_TYPES } from '../app/utils/issue-type.js';
+import { refuseHost, refuseOrigin } from './access.js';
 import { getGitUserName, runBd, runBdJson } from './bd.js';
 import { resolveWorkspaceDatabase } from './db.js';
 import { fetchListForSubscription } from './list-adapters.js';
@@ -570,7 +571,7 @@ export function labelNames(value) {
  * Attach a WebSocket server to an existing HTTP server.
  *
  * @param {Server} http_server
- * @param {{ path?: string, heartbeat_ms?: number, refresh_debounce_ms?: number, root_dir?: string, watcher?: { rebind: (opts?: { root_dir?: string }) => void, path: string } }} [options]
+ * @param {{ path?: string, heartbeat_ms?: number, refresh_debounce_ms?: number, root_dir?: string, host?: string, watcher?: { rebind: (opts?: { root_dir?: string }) => void, path: string } }} [options]
  * @returns {{ wss: WebSocketServer, broadcast: (type: MessageType, payload?: unknown) => void, scheduleListRefresh: () => void, setWorkspace: (root_dir: string) => { changed: boolean, workspace: { root_dir: string, db_path: string } } }}
  */
 export function attachWsServer(http_server, options = {}) {
@@ -596,7 +597,21 @@ export function attachWsServer(http_server, options = {}) {
     }
   }
 
-  const wss = new WebSocketServer({ server: http_server, path: ws_path });
+  const wss = new WebSocketServer({
+    server: http_server,
+    path: ws_path,
+    verifyClient: ({ req }, done) => {
+      const { host, origin } = req.headers;
+      const refusal =
+        refuseHost(host, options.host) || refuseOrigin(origin, host);
+      if (refusal) {
+        log('refused connection: %s', refusal);
+        done(false, 403, refusal);
+        return;
+      }
+      done(true);
+    }
+  });
   CURRENT_WSS = wss;
 
   // Heartbeat: track if client answered the last ping

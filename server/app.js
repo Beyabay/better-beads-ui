@@ -4,6 +4,7 @@
 import express from 'express';
 import fs from 'node:fs';
 import path from 'node:path';
+import { refuseHost } from './access.js';
 import {
   getAvailableWorkspaces,
   registerWorkspace
@@ -20,6 +21,14 @@ export function createApp(config) {
 
   // Basic hardening and config
   app.disable('x-powered-by');
+  app.use((req, res, next) => {
+    const refusal = refuseHost(req.headers.host, config.host);
+    if (refusal) {
+      res.status(403).type('text/plain').send(refusal);
+      return;
+    }
+    next();
+  });
 
   // Health endpoint
   /**

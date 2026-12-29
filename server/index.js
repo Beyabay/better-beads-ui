@@ -51,6 +51,7 @@ const { scheduleListRefresh } = attachWsServer(server, {
   // Coalesce DB change bursts into one refresh run
   refresh_debounce_ms: 75,
   root_dir: config.root_dir,
+  host: config.host,
   watcher: db_watcher
 });
 
