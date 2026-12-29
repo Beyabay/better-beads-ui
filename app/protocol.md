@@ -51,6 +51,9 @@ a generated `id`.
 - `dep-remove` payload: `{ a: string, b: string, view_id?: string }` removing
   the `a` depends on `b` link. Reply payload is the updated issue for `view_id`
   (or `a`).
+- `subscribe-list` with type `all-issues` takes the optional param
+  `{ closed: true }`: the list then holds every issue, closed ones included,
+  without a limit.
 - `list-labels` payload: `{}`. Reply payload is the labels in use in the current
   workspace, sorted: `string[]`.
 

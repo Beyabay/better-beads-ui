@@ -99,6 +99,16 @@ export function validateSubscribeListPayload(payload) {
     } else {
       params = undefined;
     }
+  } else if (type === 'all-issues') {
+    const { closed = false, ...rest } = params || {};
+    if (typeof closed !== 'boolean' || Object.keys(rest).length > 0) {
+      return {
+        ok: false,
+        code: 'bad_request',
+        message: 'type all-issues accepts only params.closed (boolean)'
+      };
+    }
+    params = closed ? { closed } : undefined;
   } else {
     // Other types do not accept params
     if (params && Object.keys(params).length > 0) {

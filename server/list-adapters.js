@@ -44,6 +44,9 @@ export function mapSubscriptionToBdArgs(spec, custom_statuses = []) {
     .map((s) => s.name);
   switch (t) {
     case 'all-issues': {
+      if (spec.params?.closed === true) {
+        return ['list', '--json', '--tree=false', '--all', '--limit', '0'];
+      }
       if (open_custom.length > 0) {
         const open_built_in = STATUSES.filter((s) => s !== 'closed');
         return [

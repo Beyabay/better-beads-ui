@@ -48,6 +48,22 @@ describe('list adapters for subscription types', () => {
     expect(args).toEqual(['list', '--json', '--tree=false', '--limit', '0']);
   });
 
+  test('all-issues with closed asks for every issue', () => {
+    const args = mapSubscriptionToBdArgs(
+      { type: 'all-issues', params: { closed: true } },
+      CUSTOM_STATUSES
+    );
+
+    expect(args).toEqual([
+      'list',
+      '--json',
+      '--tree=false',
+      '--all',
+      '--limit',
+      '0'
+    ]);
+  });
+
   test('closed-issues includes the done custom statuses', () => {
     const args = mapSubscriptionToBdArgs(
       { type: 'closed-issues' },
