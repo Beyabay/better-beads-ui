@@ -240,9 +240,18 @@ describe('custom statuses (bd status.custom)', () => {
     ).toEqual(CUSTOM_STATUSES);
   });
 
-  test('subscribes the Board to the custom status issues', async () => {
+  test('shows the issues of a custom status in a column of their own', async () => {
     await start('#/board');
+    client._trigger('snapshot', {
+      type: 'snapshot',
+      id: 'catalog',
+      revision: 1,
+      issues: ALL_ISSUES
+    });
+    await settle();
 
-    expect(lastSpecType('tab:board:custom')).toBe('custom-status-issues');
+    expect(
+      document.querySelector('#status-col-awaiting-owner [data-issue-id="W-1"]')
+    ).not.toBeNull();
   });
 });

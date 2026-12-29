@@ -23,10 +23,10 @@ const KEYS = {
 const log = debug('preferences');
 
 /**
- * @param {string} key
+ * @param {string} key - A key of localStorage that holds JSON.
  * @returns {any} The saved value, or null when there is none to use.
  */
-function read(key) {
+export function readSaved(key) {
   try {
     return JSON.parse(window.localStorage.getItem(key) || 'null');
   } catch (err) {
@@ -39,7 +39,7 @@ function read(key) {
  * @returns {Filters}
  */
 function readFilters() {
-  const saved = read(KEYS.filters) || {};
+  const saved = readSaved(KEYS.filters) || {};
   // An earlier version saved the types under another name.
   const filters = normalizeFilters({
     ...saved,
@@ -55,7 +55,7 @@ function readFilters() {
  * @returns {DisplayOptions}
  */
 function readDisplay() {
-  const saved = read(KEYS.display) || {};
+  const saved = readSaved(KEYS.display) || {};
   const entries = Object.entries(DEFAULT_DISPLAY).map(([key, fallback]) => [
     key,
     typeof saved[key] === 'boolean' ? saved[key] : fallback
@@ -78,12 +78,12 @@ function readView() {
  * @returns {StatePatch}
  */
 export function loadPreferences() {
-  setCustomStatuses(read(KEYS.statuses));
+  setCustomStatuses(readSaved(KEYS.statuses));
   return {
     filters: readFilters(),
     view: readView(),
     board: {
-      closed_filter: normalizeClosedFilter(read(KEYS.board)?.closed_filter)
+      closed_filter: normalizeClosedFilter(readSaved(KEYS.board)?.closed_filter)
     },
     display: readDisplay(),
     custom_statuses: [...getCustomStatuses()]
@@ -118,14 +118,22 @@ export function savePreferences(store) {
   });
 }
 
-/** @returns {string | null} */
+/**
+ * The workspace this tab was on, or else the one picked last in any tab.
+ *
+ * @returns {string | null}
+ */
 export function savedWorkspace() {
-  return window.localStorage.getItem(KEYS.workspace);
+  return (
+    window.sessionStorage.getItem(KEYS.workspace) ||
+    window.localStorage.getItem(KEYS.workspace)
+  );
 }
 
 /**
  * @param {string} path
  */
 export function saveWorkspace(path) {
+  window.sessionStorage.setItem(KEYS.workspace, path);
   window.localStorage.setItem(KEYS.workspace, path);
 }

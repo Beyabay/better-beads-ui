@@ -164,6 +164,7 @@ beforeEach(() => {
   server.current = '/ws/b';
   server.hold_tabs = false;
   window.localStorage.clear();
+  window.sessionStorage.clear();
   const add = window.addEventListener.bind(window);
   vi.spyOn(window, 'addEventListener').mockImplementation(
     (/** @type {string} */ type, /** @type {any} */ fn) => {
@@ -316,52 +317,38 @@ describe('workspace switch', () => {
     expect(document.querySelectorAll('#ready-col .board-card')).toHaveLength(1);
   });
 
-  test('subscribes the issues list again after a switch that overtook it', async () => {
-    server.hold_tabs = true;
+  test('loads nothing from the start workspace while the linked one is on its way', async () => {
     start('#/issues?workspace=/ws/a');
     await flush();
 
-    releaseHeld();
-    await flush();
-
-    // The first subscription was answered for the previous workspace, so it
-    // is dropped and the list is requested again from the new one.
-    expect(sentFor('tab:issues')).toEqual([
-      'subscribe-list',
-      'unsubscribe-list',
-      'subscribe-list'
-    ]);
+    expect(sentFor('tab:issues')).toEqual(['subscribe-list']);
+    expect(sent().indexOf('tab:issues')).toBeGreaterThan(
+      sent().indexOf('set-workspace')
+    );
   });
 
-  test('subscribes the lists again when another client already moved the server to the linked workspace', async () => {
+  test('clears the filters that belong to the workspace it leaves', async () => {
+    window.localStorage.setItem('beads-ui.workspace', '/ws/b');
+    window.localStorage.setItem(
+      'beads-ui.filters',
+      JSON.stringify({ label: 'only-in-b', type: ['bug'] })
+    );
+    start('#/board?workspace=/ws/a');
+    await flush();
+
+    const saved = JSON.parse(
+      window.localStorage.getItem('beads-ui.filters') || '{}'
+    );
+    expect(saved).toMatchObject({ label: '', type: ['bug'] });
+  });
+
+  test('keeps the workspace of this tab when another tab picked one', async () => {
+    window.sessionStorage.setItem('beads-ui.workspace', '/ws/a');
+    window.localStorage.setItem('beads-ui.workspace', '/ws/b');
     start('#/board');
     await flush();
-    pushReadyIssue('B-1');
-    await flush();
-    // Another client moves the server. This tab is not told.
-    server.current = '/ws/a';
-    calls.length = 0;
 
-    window.location.hash = '#/board?issue=UI-2&workspace=/ws/a';
-    window.dispatchEvent(new HashChangeEvent('hashchange'));
-    await flush();
-
-    // The server is already on the linked workspace, so no switch is sent,
-    // and the lists of the previous workspace are still replaced.
-    expect(switches()).toEqual([]);
-    expect(sentFor('tab:board:ready')).toEqual([
-      'unsubscribe-list',
-      'subscribe-list'
-    ]);
-    expect(sentFor('detail:UI-2')).toEqual(['subscribe-list']);
-
-    pushReadyIssue('A-1');
-    await flush();
-
-    const cards = document.querySelectorAll('#ready-col .board-card');
-    expect(Array.from(cards, (c) => c.getAttribute('data-issue-id'))).toEqual([
-      'A-1'
-    ]);
+    expect(switches()).toEqual(['/ws/a']);
   });
 
   test('keeps the open dialog subscribed after a switch', async () => {
@@ -375,11 +362,9 @@ describe('workspace switch', () => {
     select.dispatchEvent(new Event('change', { bubbles: true }));
     await flush();
 
-    // Subscribed on load and again for the new workspace. An unsubscribe
-    // for the same id would cancel the subscription just made.
-    expect(sentFor('detail:UI-2')).toEqual([
-      'subscribe-list',
-      'subscribe-list'
-    ]);
+    expect(sentFor('detail:UI-2').at(-1)).toBe('subscribe-list');
+    expect(sent().lastIndexOf('detail:UI-2')).toBeGreaterThan(
+      sent().indexOf('set-workspace')
+    );
   });
 });

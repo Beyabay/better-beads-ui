@@ -1,17 +1,16 @@
 /**
  * @import { MessageType } from './protocol.js'
+ * @import { WorkspaceInfo } from './state.js'
  */
 import { html, render } from 'lit-html';
+import { createLiveLists } from './data/live-lists.js';
 import {
   loadPreferences,
   savePreferences,
   saveWorkspace,
   savedWorkspace
 } from './data/preferences.js';
-import { createDataLayer } from './data/providers.js';
 import { createSubscriptionIssueStores } from './data/subscription-issue-stores.js';
-import { createSubscriptionStore } from './data/subscriptions-store.js';
-import { createTabSubscriptions } from './data/tab-subscriptions.js';
 import { listsFor } from './data/view-lists.js';
 import {
   createHashRouter,
@@ -41,7 +40,24 @@ import { createPalette } from './views/palette.js';
 import { createShortcutsDialog } from './views/shortcuts-dialog.js';
 import { createSuggestions } from './views/suggestions.js';
 import { createWorkspacePicker } from './views/workspace-picker.js';
-import { createWsClient } from './ws.js';
+import { createWsClient, isDisconnected } from './ws.js';
+
+/**
+ * @param {{ root_dir: string, db_path: string }} workspace - As the server names it.
+ */
+function toWorkspace({ root_dir, db_path }) {
+  return { path: root_dir, database: db_path };
+}
+
+/**
+ * Compare two workspace paths, ignoring a trailing slash.
+ *
+ * @param {string} a
+ * @param {string} b
+ */
+function sameWorkspace(a, b) {
+  return a.replace(/\/+$/, '') === b.replace(/\/+$/, '');
+}
 
 /**
  * Bootstrap the SPA shell with two panels.
@@ -127,20 +143,20 @@ export function bootstrap(root_element) {
     const tracked_send = activity.wrapSend((type, payload) =>
       client.send(type, payload)
     );
-    // Subscriptions: wire client events and expose subscribe/unsubscribe helpers
-    const subscriptions = createSubscriptionStore(tracked_send);
-    // Per-subscription stores (source of truth)
     const sub_issue_stores = createSubscriptionIssueStores();
-    // Route per-subscription push envelopes to the owning store
+    const lists = createLiveLists({
+      send: tracked_send,
+      stores: sub_issue_stores
+    });
     for (const push_type of /** @type {const} */ ([
       'snapshot',
       'upsert',
       'delete'
     ])) {
       client.on(push_type, (payload) => {
-        const p = /** @type {any} */ (payload);
-        if (p?.type === push_type && typeof p.id === 'string') {
-          sub_issue_stores.getStore(p.id)?.applyPush(p);
+        const push = /** @type {any} */ (payload);
+        if (push?.type === push_type && typeof push.id === 'string') {
+          sub_issue_stores.applyPush(push);
         }
       });
     }
@@ -162,45 +178,12 @@ export function bootstrap(root_element) {
       );
     });
 
-    const tab_subscriptions = createTabSubscriptions({
-      subscribeList: (client_id, spec) =>
-        subscriptions.subscribeList(client_id, spec),
-      register: (client_id, spec) => sub_issue_stores.register(client_id, spec),
-      unregister: (client_id) => sub_issue_stores.unregister(client_id),
-      onError: showFatalFromError
-    });
-    // Expose activity debug info globally for diagnostics
-    // @ts-ignore
-    window.__bdui_debug = {
-      getPendingSubscriptions: () => tab_subscriptions.pendingKeys(),
-      getActivityCount: () => activity.getCount(),
-      getActiveRequests: () => activity.getActiveRequests()
-    };
-
-    // --- Workspace management ---
     /**
-     * Clear all subscriptions and stores, then re-establish them.
-     * Called when switching workspaces.
+     * The settings of the workspace. Asked for after the lists: the server
+     * runs one bd command at a time.
      */
-    async function clearAndResubscribe() {
-      log('clearing all subscriptions for workspace switch');
-      tab_subscriptions.clearStores();
-      epics_view.leave();
-      // The detail dialog follows the workspace. The store subscriber only
-      // subscribes when the selected id changes, so re-subscribe it here,
-      // ahead of the lists so the open issue does not wait for them.
-      const s = store.getState();
-      if (s.selected_id) {
-        try {
-          sub_issue_stores.unregister(`detail:${s.selected_id}`);
-        } catch {
-          // ignore
-        }
-        subscribeDetail(s.selected_id);
-      }
-      await tab_subscriptions.reset();
-      tab_subscriptions.sync(listsFor(store.getState()));
-      // The new workspace may configure other custom statuses
+    function loadSettings() {
+      needs_settings = false;
       void loadCustomStatuses();
       void loadLabels();
       void checkJira();
@@ -273,202 +256,170 @@ export function bootstrap(root_element) {
       }
     }
 
+    // While a workspace from the link or the last visit may still be picked,
+    // nothing is loaded: it would come from the wrong project.
+    let is_choosing_workspace = false;
+    let workspace_load = 0;
+    let needs_settings = true;
+
     /**
-     * Handle workspace change request from the picker.
+     * Move this page to another workspace. The server drops the lists of this
+     * connection, so they are asked for again.
      *
-     * @param {string} workspace_path
+     * @param {string} path
      */
-    async function handleWorkspaceChange(workspace_path) {
-      log('requesting workspace switch to %s', workspace_path);
-      try {
-        const result = await client.send('set-workspace', {
-          path: workspace_path
-        });
-        log('workspace switch result: %o', result);
-        if (result && result.workspace) {
-          // Update state with new workspace
-          store.setState({
-            workspace: {
-              current: {
-                path: result.workspace.root_dir,
-                database: result.workspace.db_path
-              }
-            }
-          });
-          // Persist preference
-          saveWorkspace(workspace_path);
-          // Clear and resubscribe if workspace actually changed
-          if (result.changed) {
-            await clearAndResubscribe();
-            showToast(
-              'Switched to ' + workspaceName(workspace_path),
-              'success',
-              2000
-            );
-          }
-        }
-      } catch (err) {
-        log('workspace switch failed: %o', err);
-        showToast('Failed to switch workspace', 'error', 3000);
-        throw err;
+    async function enterWorkspace(path) {
+      const result = await client.send('set-workspace', { path });
+      if (!result?.workspace) {
+        return;
+      }
+      if (result.changed) {
+        needs_settings = true;
+        epics_view.leave();
+        closeDetail();
+        lists.restart();
+      }
+      // Labels, people and epics belong to one workspace.
+      const is_other = path !== savedWorkspace();
+      saveWorkspace(path);
+      store.setState({
+        workspace: { current: toWorkspace(result.workspace) },
+        filters: is_other ? { label: '', assignee: '', epic: '' } : {}
+      });
+      showWorkspace();
+    }
+
+    /** Load what the page shows, unless the workspace is still being picked. */
+    function showWorkspace() {
+      if (is_choosing_workspace) {
+        return;
+      }
+      openSelectedDetail();
+      const state = store.getState();
+      const wanted = listsFor(state);
+      lists.sync(
+        'view',
+        Object.fromEntries(
+          Object.entries(wanted).map(([id, { spec }]) => [id, spec])
+        ),
+        (err, id) => showFatalFromError(err, wanted[id].title)
+      );
+      if (state.view === 'epics') {
+        epics_view.load();
+      } else {
+        epics_view.leave();
+      }
+      if (needs_settings) {
+        loadSettings();
       }
     }
 
     /**
-     * Compare two workspace paths, ignoring a trailing slash.
-     *
-     * @param {string} a
-     * @param {string} b
-     */
-    function sameWorkspace(a, b) {
-      return a.replace(/\/+$/, '') === b.replace(/\/+$/, '');
-    }
-
-    // Workspace loads in flight. While one runs, a workspace from the link
-    // or the saved preference may still be applied, so no detail
-    // subscription is created: the issue would be looked up on the wrong
-    // project and fail as "not found".
-    let workspace_loads = 0;
-
-    /**
-     * Load available workspaces from server and update state. Applies the
-     * workspace named in the link hash, or else the saved preference, then
-     * opens the selected issue.
+     * Learn which workspaces there are, and enter the one the link names or
+     * the one of the last visit.
      */
     async function loadWorkspaces() {
-      workspace_loads += 1;
+      const load = ++workspace_load;
+      const linked = parseWorkspace(window.location.hash || '');
+      const saved = savedWorkspace();
+      is_choosing_workspace = linked !== null || saved !== null;
       try {
         const result = await client.send('list-workspaces', {});
-        log('workspaces loaded: %o', result);
-        if (result && Array.isArray(result.workspaces)) {
-          const available = result.workspaces.map((/** @type {any} */ ws) => ({
-            path: ws.path,
-            database: ws.database,
-            pid: ws.pid,
-            version: ws.version,
-            branch: ws.branch
-          }));
-          const current = result.current
-            ? {
-                path: result.current.root_dir,
-                database: result.current.db_path
-              }
-            : null;
-          // The workspace this tab subscribed its lists for
-          const known = store.getState().workspace.current;
+        if (load !== workspace_load) {
+          return;
+        }
+        if (Array.isArray(result?.workspaces)) {
+          /** @type {WorkspaceInfo[]} */
+          const available = result.workspaces;
+          const current = result.current ? toWorkspace(result.current) : null;
           store.setState({ workspace: { current, available } });
-
-          // A workspace named in the link hash wins over the saved
-          // preference, so a deep link opens the issue on its own project.
-          const linked = parseWorkspace(window.location.hash || '');
-          const linked_ws =
+          // A link can come from anyone: only enter a workspace the server
+          // knows.
+          const linked_path =
             linked === null
               ? undefined
-              : available.find((/** @type {{ path: string }} */ ws) =>
-                  sameWorkspace(ws.path, linked)
-                );
-          const saved = savedWorkspace();
-          /** @type {string | null} */
-          let target = null;
-          if (linked_ws) {
-            target = linked_ws.path;
-          } else {
-            if (linked !== null) {
-              log('workspace in link is not registered: %s', linked);
-            }
-            // Fall back to the saved preference when the link names none
-            if (
-              saved &&
-              available.some(
-                (/** @type {{ path: string }} */ ws) => ws.path === saved
-              )
-            ) {
-              target = saved;
-            }
+              : available.find(({ path }) => sameWorkspace(path, linked))?.path;
+          const target =
+            linked_path ?? available.find(({ path }) => path === saved)?.path;
+          if (target && target !== current?.path) {
+            await enterWorkspace(target);
+          } else if (linked_path) {
+            saveWorkspace(linked_path);
           }
-          if (target !== null && target !== (current ? current.path : null)) {
-            log('switching to workspace from link or preference: %s', target);
-            await handleWorkspaceChange(target);
-          } else {
-            if (linked_ws) {
-              // The server is already there, so nothing switches, but the
-              // link still decides where a later reload lands.
-              saveWorkspace(linked_ws.path);
-            }
-            // Another client may have moved the server since this tab
-            // subscribed. No switch is sent here, so nothing else would
-            // replace the lists of the workspace the server has left.
-            if (known && current && known.path !== current.path) {
-              await clearAndResubscribe();
-            }
-          }
-          // Once applied, the workspace leaves the address bar, so a reload
-          // follows the picker instead of switching back to the link.
-          const hash = window.location.hash || '';
-          if (linked_ws && parseWorkspace(hash) === linked) {
-            const id = parseHash(hash);
-            const view = parseView(hash);
-            window.history.replaceState(
-              window.history.state,
-              '',
-              id ? issueHashFor(view, id) : `#/${view}`
-            );
+          if (linked_path) {
+            forgetLinkedWorkspace(linked);
           }
         }
       } catch (err) {
         log('failed to load workspaces: %o', err);
+        if (isDisconnected(err)) {
+          return;
+        }
+        showToast(errorText(err, 'The project could not be opened'), 'error');
       }
-      workspace_loads -= 1;
-      if (workspace_loads === 0) {
-        openSelectedDetail();
+      if (load === workspace_load) {
+        is_choosing_workspace = false;
+        showWorkspace();
       }
     }
 
-    // Handle workspace-changed events from server (e.g., if another client changes workspace)
-    client.on('workspace-changed', (payload) => {
-      log('workspace-changed event: %o', payload);
-      if (payload && payload.root_dir) {
-        store.setState({
-          workspace: {
-            current: {
-              path: payload.root_dir,
-              database: payload.db_path
-            }
-          }
-        });
-        // Reload workspaces to get fresh list
-        void loadWorkspaces();
-        // Clear and resubscribe
-        void clearAndResubscribe();
+    /**
+     * Take an applied workspace out of the address, so a reload follows the
+     * picker instead of switching back to the link.
+     *
+     * @param {string | null} linked
+     */
+    function forgetLinkedWorkspace(linked) {
+      const hash = window.location.hash || '';
+      if (parseWorkspace(hash) === linked) {
+        const id = parseHash(hash);
+        const view = parseView(hash);
+        window.history.replaceState(
+          window.history.state,
+          '',
+          id ? issueHashFor(view, id) : `#/${view}`
+        );
       }
-    });
+    }
 
-    // --- End workspace management (mounting happens after store is created) ---
-
-    // Show toasts for WebSocket connectivity changes
-    /** @type {boolean} */
     let had_disconnect = false;
     if (typeof client.onConnection === 'function') {
       /** @type {(s: 'connecting'|'open'|'closed'|'reconnecting') => void} */
       const onConn = (s) => {
         log('ws state %s', s);
-        if (s === 'reconnecting' || s === 'closed') {
+        if ((s === 'closed' || s === 'reconnecting') && !had_disconnect) {
           had_disconnect = true;
           showToast('Connection lost. Reconnecting…', 'error', 4000);
         } else if (s === 'open' && had_disconnect) {
           had_disconnect = false;
+          resumeConnection();
           showToast('Reconnected', 'success', 2200);
         }
       };
       client.onConnection(onConn);
     }
+    /**
+     * A new connection starts in the start folder of the server and follows no
+     * list. This runs before anything that waited for the connection is sent,
+     * so an edit never lands in another project.
+     */
+    function resumeConnection() {
+      const { current } = store.getState().workspace;
+      if (current) {
+        client.send('set-workspace', { path: current.path }).catch((err) => {
+          showToast(errorText(err, 'The project could not be opened'), 'error');
+        });
+        loadSettings();
+      } else {
+        void loadWorkspaces();
+      }
+      lists.resume();
+    }
     const store = createStore(loadPreferences());
     savePreferences(store);
     // A link can also arrive in a loaded tab: pasted into the address bar,
-    // reached with back or forward, or clicked inside the board. Resolve its
-    // workspace as on a fresh load. This listener is added before the router
-    // starts, so the load is in flight, and the detail subscription held
-    // back, by the time the router selects the linked issue.
+    // reached with back or forward, or clicked inside the board. This listener
+    // is added before the router starts, so the issue waits for its workspace.
     window.addEventListener('hashchange', () => {
       if (parseWorkspace(window.location.hash || '') !== null) {
         void loadWorkspaces();
@@ -490,15 +441,16 @@ export function bootstrap(root_element) {
     // Workspace picker (mount now that store exists)
     const workspace_mount = document.getElementById('workspace-picker');
     if (workspace_mount) {
-      // Labels, people and epics belong to one workspace: picking another
-      // clears those filters. Restoring the saved workspace on load keeps them.
-      createWorkspacePicker(workspace_mount, store, async (workspace_path) => {
-        await handleWorkspaceChange(workspace_path);
-        store.setState({ filters: { label: '', assignee: '', epic: '' } });
+      createWorkspacePicker(workspace_mount, store, async (path) => {
+        try {
+          await enterWorkspace(path);
+          showToast('Switched to ' + workspaceName(path), 'success', 2000);
+        } catch (err) {
+          showToast(errorText(err, 'The project could not be opened'), 'error');
+          throw err;
+        }
       });
     }
-    // Load workspaces after WebSocket is connected
-    void loadWorkspaces();
 
     // Global New Issue dialog (UI-106) mounted at root so it is always visible
     const new_issue_dialog = createNewIssueDialog(
@@ -612,132 +564,61 @@ export function bootstrap(root_element) {
       sub_issue_stores
     );
 
-    // Open/close dialog based on selected_id (always dialog; no page variant)
-    /** @type {null | (() => Promise<void>)} */
-    let unsub_detail = null;
-    // Id the dialog is subscribed to. The subscriber only subscribes when
-    // the id changes; a workspace switch re-subscribes explicitly in
-    // clearAndResubscribe.
-    /** @type {string | null} */
+    const detail_panel = detail_mount;
+    /** The issue the panel follows. @type {string | null} */
     let active_detail_id = null;
 
-    /**
-     * Open the detail dialog and subscribe it to one issue id.
-     *
-     * @param {string} id
-     */
-    function subscribeDetail(id) {
-      // Drop the subscription of the issue shown before. A switch that
-      // subscribes the same issue again keeps the handle: it unsubscribes by
-      // client id, so calling it would cancel the new subscription.
-      if (unsub_detail && active_detail_id !== id) {
-        void unsub_detail().catch(() => {});
-        unsub_detail = null;
-      }
-      active_detail_id = id;
-      if (!detail_mount) {
-        return;
-      }
-      detail_mount.hidden = false;
-      dialog.open(id);
-      if (detail) {
-        void detail.load(id);
-      }
-      // Wire per-issue subscription for detail
-      const client_id = `detail:${id}`;
-      const spec = { type: 'issue-detail', params: { id } };
-      // Ensure per-subscription issue store exists before subscribing.
-      // Register first to avoid dropping the initial snapshot.
-      try {
-        sub_issue_stores.register(client_id, spec);
-      } catch {
-        // ignore
-      }
-      // Subscribe server-side
-      void subscriptions
-        .subscribeList(client_id, spec)
-        .then((unsub) => {
-          if (active_detail_id === id) {
-            unsub_detail = unsub;
-          } else {
-            // The selection moved on while this request was in flight
-            void unsub().catch(() => {});
-          }
-        })
-        .catch((err) => {
-          log('detail subscribe failed: %o', err);
-          detail?.showError(id, err);
-        });
-    }
-
-    /**
-     * Open the dialog for the selected issue unless it is already subscribed.
-     */
+    /** Open the panel for the selected issue, or close it when there is none. */
     function openSelectedDetail() {
       const id = store.getState().selected_id;
-      if (id && id !== active_detail_id) {
-        subscribeDetail(id);
+      if (!id) {
+        dialog.close();
+        detail?.clear();
+        detail_panel.hidden = true;
+        closeDetail();
+      } else if (id !== active_detail_id && !is_choosing_workspace) {
+        active_detail_id = id;
+        detail_panel.hidden = false;
+        dialog.open(id);
+        void detail?.load(id);
+        lists.sync(
+          'detail',
+          { [`detail:${id}`]: { type: 'issue-detail', params: { id } } },
+          (err) => detail?.showError(id, err)
+        );
       }
     }
 
-    store.subscribe((s) => {
-      if (!s.selected_id) {
-        active_detail_id = null;
-        try {
-          dialog.close();
-        } catch {
-          // ignore
-        }
-        if (detail) {
-          detail.clear();
-        }
-        detail_mount.hidden = true;
-        if (unsub_detail) {
-          void unsub_detail().catch(() => {});
-          unsub_detail = null;
-        }
-        return;
-      }
-      // While a workspace load is in flight, loadWorkspaces opens the issue
-      // once the workspace is settled.
-      if (workspace_loads === 0) {
-        openSelectedDetail();
-      }
-    });
+    function closeDetail() {
+      active_detail_id = null;
+      lists.sync('detail', {});
+    }
 
-    // Removed: issues-changed handling. All views re-render from
-    // per-subscription stores which are updated by snapshot/upsert/delete.
-
-    // Toggle route shells on view/detail change and persist
-    const data = createDataLayer(transport);
     const epics_view = createEpicsView(
       epics_root,
-      data,
+      transport,
       (id) => router.gotoIssue(id),
-      subscriptions,
+      lists,
       sub_issue_stores,
       store
     );
     const board_view = createBoardView(
       board_root,
-      data,
+      transport,
       (id) => router.gotoIssue(id),
       store,
-      sub_issue_stores,
-      transport
+      sub_issue_stores
     );
     /**
-     * Manage route visibility and list subscriptions per view.
+     * Show the selected view and load its lists.
      *
      * @param {{ selected_id: string | null, view: 'issues'|'epics'|'board', filters: any }} s
      */
     const onRouteChange = (s) => {
       if (issues_root && epics_root && board_root && detail_mount) {
-        // Underlying route visibility is controlled only by selected view
         issues_root.hidden = s.view !== 'issues';
         epics_root.hidden = s.view !== 'epics';
         board_root.hidden = s.view !== 'board';
-        // detail_mount visibility handled in subscription above
       }
       const view_title = document.getElementById('view-title');
       if (view_title) {
@@ -747,25 +628,15 @@ export function bootstrap(root_element) {
           board: 'Board'
         }[s.view];
       }
-      // Ensure subscriptions for the active tab before loading the view to
-      // avoid empty initial renders due to racing list-delta.
-      tab_subscriptions.sync(listsFor(s));
-      if (s.view === 'epics') {
-        void epics_view.load();
-      } else {
-        epics_view.leave();
-      }
+      // The rest goes on in the background of an open issue.
+      showWorkspace();
       if (!s.selected_id && s.view === 'board') {
         void board_view.load();
       }
     };
     store.subscribe(onRouteChange);
-    // Ensure initial state is reflected (fixes reload on #/epics)
+    void loadWorkspaces();
     onRouteChange(store.getState());
-    // After the lists: the server runs one bd command at a time.
-    void loadCustomStatuses();
-    void loadLabels();
-    void checkJira();
     void checkBeadsVersion();
 
     createSuggestions(
@@ -777,8 +648,7 @@ export function bootstrap(root_element) {
     const shortcuts_dialog = createShortcutsDialog(root_element);
     const palette = createPalette(root_element, {
       issue_stores: sub_issue_stores,
-      subscribeList: (client_id, spec) =>
-        subscriptions.subscribeList(client_id, spec),
+      lists,
       gotoIssue: (id) => router.gotoIssue(id),
       getCommands: () => [
         {
