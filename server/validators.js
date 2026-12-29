@@ -93,7 +93,7 @@ function epochMs(value, name) {
  * @type {Record<string, Record<string, (value: unknown, name: string) => string | number | boolean>>}
  */
 const LIST_PARAMS = {
-  'all-issues': { closed: flag, parent: issueId },
+  'all-issues': { closed: flag, full: flag, parent: issueId },
   epics: {},
   'blocked-issues': {},
   'status-blocked-issues': {},

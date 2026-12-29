@@ -23,7 +23,9 @@ const CUSTOM_STATUS_AWARE_TYPES = new Set([
  * What every `bd list` call starts with. Without `--limit 0` it stops at 50
  * issues.
  */
-const LIST = ['list', '--json', '--tree=false', '--limit', '0'];
+const FULL_LIST = ['list', '--json', '--tree=false', '--limit', '0'];
+/** The same without the long texts of an issue. `bd` offers it for some lists. */
+const LIST = [...FULL_LIST, '--brief'];
 
 /**
  * The `bd` arguments that read a followed list.
@@ -50,7 +52,7 @@ export function mapSubscriptionToBdArgs(spec, custom_statuses = []) {
     .map((s) => s.name);
   switch (type) {
     case 'all-issues': {
-      const args = [...LIST];
+      const args = params.full ? [...FULL_LIST] : [...LIST];
       if (params.parent) {
         args.push('--parent', String(params.parent));
       }
@@ -80,7 +82,7 @@ export function mapSubscriptionToBdArgs(spec, custom_statuses = []) {
       return [...LIST, '--status', 'blocked'];
     }
     case 'ready-issues': {
-      return ['ready', '--limit', '0', '--json'];
+      return ['ready', '--json', '--limit', '0', '--brief'];
     }
     case 'in-progress-issues': {
       return [...LIST, '--status', 'in_progress'];

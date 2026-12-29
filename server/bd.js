@@ -15,9 +15,9 @@ const BD_MINIMUM = '1.0.0';
 /**
  * Flags the UI wants but not every bd has. Before `--include-dependents`,
  * `bd show` always listed the dependents; before `--tree`, `bd list` never
- * printed a tree.
+ * printed a tree. `--brief` only saves time.
  */
-const OPTIONAL_FLAGS = ['--include-dependents', '--tree=false'];
+const OPTIONAL_FLAGS = ['--include-dependents', '--tree=false', '--brief'];
 /** Commands that only read, by their first one or two words. */
 const READ_COMMANDS = [
   'list',

@@ -35,6 +35,7 @@ describe('list adapters for subscription types', () => {
       '--tree=false',
       '--limit',
       '0',
+      '--brief',
       '--status',
       'open,in_progress,blocked,deferred,pinned,hooked,awaiting-owner,paused'
     ]);
@@ -45,7 +46,14 @@ describe('list adapters for subscription types', () => {
       { name: 'resolved', category: 'done' }
     ]);
 
-    expect(args).toEqual(['list', '--json', '--tree=false', '--limit', '0']);
+    expect(args).toEqual([
+      'list',
+      '--json',
+      '--tree=false',
+      '--limit',
+      '0',
+      '--brief'
+    ]);
   });
 
   test('all-issues with closed asks for every issue', () => {
@@ -60,6 +68,7 @@ describe('list adapters for subscription types', () => {
       '--tree=false',
       '--limit',
       '0',
+      '--brief',
       '--all'
     ]);
   });
@@ -76,7 +85,24 @@ describe('list adapters for subscription types', () => {
       '--tree=false',
       '--limit',
       '0',
+      '--brief',
       ...flags
+    ]);
+  });
+
+  test('all-issues with full asks for the long texts too', () => {
+    const args = mapSubscriptionToBdArgs({
+      type: 'all-issues',
+      params: { closed: true, full: true }
+    });
+
+    expect(args).toEqual([
+      'list',
+      '--json',
+      '--tree=false',
+      '--limit',
+      '0',
+      '--all'
     ]);
   });
 
@@ -92,6 +118,7 @@ describe('list adapters for subscription types', () => {
       '--tree=false',
       '--limit',
       '0',
+      '--brief',
       '--status',
       'closed,resolved'
     ]);
@@ -109,6 +136,7 @@ describe('list adapters for subscription types', () => {
       '--tree=false',
       '--limit',
       '0',
+      '--brief',
       '--status',
       'awaiting-owner,paused'
     ]);
@@ -151,7 +179,14 @@ describe('list adapters for subscription types', () => {
   test('mapSubscriptionToBdArgs returns args for all-issues', () => {
     const args = mapSubscriptionToBdArgs({ type: 'all-issues' });
     // `--limit 0` = unlimited; without it bd list truncates at its default 50
-    expect(args).toEqual(['list', '--json', '--tree=false', '--limit', '0']);
+    expect(args).toEqual([
+      'list',
+      '--json',
+      '--tree=false',
+      '--limit',
+      '0',
+      '--brief'
+    ]);
   });
 
   test('mapSubscriptionToBdArgs returns args for epics', () => {
@@ -167,7 +202,7 @@ describe('list adapters for subscription types', () => {
 
   test('mapSubscriptionToBdArgs returns args for ready-issues', () => {
     const args = mapSubscriptionToBdArgs({ type: 'ready-issues' });
-    expect(args).toEqual(['ready', '--limit', '0', '--json']);
+    expect(args).toEqual(['ready', '--json', '--limit', '0', '--brief']);
   });
 
   test('mapSubscriptionToBdArgs returns args for in-progress-issues', () => {
@@ -179,6 +214,7 @@ describe('list adapters for subscription types', () => {
       '--tree=false',
       '--limit',
       '0',
+      '--brief',
       '--status',
       'in_progress'
     ]);
@@ -192,6 +228,7 @@ describe('list adapters for subscription types', () => {
       '--tree=false',
       '--limit',
       '0',
+      '--brief',
       '--status',
       'closed'
     ]);
@@ -208,6 +245,7 @@ describe('list adapters for subscription types', () => {
       '--tree=false',
       '--limit',
       '0',
+      '--brief',
       '--status',
       'blocked'
     ]);
@@ -280,6 +318,7 @@ describe('list adapters for subscription types', () => {
         '--tree=false',
         '--limit',
         '0',
+        '--brief',
         '--status',
         'closed',
         '--closed-after',
@@ -305,7 +344,7 @@ describe('list adapters for subscription types', () => {
       const result = await fetchListForSubscription(spec);
 
       expect(result).toMatchObject({ ok: true, items: [{ id: 'recent' }] });
-      expect(vi.mocked(runBdJson).mock.calls[0][0].slice(5)).toEqual([
+      expect(vi.mocked(runBdJson).mock.calls[0][0].slice(6)).toEqual([
         '--status',
         'closed,resolved',
         '--updated-after',
@@ -326,7 +365,7 @@ describe('list adapters for subscription types', () => {
     );
 
     expect(runBdJson).toHaveBeenCalledWith(
-      ['list', '--json', '--tree=false', '--limit', '0'],
+      ['list', '--json', '--tree=false', '--limit', '0', '--brief'],
       { cwd: '/workspace', priority: 'background' }
     );
   });
