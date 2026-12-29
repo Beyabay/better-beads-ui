@@ -1,118 +1,109 @@
 /**
  * @import { SettableStatus } from '../protocol.js'
+ * @import { DisplayOptions } from '../state.js'
  */
 import { html } from 'lit-html';
-import { createIssueIdRenderer } from '../utils/issue-id-renderer.js';
-import { ISSUE_TYPES, typeLabel } from '../utils/issue-type.js';
-import { emojiForPriority } from '../utils/priority-badge.js';
-import { priority_levels } from '../utils/priority.js';
+import { DEFAULT_DISPLAY } from '../state.js';
+import { avatar, dueChip, labelChip } from '../utils/badges.js';
+import { formatDateValue, timeAgo } from '../utils/dates.js';
+import { icon } from '../utils/icons.js';
 import {
-  isEditableStatus,
-  statusLabel,
-  statusOptions
-} from '../utils/status.js';
-import {
-  createLeaseBadge,
-  createPhaseBadge
-} from '../utils/workgraph-badge.js';
+  prioritySelect,
+  statusSelect,
+  typeSelect
+} from '../utils/inline-selects.js';
+import { issueId } from '../utils/issue-id.js';
+import { leaseBadge, phaseBadge } from '../utils/workgraph-badge.js';
 
 /**
- * @typedef {{ id: string, title?: string, status?: string, priority?: number, issue_type?: string, assignee?: string, dependency_count?: number, dependent_count?: number, metadata?: Record<string, unknown> | null }} IssueRowData
+ * @typedef {{ id: string, title?: string, status?: string, priority?: number, issue_type?: string, assignee?: string, labels?: string[], due_at?: string, created_at?: number, updated_at?: number, dependency_count?: number, dependent_count?: number, metadata?: Record<string, unknown> | null }} IssueRowData
  */
 
 /**
- * Create a reusable issue row renderer used by list and epics views.
- * Handles inline editing for title/assignee and selects for status/priority.
+ * Create the row renderer shared by the Issues list and the Epics view. Every
+ * field can be changed in place.
  *
  * @param {{
+ *   hrefFor: (id: string) => string,
  *   navigate: (id: string) => void,
  *   onUpdate: (id: string, patch: { title?: string, assignee?: string, status?: SettableStatus, priority?: number, issue_type?: string }) => Promise<void>,
  *   requestRender: () => void,
  *   getSelectedId?: () => string | null,
+ *   getDisplay?: () => DisplayOptions,
  *   row_class?: string
  * }} options
- * @returns {(it: IssueRowData) => import('lit-html').TemplateResult<1>}
  */
 export function createIssueRowRenderer(options) {
-  const navigate = options.navigate;
-  const on_update = options.onUpdate;
-  const request_render = options.requestRender;
-  const get_selected_id = options.getSelectedId || (() => null);
-  const row_class = options.row_class || 'issue-row';
+  const {
+    hrefFor,
+    navigate,
+    onUpdate,
+    requestRender,
+    getSelectedId = () => null,
+    getDisplay = () => DEFAULT_DISPLAY,
+    row_class = 'issue-row'
+  } = options;
 
-  /** @type {Set<string>} */
-  const editing = new Set();
+  /** The cell being typed in, as `<id>:<field>`. */
+  let editing = '';
+
+  /**
+   * @param {string} cell
+   * @param {Event} [ev]
+   */
+  function setEditing(cell, ev) {
+    ev?.stopPropagation();
+    ev?.preventDefault();
+    editing = cell;
+    requestRender();
+    if (cell) {
+      /** @type {HTMLInputElement | null} */
+      const input = document.querySelector('input.inline-edit');
+      input?.focus();
+      input?.select();
+    }
+  }
 
   /**
    * @param {string} id
-   * @param {'title'|'assignee'} key
+   * @param {'title' | 'assignee'} field
    * @param {string} value
-   * @param {string} [placeholder]
    */
-  function editableText(id, key, value, placeholder = '') {
-    const k = `${id}:${key}`;
-    const is_edit = editing.has(k);
-    if (is_edit) {
-      return html`<span>
-        <input
-          type="text"
-          .value=${value}
-          class="inline-edit"
-          @keydown=${
-            /** @param {KeyboardEvent} e */ async (e) => {
-              if (e.key === 'Escape') {
-                editing.delete(k);
-                request_render();
-              } else if (e.key === 'Enter') {
-                const el = /** @type {HTMLInputElement} */ (e.currentTarget);
-                const next = el.value || '';
-                if (next !== value) {
-                  await on_update(id, { [key]: next });
-                }
-                editing.delete(k);
-                request_render();
-              }
-            }
-          }
-          @blur=${
-            /** @param {Event} ev */ async (ev) => {
-              const el = /** @type {HTMLInputElement} */ (ev.currentTarget);
-              const next = el.value || '';
-              if (next !== value) {
-                await on_update(id, { [key]: next });
-              }
-              editing.delete(k);
-              request_render();
-            }
-          }
-          autofocus
-        />
-      </span>`;
-    }
-    return html`<span
-      class="editable text-truncate ${value ? '' : 'muted'}"
-      tabindex="0"
-      role="button"
-      @click=${
-        /** @param {MouseEvent} e */ (e) => {
-          e.stopPropagation();
-          e.preventDefault();
-          editing.add(k);
-          request_render();
-        }
+  function textInput(id, field, value) {
+    const cell = `${id}:${field}`;
+    /**
+     * @param {HTMLInputElement} input
+     */
+    const save = async (input) => {
+      if (editing !== cell) {
+        return;
       }
-      @keydown=${
-        /** @param {KeyboardEvent} e */ (e) => {
-          if (e.key === 'Enter') {
-            e.preventDefault();
-            e.stopPropagation();
-            editing.add(k);
-            request_render();
-          }
-        }
+      const next = input.value.trim();
+      if (next !== value && (field === 'assignee' || next)) {
+        await onUpdate(id, { [field]: next });
       }
-      >${value || placeholder}</span
-    >`;
+      if (editing === cell) {
+        setEditing('');
+      }
+    };
+    return html`<input
+      type="text"
+      class="inline-edit"
+      aria-label="Edit ${field}"
+      list=${field === 'assignee' ? 'known-assignees' : ''}
+      .value=${value}
+      @click=${(/** @type {Event} */ ev) => ev.stopPropagation()}
+      @keydown=${(/** @type {KeyboardEvent} */ ev) => {
+        ev.stopPropagation();
+        if (ev.key === 'Escape') {
+          setEditing('', ev);
+        } else if (ev.key === 'Enter') {
+          void save(/** @type {HTMLInputElement} */ (ev.currentTarget));
+        }
+      }}
+      @blur=${(/** @type {Event} */ ev) =>
+        void save(/** @type {HTMLInputElement} */ (ev.currentTarget))}
+    />`;
   }
 
   /**
@@ -120,27 +111,39 @@ export function createIssueRowRenderer(options) {
    * @param {'priority'|'status'|'issue_type'} key
    * @returns {(ev: Event) => Promise<void>}
    */
-  function makeSelectChange(id, key) {
+  function onSelect(id, key) {
     return async (ev) => {
-      const sel = /** @type {HTMLSelectElement} */ (ev.currentTarget);
-      const val = sel.value || '';
-      /** @type {{ [k:string]: any }} */
-      const patch = {};
-      patch[key] = key === 'priority' ? Number(val) : val;
-      await on_update(id, patch);
+      const { value } = /** @type {HTMLSelectElement} */ (ev.currentTarget);
+      await onUpdate(id, { [key]: key === 'priority' ? Number(value) : value });
     };
   }
 
   /**
    * @param {string} id
-   * @returns {(ev: Event) => void}
+   * @returns {(ev: MouseEvent) => void}
    */
-  function makeRowClick(id) {
+  function onRowClick(id) {
     return (ev) => {
-      const el = /** @type {HTMLElement|null} */ (ev.target);
-      if (el && (el.tagName === 'INPUT' || el.tagName === 'SELECT')) {
+      const el = /** @type {HTMLElement} */ (ev.target);
+      if (!el.closest('input, select, button, a')) {
+        navigate(id);
+      }
+    };
+  }
+
+  /**
+   * A plain click opens the issue here; with a modifier key the browser opens
+   * the link in a tab of its own.
+   *
+   * @param {string} id
+   * @returns {(ev: MouseEvent) => void}
+   */
+  function onTitleClick(id) {
+    return (ev) => {
+      if (ev.metaKey || ev.ctrlKey || ev.shiftKey || ev.altKey) {
         return;
       }
+      ev.preventDefault();
       navigate(id);
     };
   }
@@ -148,109 +151,141 @@ export function createIssueRowRenderer(options) {
   /**
    * @param {IssueRowData} it
    */
-  function rowTemplate(it) {
-    const cur_status = String(it.status || 'open');
-    const cur_prio = String(it.priority ?? 2);
-    const cur_type = String(it.issue_type || '');
-    const is_selected = get_selected_id() === it.id;
-    return html`<tr
-      role="row"
-      class="${row_class} ${is_selected ? 'selected' : ''}"
-      data-issue-id=${it.id}
-      @click=${makeRowClick(it.id)}
-    >
-      <td role="gridcell" class="mono">${createIssueIdRenderer(it.id)}</td>
-      <td role="gridcell">
-        <select
-          class="badge-select badge--type type-badge--${cur_type || 'neutral'}"
-          .value=${cur_type}
-          @change=${makeSelectChange(it.id, 'issue_type')}
-        >
-          ${cur_type && !ISSUE_TYPES.includes(cur_type)
-            ? html`<option value=${cur_type} selected>
-                ${typeLabel(cur_type)}
-              </option>`
-            : ''}
-          ${ISSUE_TYPES.map(
-            (t) =>
-              html`<option value=${t} ?selected=${cur_type === t}>
-                ${typeLabel(t)}
-              </option>`
-          )}
-        </select>
-      </td>
-      <td role="gridcell">
-        ${editableText(it.id, 'title', it.title || '')} ${createPhaseBadge(it)}
-        ${createLeaseBadge(it)}
-      </td>
-      <td role="gridcell">
-        <select
-          class="badge-select badge--status is-${cur_status}"
-          .value=${cur_status}
-          @change=${makeSelectChange(it.id, 'status')}
-        >
-          ${statusOptions(cur_status).map(
-            (s) =>
-              // An out-of-set current status (e.g. `pinned`) is shown so the
-              // select tells the truth, but disabled so it cannot be re-chosen:
-              // the server rejects `update-status pinned`.
-              html`<option
-                value=${s}
-                ?selected=${cur_status === s}
-                ?disabled=${!isEditableStatus(s)}
-              >
-                ${statusLabel(s)}
-              </option>`
-          )}
-        </select>
-      </td>
-      <td role="gridcell">
-        ${editableText(it.id, 'assignee', it.assignee || '', 'Unassigned')}
-      </td>
-      <td role="gridcell">
-        <select
-          class="badge-select badge--priority ${'is-p' + cur_prio}"
-          .value=${cur_prio}
-          @change=${makeSelectChange(it.id, 'priority')}
-        >
-          ${priority_levels.map(
-            (p, i) =>
-              html`<option
-                value=${String(i)}
-                ?selected=${cur_prio === String(i)}
-              >
-                ${emojiForPriority(i)} ${p}
-              </option>`
-          )}
-        </select>
-      </td>
-      <td role="gridcell" class="deps-col">
-        ${(it.dependency_count || 0) > 0 || (it.dependent_count || 0) > 0
-          ? html`<span class="deps-indicator"
-              >${(it.dependency_count || 0) > 0
-                ? html`<span
-                    class="dep-count"
-                    title="${it.dependency_count} ${(it.dependency_count ||
-                      0) === 1
-                      ? 'dependency'
-                      : 'dependencies'}"
-                    >→${it.dependency_count}</span
-                  >`
-                : ''}${(it.dependent_count || 0) > 0
-                ? html`<span
-                    class="dependent-count"
-                    title="${it.dependent_count} ${(it.dependent_count || 0) ===
-                    1
-                      ? 'dependent'
-                      : 'dependents'}"
-                    >←${it.dependent_count}</span
-                  >`
-                : ''}</span
-            >`
-          : ''}
-      </td>
-    </tr>`;
+  function titleCell(it) {
+    const title = it.title || '(no title)';
+    if (editing === `${it.id}:title`) {
+      return textInput(it.id, 'title', it.title || '');
+    }
+    const display = getDisplay();
+    return html`<div class="row-title">
+      <a
+        class="row-title__link"
+        href=${hrefFor(it.id)}
+        @click=${onTitleClick(it.id)}
+        >${title}</a
+      >
+      <button
+        type="button"
+        class="icon-button row-title__edit"
+        title="Rename"
+        aria-label="Rename ${it.id}"
+        @click=${(/** @type {Event} */ ev) => setEditing(`${it.id}:title`, ev)}
+      >
+        ${icon('edit')}
+      </button>
+      <span class="chips">
+        ${phaseBadge(it)} ${leaseBadge(it)} ${display.due ? dueChip(it) : null}
+        ${display.labels ? (it.labels || []).map(labelChip) : null}
+      </span>
+    </div>`;
   }
 
-  return rowTemplate;
+  /**
+   * @param {IssueRowData} it
+   */
+  function assigneeCell(it) {
+    if (editing === `${it.id}:assignee`) {
+      return textInput(it.id, 'assignee', it.assignee || '');
+    }
+    return html`<button
+      type="button"
+      class="editable text-truncate ${it.assignee ? '' : 'muted'}"
+      @click=${(/** @type {Event} */ ev) => setEditing(`${it.id}:assignee`, ev)}
+    >
+      ${avatar(it.assignee, true)}<span class="visually-hidden">Assignee: </span
+      ><span class="cell-assignee__name text-truncate"
+        >${it.assignee || 'Unassigned'}</span
+      >
+    </button>`;
+  }
+
+  /**
+   * @param {IssueRowData} it
+   */
+  function depsCell(it) {
+    const waits_for = it.dependency_count || 0;
+    const blocks = it.dependent_count || 0;
+    return html`${waits_for > 0
+      ? html`<span
+          class="dep-count"
+          title="Waits for ${waits_for} ${waits_for === 1 ? 'issue' : 'issues'}"
+          >${icon('arrow_up')}${waits_for}</span
+        >`
+      : null}${blocks > 0
+      ? html`<span
+          class="dependent-count"
+          title="${blocks} ${blocks === 1
+            ? 'issue waits'
+            : 'issues wait'} for this"
+          >${icon('arrow_down')}${blocks}</span
+        >`
+      : null}`;
+  }
+
+  /**
+   * @param {string} name
+   * @param {number | undefined} value
+   */
+  function timeCell(name, value) {
+    return html`<td
+      role="gridcell"
+      class="cell-time"
+      title="${name} ${formatDateValue(value)}"
+    >
+      ${timeAgo(value)}
+    </td>`;
+  }
+
+  /**
+   * @param {IssueRowData} it
+   */
+  return function rowTemplate(it) {
+    const display = getDisplay();
+    return html`<tr
+      role="row"
+      class="${row_class} ${getSelectedId() === it.id ? 'selected' : ''}"
+      data-issue-id=${it.id}
+      tabindex="-1"
+      @click=${onRowClick(it.id)}
+    >
+      <td role="gridcell" class="cell-id mono">${issueId(it.id)}</td>
+      <td role="gridcell" class="cell-type">
+        ${typeSelect(it.issue_type, onSelect(it.id, 'issue_type'))}
+      </td>
+      <td role="gridcell" class="cell-title">${titleCell(it)}</td>
+      <td role="gridcell" class="cell-status">
+        ${statusSelect(it.status, onSelect(it.id, 'status'))}
+      </td>
+      <td role="gridcell" class="cell-assignee">${assigneeCell(it)}</td>
+      <td role="gridcell" class="cell-priority">
+        ${prioritySelect(it.priority, onSelect(it.id, 'priority'))}
+      </td>
+      <td role="gridcell" class="cell-deps">${depsCell(it)}</td>
+      ${display.created ? timeCell('Created', it.created_at) : null}
+      ${display.updated ? timeCell('Updated', it.updated_at) : null}
+    </tr>`;
+  };
+}
+
+/**
+ * The columns a row fills, in the order it fills them.
+ *
+ * @param {DisplayOptions} display
+ */
+export function rowColumns(display) {
+  return [
+    { column: /** @type {const} */ ('id'), label: 'ID' },
+    { column: /** @type {const} */ ('type'), label: 'Type' },
+    { column: /** @type {const} */ ('title'), label: 'Title' },
+    { column: /** @type {const} */ ('status'), label: 'Status' },
+    { column: /** @type {const} */ ('assignee'), label: 'Assignee' },
+    { column: /** @type {const} */ ('priority'), label: 'Priority' },
+    { column: /** @type {const} */ ('deps'), label: 'Links' },
+    ...(display.created
+      ? [{ column: /** @type {const} */ ('created'), label: 'Created' }]
+      : []),
+    ...(display.updated
+      ? [{ column: /** @type {const} */ ('updated'), label: 'Updated' }]
+      : [])
+  ];
 }

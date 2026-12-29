@@ -12,6 +12,7 @@ function renderRow(it) {
   document.body.innerHTML = '<table><tbody id="tb"></tbody></table>';
   const tbody = /** @type {HTMLElement} */ (document.getElementById('tb'));
   const rowTemplate = createIssueRowRenderer({
+    hrefFor: (id) => `#/issues?issue=${id}`,
     navigate: () => {},
     onUpdate: async () => {},
     requestRender: () => {}
