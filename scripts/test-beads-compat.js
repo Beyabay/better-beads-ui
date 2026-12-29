@@ -42,8 +42,6 @@ const old_cwd = process.cwd();
 const server = createServer();
 /** @type {WebSocket | undefined} */
 let socket;
-/** @type {ReturnType<typeof watchDb> | undefined} */
-let watcher;
 /** @type {ReturnType<typeof attachWsServer> | undefined} */
 let backend;
 const timeout = setTimeout(() => {
@@ -145,10 +143,9 @@ try {
   initWorkspace(workspace, 'compat');
   initWorkspace(other_workspace, 'other');
   process.chdir(workspace);
-  watcher = watchDb(workspace, () => backend?.scheduleListRefresh());
   backend = attachWsServer(server, {
     root_dir: workspace,
-    watcher,
+    watchDb,
     refresh_debounce_ms: 20
   });
   server.listen(0, '127.0.0.1');
@@ -337,7 +334,6 @@ try {
   );
 } finally {
   clearTimeout(timeout);
-  watcher?.close();
   socket?.terminate();
   for (const client of backend?.wss.clients || []) client.terminate();
   backend?.wss.close();

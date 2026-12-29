@@ -25,6 +25,7 @@ import { hash } from 'node:crypto';
 
 /**
  * @typedef {{
+ *   spec: SubscriptionSpec,
  *   itemsById: Map<string, string>,
  *   subscribers: Set<WebSocket>,
  *   lock: Promise<void>
@@ -38,6 +39,7 @@ import { hash } from 'node:crypto';
  */
 function createEntry() {
   return {
+    spec: { type: '' },
     itemsById: new Map(),
     subscribers: new Set(),
     lock: Promise.resolve()
@@ -145,6 +147,7 @@ export class SubscriptionRegistry {
       entry = createEntry();
       this._entries.set(key, entry);
     }
+    entry.spec = spec;
     return { key, entry };
   }
 
@@ -271,15 +274,13 @@ export class SubscriptionRegistry {
   }
 
   /**
-   * Clear all entries from the registry. Used when switching workspaces.
-   * Does not close WebSocket connections; they will re-subscribe on refresh.
+   * The specs of the lists that somebody follows.
+   *
+   * @returns {SubscriptionSpec[]}
    */
-  clear() {
-    this._entries.clear();
+  activeSpecs() {
+    return Array.from(this._entries.values())
+      .filter((entry) => entry.subscribers.size > 0)
+      .map((entry) => entry.spec);
   }
 }
-
-/**
- * Default singleton registry used by the ws server.
- */
-export const registry = new SubscriptionRegistry();

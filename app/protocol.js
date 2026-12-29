@@ -9,7 +9,7 @@
  * - Server can also send unsolicited events (e.g., subscription `snapshot`).
  */
 
-/** @typedef {'list-issues'|'update-status'|'edit-text'|'update-priority'|'update-type'|'create-issue'|'list-ready'|'dep-add'|'dep-remove'|'epic-status'|'update-assignee'|'label-add'|'label-remove'|'list-labels'|'subscribe-list'|'unsubscribe-list'|'snapshot'|'upsert'|'delete'|'get-comments'|'add-comment'|'delete-issue'|'list-workspaces'|'set-workspace'|'get-workspace'|'workspace-changed'|'get-statuses'|'get-capabilities'|'list-error'|'update-due'|'jira-status'|'jira-pull'|'jira-push'} MessageType */
+/** @typedef {typeof MESSAGE_TYPES[number]} MessageType */
 
 /**
  * Every status `bd` can report on an issue.
@@ -100,8 +100,9 @@ export function isSettableStatus(status) {
  * @property {ErrorObject} [error] - Present when ok=false.
  */
 
-/** @type {MessageType[]} */
 export const MESSAGE_TYPES = /** @type {const} */ ([
+  // Answered at once, to find dead connections
+  'ping',
   'list-issues',
   'update-status',
   'edit-text',
