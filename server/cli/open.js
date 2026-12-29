@@ -1,6 +1,7 @@
 import { spawn } from 'node:child_process';
 import http from 'node:http';
 import path from 'node:path';
+import { APP_NAME } from '../config.js';
 
 /**
  * Compute a platform-specific command to open a URL in the default browser.
@@ -45,61 +46,15 @@ export async function openUrl(url) {
 }
 
 /**
- * Wait until the server at the URL accepts a connection, with a brief retry.
- * Does not throw; returns when either a connection was accepted or timeout elapsed.
+ * Check that the server at the URL is this app and runs in this process.
  *
- * @param {string} url
- * @param {number} total_timeout_ms
- * @returns {Promise<void>}
+ * @param {string} base_url
+ * @param {number} pid
+ * @returns {Promise<boolean>}
  */
-export async function waitForServer(url, total_timeout_ms = 600) {
-  const deadline = Date.now() + total_timeout_ms;
-
-  // Attempt one GET; if it fails, wait and try once more within the deadline
-  const tryOnce = () =>
-    new Promise((resolve) => {
-      let done = false;
-      const req = http.get(url, (res) => {
-        // Any response implies the server is accepting connections
-        if (!done) {
-          done = true;
-          res.resume();
-          resolve(undefined);
-        }
-      });
-      req.on('error', () => {
-        if (!done) {
-          done = true;
-          resolve(undefined);
-        }
-      });
-      req.setTimeout(200, () => {
-        try {
-          req.destroy();
-        } catch {
-          void 0;
-        }
-        if (!done) {
-          done = true;
-          resolve(undefined);
-        }
-      });
-    });
-
-  await tryOnce();
-
-  if (Date.now() < deadline) {
-    const remaining = Math.max(0, deadline - Date.now());
-    await sleep(remaining);
-  }
-}
-
-/**
- * @param {number} ms
- * @returns {Promise<void>}
- */
-function sleep(ms) {
-  return new Promise((resolve) => setTimeout(resolve, ms));
+export async function isServerProcess(base_url, pid) {
+  const health = await getJson(new URL('/healthz', base_url));
+  return health?.name === APP_NAME && health.pid === pid;
 }
 
 /**
@@ -109,35 +64,33 @@ function sleep(ms) {
  * @returns {Promise<Array<{ path: string, database: string }>>}
  */
 export async function fetchWorkspacesFromServer(base_url) {
+  const result = await getJson(new URL('/api/workspaces', base_url));
+  return Array.isArray(result?.workspaces) ? result.workspaces : [];
+}
+
+/**
+ * @param {URL} url
+ * @returns {Promise<any>} Null without an answer in JSON within two seconds.
+ */
+function getJson(url) {
   return new Promise((resolve) => {
-    const url = new URL('/api/workspaces', base_url);
-    const req = http.get(url, (res) => {
+    const giveUp = () => resolve(null);
+    const options = { signal: AbortSignal.timeout(2000) };
+    const req = http.get(url, options, (res) => {
       let data = '';
       res.on('data', (chunk) => {
         data += chunk;
       });
+      res.on('error', giveUp);
       res.on('end', () => {
         try {
-          const parsed = JSON.parse(data);
-          if (parsed.ok && Array.isArray(parsed.workspaces)) {
-            resolve(parsed.workspaces);
-          } else {
-            resolve([]);
-          }
+          resolve(JSON.parse(data));
         } catch {
-          resolve([]);
+          giveUp();
         }
       });
     });
-    req.on('error', () => resolve([]));
-    req.setTimeout(2000, () => {
-      try {
-        req.destroy();
-      } catch {
-        void 0;
-      }
-      resolve([]);
-    });
+    req.on('error', giveUp);
   });
 }
 

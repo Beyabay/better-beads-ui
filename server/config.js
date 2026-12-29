@@ -2,6 +2,9 @@ import net from 'node:net';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+/** How the server names itself to the CLI. */
+export const APP_NAME = 'better-beads-ui';
+
 /**
  * Resolve runtime configuration for the server.
  * Notes:
