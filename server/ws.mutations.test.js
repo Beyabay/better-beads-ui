@@ -532,7 +532,7 @@ describe('ws mutation handlers', () => {
       '--description=- first',
       '--assignee=mira',
       '--parent=UI-1',
-      '--due=2027-02-03'
+      '--due=2027-02-03T10:00:00Z'
     ]);
   });
 
@@ -571,7 +571,8 @@ describe('ws mutation handlers', () => {
     { labels: [' '] },
     { assignee: 7 },
     { parent: {} },
-    { due: 'tomorrow' }
+    { due: 'tomorrow' },
+    { due: '2027-02-31' }
   ])('create-issue rejects %o', async (fields) => {
     const reply = await createIssue({ title: 'New item', ...fields });
 
