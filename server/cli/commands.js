@@ -67,7 +67,7 @@ export async function handleStart(options) {
     removePidFile();
   }
 
-  const { port: config_port, host: config_host } = getConfig();
+  const { port: config_port, host: config_host, url: config_url } = getConfig();
 
   // When the user did not pass an explicit --port, check whether the default
   // port is already in use. If something is already listening, try to register
@@ -86,13 +86,12 @@ export async function handleStart(options) {
     }
     if (available !== config_port) {
       // Default port is busy — try to register with whatever is there.
-      const existing_url = `http://${config_host}:${config_port}`;
-      const registered = await registerCurrentWorkspace(existing_url, cwd);
+      const registered = await registerCurrentWorkspace(config_url, cwd);
       if (registered) {
         console.log('Workspace registered with existing server: %s', cwd);
-        console.log('beads ui   listening on %s', existing_url);
+        console.log('beads ui   listening on %s', config_url);
         if (should_open) {
-          await openUrl(existing_url);
+          await openUrl(config_url);
         }
         return 0;
       }
