@@ -27,7 +27,7 @@
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="media/readme/hero-dark.webp">
-    <img src="media/readme/hero-light.webp" width="100%" alt="The board on a desktop screen, with the columns Blocked, Ready, In progress and Closed. In front of it, a phone shows the same board one column at a time.">
+    <img src="media/readme/hero-light.webp" width="100%" alt="The board on a desktop screen, with the columns Blocked, Ready, In progress and Closed. Froggor sleeps in the empty Closed column. In front of it, a phone shows the same board one column at a time.">
   </picture>
 </p>
 
@@ -157,12 +157,32 @@ On a Mac, <kbd>Cmd</kbd> <kbd>K</kbd> works too.
 
 </details>
 
+## Froggor
+
+<table align="center">
+  <tr align="center">
+    <td><img src="media/readme/froggor-sleeps.svg" width="192" height="144" alt="Froggor sleeps."></td>
+    <td><img src="media/readme/froggor-eats.svg" width="192" height="144" alt="Froggor catches a bead with his mouth and swallows it."></td>
+    <td><img src="media/readme/froggor-all-done.svg" width="192" height="144" alt="Froggor balances a green bead on his head."></td>
+    <td><img src="media/readme/froggor-hiccup.svg" width="192" height="144" alt="Froggor has the hiccups, and a bead pops out."></td>
+  </tr>
+  <tr align="center">
+    <td>An empty column</td>
+    <td>You close an issue</td>
+    <td>You close the last one</td>
+    <td>You reopen one</td>
+  </tr>
+</table>
+
+He is a bead, and the hole is his mouth. If your system asks for less motion, he
+keeps still.
+
 ## On your phone
 
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="media/readme/phones-dark.webp">
-    <img src="media/readme/phones-light.webp" width="100%" alt="Four phone screens in a row: the board, the list of issues, an open issue and the epics. Each one fits the screen and has the navigation at the bottom.">
+    <img src="media/readme/phones-light.webp" width="100%" alt="Four phone screens in a row: the board, the list of issues, an open issue and the epics. Each one fits the screen.">
   </picture>
 </p>
 

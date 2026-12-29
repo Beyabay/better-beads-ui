@@ -10,8 +10,8 @@ install this version. Your theme and filters stay.
 
 ### New
 
-- The page fits phones and tablets. On a phone the navigation is at the bottom,
-  and you swipe between the columns of the board.
+- The page fits phones and tablets. On a phone you swipe between the columns of
+  the board.
 - Search every issue from every view with Ctrl K, closed issues too.
 - Filter every view by words, label and person, and the board and the issues
   also by epic.
@@ -28,6 +28,7 @@ install this version. Your theme and filters stay.
 - Get issues from Jira, and send one issue to Jira.
 - Run it in Docker, with `bd` included.
 - Keyboard shortcuts. Press `?` to see them.
+- Froggor. He sleeps in an empty column, and he eats the issues you close.
 
 ### Fixed
 
@@ -41,6 +42,7 @@ install this version. Your theme and filters stay.
 - `bdui start`, `bdui restart` and `bdui stop` find a server on another port.
 - The first epic no longer opens by itself.
 - Workspaces with the same folder name can be told apart.
+- The page keeps saying that it has no connection until it has one again.
 
 ### Security
 
