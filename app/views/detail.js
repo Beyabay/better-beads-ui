@@ -738,7 +738,7 @@ export function createDetailView(
       >
         <input
           type="text"
-          list="known-issues"
+          data-suggest="issues"
           autocomplete="off"
           placeholder="Issue ID or title"
           aria-label=${name}
@@ -812,7 +812,7 @@ export function createDetailView(
       return html`<input
           type="text"
           data-draft
-          list="known-assignees"
+          data-suggest="assignees"
           autocomplete="off"
           aria-label="Assignee"
           .value=${draft.text}
@@ -1001,7 +1001,7 @@ export function createDetailView(
         form: html`<form class="add-label" @submit=${onAddLabel}>
           <input
             type="text"
-            list="known-labels"
+            data-suggest="labels"
             autocomplete="off"
             placeholder="Add label"
             aria-label="Add label"

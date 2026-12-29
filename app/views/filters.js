@@ -68,7 +68,29 @@ export function activeFilters({ view, filters }, titleOf = () => undefined) {
   ].filter((words) => typeof words === 'string' && words !== '');
 }
 
+/** Wide enough to show the filters in the view. Narrower, they are a panel. */
+const WIDE = '(min-width: 961px)';
+
+export function isWide() {
+  return Boolean(window.matchMedia?.(WIDE).matches);
+}
+
+/**
+ * @param {() => void} fn - Called when the filters move in or out of the view.
+ */
+export function onWideChange(fn) {
+  window.matchMedia?.(WIDE).addEventListener?.('change', fn);
+}
+
 export function openFilters() {
+  if (isWide()) {
+    /** @type {HTMLInputElement | null} */
+    const field = document.querySelector(
+      '.route:not([hidden]) .filter-row input'
+    );
+    field?.focus();
+    return;
+  }
   /** @type {HTMLDialogElement | null} */
   const panel = document.querySelector('.route:not([hidden]) dialog.filters');
   if (!panel) {
@@ -152,6 +174,40 @@ const FILTER_NAMES = {
 };
 
 /**
+ * A filter that takes more than one value. It opens in place in the panel, and
+ * under its name in the view. `text` is what is picked, and empty when nothing
+ * is.
+ *
+ * @param {{ id: string, name: string, any: string, text: string, body: unknown }} props
+ */
+export function filterMenu({ id, name, any, text, body }) {
+  if (!isWide()) {
+    return html`<details class="filter-dropdown ${text ? 'is-active' : ''}">
+      <summary class="filter-dropdown__trigger filters__row">
+        <span class="filters__name">${name}</span>
+        <span class="filters__value">${text || any}</span>
+        ${icon('chevron_down')}
+      </summary>
+      <div class="filter-dropdown__menu">${body}</div>
+    </details>`;
+  }
+  return html`<span class="select-pill ${text ? 'is-active' : ''}">
+    <button
+      type="button"
+      class="select-pill__button"
+      popovertarget=${id}
+      aria-label=${any === name ? name : `${name}: ${text || any}`}
+    >
+      ${text || any}
+    </button>
+    ${icon('chevron_down')}
+    <div class="menu" id=${id} popover role="group" aria-label=${name}>
+      ${body}
+    </div>
+  </span>`;
+}
+
+/**
  * One filter as a native select, which opens as a picker on phones.
  *
  * @param {{ name: keyof typeof FILTER_NAMES, any: string, title: string, value: string, options: { value: string, text: string }[], onPick: (value: string) => void }} props
@@ -166,10 +222,15 @@ export function filterSelect({ name, any, title, value, options, onPick }) {
     value === '' || options.some((o) => o.value === value)
       ? options
       : [{ value, text: value }, ...options];
+  const is_wide = isWide();
   return html`<label
-    class="filters__row select-pill--${name} ${value ? 'is-active' : ''}"
+    class="${is_wide ? 'select-pill' : 'filters__row'} ${value
+      ? 'is-active'
+      : ''}"
   >
-    <span class="filters__name">${FILTER_NAMES[name]}</span>
+    ${is_wide
+      ? null
+      : html`<span class="filters__name">${FILTER_NAMES[name]}</span>`}
     <select
       class="filter-select filter-select--${name}"
       aria-label=${title}
@@ -189,8 +250,8 @@ export function filterSelect({ name, any, title, value, options, onPick }) {
 }
 
 /**
- * The filters every view shares: a line that says what they leave, and the panel
- * behind the Filter button in the header.
+ * The filters every view shares. A wide window has them in a row; a narrow one
+ * has a line that says what they leave, and the panel behind the Filter button.
  *
  * @param {{
  *   store: FilterStore,
@@ -222,10 +283,87 @@ export function filterBar({
   const count_text = `${count} ${count === 1 ? noun : `${noun}s`}`;
   const is_loading = isLoading(issue_stores, `tab:${view}`);
   const clear = () => store.setState({ filters: NO_FILTERS });
+  const says_count = html`<p class="visually-hidden" role="status">
+    ${is_loading ? '' : count_text}
+  </p>`;
+  const search = html`<input
+    type="search"
+    placeholder="Words, a name or an id"
+    aria-label=${search_label}
+    autocomplete="off"
+    spellcheck="false"
+    .value=${filters.search}
+    @input=${(/** @type {Event} */ ev) =>
+      store.setState({
+        filters: {
+          search: /** @type {HTMLInputElement} */ (ev.target).value
+        }
+      })}
+  />`;
+  const controls = html`${extra}
+  ${filterSelect({
+    name: 'label',
+    any: 'Any label',
+    title: 'Filter by label',
+    value: filters.label,
+    options: all_labels.map((value) => ({ value, text: value })),
+    onPick: (label) => store.setState({ filters: { label } })
+  })}
+  ${filterSelect({
+    name: 'assignee',
+    any: 'Anyone',
+    title: 'Filter by assignee',
+    value: filters.assignee,
+    options: [
+      { value: UNASSIGNED, text: 'Unassigned' },
+      ...catalog.assignees.map((value) => ({ value, text: value }))
+    ],
+    onPick: (assignee) => store.setState({ filters: { assignee } })
+  })}
+  ${with_epic
+    ? filterSelect({
+        name: 'epic',
+        any: 'Any epic',
+        title: 'Filter by epic',
+        value: filters.epic,
+        options: catalog.epics.map((it) => ({
+          value: it.id,
+          text: it.title || it.id
+        })),
+        onPick: (epic) => store.setState({ filters: { epic } })
+      })
+    : null}`;
 
-  return html`<p class="visually-hidden" role="status">
-      ${is_loading ? '' : count_text}
-    </p>
+  if (isWide()) {
+    return html`${says_count}
+      <div class="filter-row" role="group" aria-label="Filter">
+        ${search} ${controls}
+        ${words.length > 0
+          ? html`<button
+              type="button"
+              class="link-button"
+              aria-label="Clear the filters"
+              @click=${() => {
+                clear();
+                openFilters();
+              }}
+            >
+              Clear
+            </button>`
+          : null}
+      </div>
+      ${view === 'board'
+        ? null
+        : filterMenu({
+            id: `${noun}-show`,
+            name: 'Show',
+            any: 'Show',
+            text: '',
+            body: displayOptions(store)
+          })}`;
+  }
+
+  return html`${says_count}
     ${words.length > 0
       ? html`<p class="filters-note">
           <span class="filters-note__words"
@@ -266,55 +404,8 @@ export function filterBar({
           </button>
         </header>
         <div class="filters__body">
-          <input
-            type="search"
-            placeholder="Words, a name or an id"
-            aria-label=${search_label}
-            autocomplete="off"
-            spellcheck="false"
-            .value=${filters.search}
-            @input=${(/** @type {Event} */ ev) =>
-              store.setState({
-                filters: {
-                  search: /** @type {HTMLInputElement} */ (ev.target).value
-                }
-              })}
-          />
-          <div class="filters__rows">
-            ${extra}
-            ${filterSelect({
-              name: 'label',
-              any: 'Any label',
-              title: 'Filter by label',
-              value: filters.label,
-              options: all_labels.map((value) => ({ value, text: value })),
-              onPick: (label) => store.setState({ filters: { label } })
-            })}
-            ${filterSelect({
-              name: 'assignee',
-              any: 'Anyone',
-              title: 'Filter by assignee',
-              value: filters.assignee,
-              options: [
-                { value: UNASSIGNED, text: 'Unassigned' },
-                ...catalog.assignees.map((value) => ({ value, text: value }))
-              ],
-              onPick: (assignee) => store.setState({ filters: { assignee } })
-            })}
-            ${with_epic
-              ? filterSelect({
-                  name: 'epic',
-                  any: 'Any epic',
-                  title: 'Filter by epic',
-                  value: filters.epic,
-                  options: catalog.epics.map((it) => ({
-                    value: it.id,
-                    text: it.title || it.id
-                  })),
-                  onPick: (epic) => store.setState({ filters: { epic } })
-                })
-              : null}
-          </div>
+          ${search}
+          <div class="filters__rows">${controls}</div>
           ${view === 'board' ? null : displayOptions(store)}
         </div>
         <footer class="filters__foot">

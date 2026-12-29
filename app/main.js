@@ -52,7 +52,7 @@ import { createTopNav } from './views/nav.js';
 import { createNewIssueDialog } from './views/new-issue-dialog.js';
 import { createPalette } from './views/palette.js';
 import { createShortcutsDialog } from './views/shortcuts-dialog.js';
-import { createSuggestions } from './views/suggestions.js';
+import { connectSuggestions } from './views/suggestions.js';
 import { createWorkspacePicker } from './views/workspace-picker.js';
 import { createWsClient, isDisconnected } from './ws.js';
 
@@ -735,10 +735,7 @@ export function bootstrap(root_element) {
     onRouteChange(store.getState());
     void checkBeadsVersion();
 
-    createSuggestions(
-      document.body.appendChild(document.createElement('div')),
-      sub_issue_stores
-    );
+    connectSuggestions(sub_issue_stores);
     // After the views, so that the list behind the panel is up to date.
     sub_issue_stores.subscribe(() => dialog.refresh());
     const shortcuts_dialog = createShortcutsDialog(root_element);

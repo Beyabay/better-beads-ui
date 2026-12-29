@@ -24,7 +24,14 @@ import {
   storedStatuses
 } from '../utils/status.js';
 import { emptyState, missingList } from './empty-state.js';
-import { NO_FILTERS, filterBar, hasFilters } from './filters.js';
+import {
+  NO_FILTERS,
+  filterBar,
+  filterMenu,
+  hasFilters,
+  isWide,
+  onWideChange
+} from './filters.js';
 import { ROW_COLUMNS, createIssueRowRenderer } from './issue-row.js';
 
 const SORT_STORAGE_KEY = 'beads-ui.list-sort';
@@ -198,16 +205,12 @@ export function createListView(
       : status.length === 1
         ? statusLabel(status[0])
         : `${status.length} picked`;
-    return html`<details
-      class="filter-dropdown ${status.length > 0 ? 'is-active' : ''}"
-    >
-      <summary class="filter-dropdown__trigger filters__row">
-        <span class="filters__name">Status</span>
-        <span class="filters__value">${text}</span>
-        ${icon('chevron_down')}
-      </summary>
-      <div class="filter-dropdown__menu">
-        ${SCOPES.map(
+    return filterMenu({
+      id: 'issues-status',
+      name: 'Status',
+      any: SCOPES[0].label,
+      text: status.length > 0 ? text : '',
+      body: html`${SCOPES.map(
           (s) =>
             html`<label
               class="filters__option filter-dropdown__option filter-dropdown__option--scope"
@@ -234,41 +237,32 @@ export function createListView(
               />
               ${statusLabel(s)}
             </label>`
-        )}
-      </div>
-    </details>`;
+        )}`
+    });
   }
 
   function typeMenu() {
     const { type } = store.getState().filters;
-    const text =
-      type.length === 0
-        ? 'Any type'
-        : type.length === 1
-          ? typeLabel(type[0])
-          : `${type.length} picked`;
-    return html`<details
-      class="filter-dropdown ${type.length > 0 ? 'is-active' : ''}"
-    >
-      <summary class="filter-dropdown__trigger filters__row">
-        <span class="filters__name">Type</span>
-        <span class="filters__value">${text}</span>
-        ${icon('chevron_down')}
-      </summary>
-      <div class="filter-dropdown__menu">
-        ${ISSUE_TYPES.map(
-          (t) =>
-            html`<label class="filters__option filter-dropdown__option">
-              <input
-                type="checkbox"
-                .checked=${type.includes(t)}
-                @change=${() => setFilters({ type: toggled(type, t) })}
-              />
-              ${typeLabel(t)}
-            </label>`
-        )}
-      </div>
-    </details>`;
+    return filterMenu({
+      id: 'issues-type',
+      name: 'Type',
+      any: 'Any type',
+      text:
+        type.length > 1
+          ? `${type.length} picked`
+          : type.map((t) => typeLabel(t)).join(''),
+      body: html`${ISSUE_TYPES.map(
+        (t) =>
+          html`<label class="filters__option filter-dropdown__option">
+            <input
+              type="checkbox"
+              .checked=${type.includes(t)}
+              @change=${() => setFilters({ type: toggled(type, t) })}
+            />
+            ${typeLabel(t)}
+          </label>`
+      )}`
+    });
   }
 
   function sortControl() {
@@ -394,15 +388,15 @@ export function createListView(
   function template() {
     const rows = visibleIssues();
     const is_loading = isLoading(issue_stores, 'tab:issues');
+    const is_wide = isWide();
+    const bar = filterBar({
+      store,
+      issue_stores,
+      count: rows.length,
+      extra: html`${statusMenu()} ${typeMenu()}`
+    });
     return html`
-      <div class="panel__header">
-        ${filterBar({
-          store,
-          issue_stores,
-          count: rows.length,
-          extra: html`${statusMenu()} ${typeMenu()}`
-        })}
-      </div>
+      ${is_wide ? null : html`<div class="panel__header">${bar}</div>`}
       <div class="view-head">
         <h2 class="view-head__title">
           Issues
@@ -410,7 +404,7 @@ export function createListView(
             ? null
             : html`<span class="view-head__count">${rows.length}</span>`}
         </h2>
-        ${rows.length > 1 ? sortControl() : null}
+        ${is_wide ? bar : null} ${rows.length > 1 ? sortControl() : null}
       </div>
       <div
         class="panel__body ${is_loading || rows.length > 0 ? 'sheet' : ''}"
@@ -449,6 +443,7 @@ export function createListView(
   }
 
   doRender();
+  onWideChange(doRender);
 
   listenForRowKeys(mount_element, '#list-root tbody tr', (id) =>
     navigateFn(hrefFor(id))
