@@ -40,7 +40,9 @@ a generated `id`.
   `{ id: string, field: 'title'|'description'|'acceptance'|'notes'|'design', value: string }`
 - `update-priority` payload: `{ id: string, priority: 0|1|2|3|4 }`
 - `create-issue` payload:
-  `{ title: string, type?: 'bug'|'feature'|'task'|'epic'|'chore', priority?: 0|1|2|3|4, description?: string }`
+  `{ title: string, type?: 'bug'|'feature'|'task'|'epic'|'chore', priority?: 0|1|2|3|4, description?: string, labels?: string[], assignee?: string, parent?: string, due?: string }`,
+  where `parent` is the id of an epic and `due` a date (`YYYY-MM-DD`). Reply
+  payload: `{ created: true, id: string }`
 - `list-ready` payload: `{}`
 - Removed in v2: `subscribe-updates` and the `issues-changed` event. All list
   and detail updates flow via per-subscription push envelopes
@@ -65,7 +67,8 @@ a generated `id`.
 - `edit-text` → `bd update <id> --title <t>` or `--description <d>` or
   `--acceptance-criteria <a>` or `--notes <n>` or `--design <z>`
 - `update-priority` → `bd update <id> --priority <n>`
-- `create-issue` → `bd create "title" -t <type> -p <prio> -d "desc"`
+- `create-issue` →
+  `bd create --json --title=<t> --type=<type> --priority=<n> --description=<d> --labels=<csv> --assignee=<a> --parent=<id> --due=<date>`
 - `list-ready` → `bd ready --json`
 - `list-labels` → `bd label list-all --json`
 - `get-statuses` → `bd statuses --json`

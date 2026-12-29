@@ -730,6 +730,59 @@ export function attachWsServer(http_server, options = {}) {
 }
 
 /**
+ * Turn a `create-issue` payload into the arguments of one `bd create` call.
+ *
+ * @param {Record<string, unknown>} payload
+ * @returns {{ ok: true, args: string[] } | { ok: false, message: string }}
+ */
+function parseCreateIssue(payload) {
+  const { title, type, priority, labels = [] } = payload;
+  if (typeof title !== 'string' || title.length === 0) {
+    return { ok: false, message: 'payload requires { title: string, ... }' };
+  }
+  if (
+    type !== undefined &&
+    (typeof type !== 'string' || !ISSUE_TYPES.includes(type))
+  ) {
+    return {
+      ok: false,
+      message: `Unsupported issue type; expected ${ISSUE_TYPES.join('|')}`
+    };
+  }
+  if (
+    !Array.isArray(labels) ||
+    !labels.every((label) => typeof label === 'string' && label.trim())
+  ) {
+    return { ok: false, message: 'labels must be a list of non-empty strings' };
+  }
+  const args = ['create', '--json', `--title=${title}`];
+  if (type) {
+    args.push(`--type=${type}`);
+  }
+  if (typeof priority === 'number' && priority >= 0 && priority <= 4) {
+    args.push(`--priority=${priority}`);
+  }
+  if (labels.length > 0) {
+    // bd reads the list as a line of CSV.
+    const fields = labels.map((l) => `"${l.trim().replaceAll('"', '""')}"`);
+    args.push(`--labels=${fields.join(',')}`);
+  }
+  for (const name of ['description', 'assignee', 'parent', 'due']) {
+    const value = payload[name] ?? '';
+    if (typeof value !== 'string') {
+      return { ok: false, message: `${name} must be a string` };
+    }
+    if (name === 'due' && value && !/^\d{4}-\d{2}-\d{2}$/.test(value)) {
+      return { ok: false, message: 'due must be a date like 2027-01-31' };
+    }
+    if (value) {
+      args.push(`--${name}=${value}`);
+    }
+  }
+  return { ok: true, args };
+}
+
+/**
  * Whether a request names an issue by an id that `bd` would read as a flag,
  * for example `--db=/another/database`.
  *
@@ -1201,56 +1254,21 @@ export async function handleMessage(ws, data) {
   // create-issue
   if (req.type === 'create-issue') {
     log('create-issue');
-    const { title, type, priority, description } = /** @type {any} */ (
-      req.payload || {}
-    );
-    if (typeof title !== 'string' || title.length === 0) {
-      ws.send(
-        JSON.stringify(
-          makeError(
-            req,
-            'bad_request',
-            'payload requires { title: string, ... }'
-          )
-        )
-      );
+    const parsed = parseCreateIssue(/** @type {any} */ (req.payload || {}));
+    if (!parsed.ok) {
+      ws.send(JSON.stringify(makeError(req, 'bad_request', parsed.message)));
       return;
-    }
-    const args = ['create', `--title=${title}`];
-    if (
-      type !== undefined &&
-      (typeof type !== 'string' || !ISSUE_TYPES.includes(type))
-    ) {
-      ws.send(
-        JSON.stringify(
-          makeError(
-            req,
-            'bad_request',
-            `Unsupported issue type; expected ${ISSUE_TYPES.join('|')}`
-          )
-        )
-      );
-      return;
-    }
-    if (typeof type === 'string') {
-      args.push('-t', type);
-    }
-    if (typeof priority === 'number' && priority >= 0 && priority <= 4) {
-      args.push('-p', String(priority));
-    }
-    if (typeof description === 'string' && description.length > 0) {
-      args.push('-d', description);
     }
     clearDetailCaches();
-    const res = await runBd(args, bd_options);
+    const res = await runBdJson(parsed.args, bd_options);
     if (res.code !== 0) {
       ws.send(
         JSON.stringify(makeError(req, 'bd_error', res.stderr || 'bd failed'))
       );
       return;
     }
-    // Reply with a minimal ack
-    ws.send(JSON.stringify(makeOk(req, { created: true })));
+    const { id = '' } = /** @type {any} */ (res.stdoutJson) || {};
+    ws.send(JSON.stringify(makeOk(req, { created: true, id })));
     // Refresh active subscriptions once (watcher or timeout)
     try {
       triggerMutationRefreshOnce();

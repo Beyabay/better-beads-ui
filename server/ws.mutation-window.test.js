@@ -1,6 +1,6 @@
 import { createServer } from 'node:http';
 import { beforeEach, describe, expect, test, vi } from 'vitest';
-import { runBd } from './bd.js';
+import { runBdJson } from './bd.js';
 import { fetchListForSubscription } from './list-adapters.js';
 import { attachWsServer, handleMessage, scheduleListRefresh } from './ws.js';
 
@@ -80,8 +80,8 @@ describe('mutation window gating', () => {
     mFetch.mockClear();
 
     // Prepare mutation stubs
-    const mRun = /** @type {import('vitest').Mock} */ (runBd);
-    mRun.mockResolvedValueOnce({ code: 0, stdout: 'UI-99', stderr: '' });
+    const mJson = /** @type {import('vitest').Mock} */ (runBdJson);
+    mJson.mockResolvedValueOnce({ code: 0, stdoutJson: { id: 'UI-99' } });
 
     // Fire a mutation
     const ws = makeSocket();
@@ -121,8 +121,8 @@ describe('mutation window gating', () => {
     );
     mFetch.mockClear();
 
-    const mRun = /** @type {import('vitest').Mock} */ (runBd);
-    mRun.mockResolvedValueOnce({ code: 0, stdout: 'UI-100', stderr: '' });
+    const mJson = /** @type {import('vitest').Mock} */ (runBdJson);
+    mJson.mockResolvedValueOnce({ code: 0, stdoutJson: { id: 'UI-100' } });
 
     const ws = makeSocket();
     await handleMessage(

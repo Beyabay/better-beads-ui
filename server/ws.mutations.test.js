@@ -23,6 +23,19 @@ function makeStubSocket() {
   };
 }
 
+/**
+ * @param {Record<string, unknown>} payload
+ * @returns {Promise<any>} The reply.
+ */
+async function createIssue(payload) {
+  const ws = makeStubSocket();
+  await handleMessage(
+    /** @type {any} */ (ws),
+    Buffer.from(JSON.stringify({ id: 'c', type: 'create-issue', payload }))
+  );
+  return JSON.parse(ws.sent[0]);
+}
+
 describe('ws mutation handlers', () => {
   test('update-status validates and returns updated issue', async () => {
     const mRun = /** @type {import('vitest').Mock} */ (runBd);
@@ -240,8 +253,8 @@ describe('ws mutation handlers', () => {
   ])(
     'creates the requested %s type without silently defaulting',
     async (type) => {
-      const mRun = /** @type {import('vitest').Mock} */ (runBd);
-      mRun.mockResolvedValueOnce({ code: 0, stdout: 'UI-99', stderr: '' });
+      const mJson = /** @type {import('vitest').Mock} */ (runBdJson);
+      mJson.mockResolvedValueOnce({ code: 0, stdoutJson: { id: 'UI-99' } });
       const ws = makeStubSocket();
 
       await handleMessage(
@@ -255,19 +268,18 @@ describe('ws mutation handlers', () => {
         )
       );
 
-      expect(mRun.mock.calls[0][0]).toEqual([
+      expect(mJson.mock.calls[0][0]).toEqual([
         'create',
+        '--json',
         '--title=Typed issue',
-        '-t',
-        type
+        `--type=${type}`
       ]);
       expect(JSON.parse(ws.sent[ws.sent.length - 1]).ok).toBe(true);
     }
   );
 
   test('rejects an explicit unsupported create type instead of creating a task', async () => {
-    const mRun = /** @type {import('vitest').Mock} */ (runBd);
-    mRun.mockResolvedValueOnce({ code: 0, stdout: 'UI-99', stderr: '' });
+    const mJson = /** @type {import('vitest').Mock} */ (runBdJson);
     const ws = makeStubSocket();
 
     await handleMessage(
@@ -284,7 +296,7 @@ describe('ws mutation handlers', () => {
     expect(JSON.parse(ws.sent[ws.sent.length - 1]).error?.code).toBe(
       'bad_request'
     );
-    expect(mRun).not.toHaveBeenCalled();
+    expect(mJson).not.toHaveBeenCalled();
   });
 
   test('update-type invalid payload yields bad_request', async () => {
@@ -494,27 +506,89 @@ describe('ws mutation handlers', () => {
     expect(obj.error.code).toBe('bad_request');
   });
 
-  test('create-issue acks on success', async () => {
-    const mRun = /** @type {import('vitest').Mock} */ (runBd);
-    mRun.mockResolvedValueOnce({ code: 0, stdout: 'UI-99', stderr: '' });
-    const ws = makeStubSocket();
-    const req = {
-      id: 'r7',
-      type: 'create-issue',
-      payload: {
-        title: 'New item',
-        type: 'task',
-        priority: 2,
-        description: 'x'
-      }
-    };
-    await handleMessage(
-      /** @type {any} */ (ws),
-      Buffer.from(JSON.stringify(req))
-    );
-    const obj = JSON.parse(ws.sent[ws.sent.length - 1]);
-    expect(obj.ok).toBe(true);
-    expect(obj.payload && obj.payload.created).toBe(true);
+  test('create-issue passes every field to one bd call', async () => {
+    const mJson = /** @type {import('vitest').Mock} */ (runBdJson);
+    mJson.mockResolvedValueOnce({ code: 0, stdoutJson: { id: 'UI-1.2' } });
+
+    await createIssue({
+      title: '-New',
+      type: 'task',
+      priority: 0,
+      description: '- first',
+      labels: ['ui', 'a,b', 'say "hi"', '-x'],
+      assignee: 'mira',
+      parent: 'UI-1',
+      due: '2027-02-03'
+    });
+
+    expect(mJson).toHaveBeenCalledTimes(1);
+    expect(mJson.mock.calls[0][0]).toEqual([
+      'create',
+      '--json',
+      '--title=-New',
+      '--type=task',
+      '--priority=0',
+      '--labels="ui","a,b","say ""hi""","-x"',
+      '--description=- first',
+      '--assignee=mira',
+      '--parent=UI-1',
+      '--due=2027-02-03'
+    ]);
+  });
+
+  test('create-issue replies with the id bd gave the issue', async () => {
+    const mJson = /** @type {import('vitest').Mock} */ (runBdJson);
+    mJson.mockResolvedValueOnce({ code: 0, stdoutJson: { id: 'UI-99' } });
+
+    const reply = await createIssue({ title: 'New item' });
+
+    expect(reply.payload).toEqual({ created: true, id: 'UI-99' });
+  });
+
+  test('create-issue leaves out empty fields', async () => {
+    const mJson = /** @type {import('vitest').Mock} */ (runBdJson);
+    mJson.mockResolvedValueOnce({ code: 0, stdoutJson: { id: 'UI-99' } });
+
+    await createIssue({
+      title: 'New item',
+      description: '',
+      labels: [],
+      assignee: '',
+      parent: '',
+      due: ''
+    });
+
+    expect(mJson.mock.calls[0][0]).toEqual([
+      'create',
+      '--json',
+      '--title=New item'
+    ]);
+  });
+
+  test.each([
+    { labels: 'ui' },
+    { labels: ['ui', 3] },
+    { labels: [' '] },
+    { assignee: 7 },
+    { parent: {} },
+    { due: 'tomorrow' }
+  ])('create-issue rejects %o', async (fields) => {
+    const reply = await createIssue({ title: 'New item', ...fields });
+
+    expect(reply.error.code).toBe('bad_request');
+    expect(runBdJson).not.toHaveBeenCalled();
+  });
+
+  test('create-issue passes the error of bd on', async () => {
+    const mJson = /** @type {import('vitest').Mock} */ (runBdJson);
+    mJson.mockResolvedValueOnce({ code: 1, stderr: 'parent not found' });
+
+    const reply = await createIssue({ title: 'New item', parent: 'UI-0' });
+
+    expect(reply.error).toMatchObject({
+      code: 'bd_error',
+      message: 'parent not found'
+    });
   });
 
   test.each([
