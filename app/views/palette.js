@@ -224,7 +224,7 @@ export function createPalette(
       </ul>
       ${count === 0
         ? html`<div class="palette__empty" role="status">
-            <img src="./froggor-asleep.svg" width="114" height="84" alt="" />
+            <img src="./froggor/asleep.svg" width="114" height="84" alt="" />
             <p>
               No issue has these words. The search looks at ids, titles, labels,
               assignees and descriptions.
