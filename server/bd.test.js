@@ -4,7 +4,15 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { PassThrough } from 'node:stream';
-import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
+import {
+  afterEach,
+  beforeEach,
+  describe,
+  expect,
+  onTestFinished,
+  test,
+  vi
+} from 'vitest';
 import { getBdCapabilities, getGitUserName, runBd, runBdJson } from './bd.js';
 
 // Mock child_process.spawn before importing the module under test
@@ -544,6 +552,20 @@ describe('a bd that does not finish', () => {
     expect(res.stderr).toBe(
       'bd took longer than 0.01 seconds and was stopped.'
     );
+  });
+
+  test('has a time limit nobody has to ask for', async () => {
+    vi.useFakeTimers();
+    onTestFinished(() => void vi.useRealTimers());
+    const cp = makeControlledProc().cp;
+    cp.kill = (/** @type {string} */ signal) => cp.emit('close', null, signal);
+    mockedSpawn.mockReturnValueOnce(cp);
+
+    const result = runBd(['update', 'UI-1', '--status', 'closed']);
+    await vi.advanceTimersByTimeAsync(10 * 60_000);
+
+    const res = await result;
+    expect(res.stderr).toMatch(/took longer than \d+ seconds/);
   });
 
   test('fails when something else stops bd', async () => {
