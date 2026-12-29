@@ -1,17 +1,16 @@
-# ADR 002 — Per‑Subscription Stores and Full‑Issue Push (Breaking)
+# ADR 002: Per-subscription stores and full-issue push
 
 ```
 Date: 2025-10-26
-Status: Proposed (ready for owner approval)
-Owner: agent
+Status: Accepted
 ```
 
 ## Context
 
-The UI currently maintains a central `issues` cache and a separate list
-membership model. Push events update the central cache and lists fan out from
-it. This split increases cognitive load (two caches, two sets of selectors),
-creates subtle ordering/dedup bugs, and complicates tests and routing.
+The UI maintained a central `issues` cache and a separate list membership model.
+Push events updated the central cache and lists fanned out from it. This split
+increased cognitive load (two caches, two sets of selectors), created subtle
+ordering and dedup bugs, and complicated tests and routing.
 
 We want a simpler, local model per visible list: one subscription → one store →
 one push update stream → one rendered list. Push events must contain complete
@@ -34,7 +33,7 @@ Message shapes are defined in `types/subscriptions.ts` and documented in
 `docs/data-exchange-subscription-plan.md`.
 
 All envelopes include a version tag and a per‑subscription, strictly monotonic
-`revision` used for ordering and replay protection (see UI‑144).
+`revision` used for ordering and replay protection.
 
 - `subscribed` `{ id: string }`
 - `snapshot` `{ id: string, revision: number, issues: Issue[] }`
@@ -191,10 +190,3 @@ Cons / Risks
 - `docs/protocol/issues-push-v2.md` and
   `docs/data-exchange-subscription-plan.md` for normative protocol and server
   behavior.
-
-## Status & Follow‑ups
-
-- This ADR is a breaking change with no flags/compat/telemetry. It becomes
-  Accepted once UI‑166 is approved by frontend and backend owners and the
-  server/client work (UI‑167, UI‑168, UI‑169) lands.
-- Cleanup (UI-174) removes the central store and delta fan‑out code.
