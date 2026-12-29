@@ -45,7 +45,10 @@ export function findCommand(
       : [''];
   for (const folder of folders) {
     for (const extension of extensions) {
-      const command = toCommand(path.resolve(folder, name + extension));
+      const command = toCommand(
+        path.resolve(folder, name + extension),
+        platform
+      );
       if (command) {
         return command;
       }
@@ -56,9 +59,10 @@ export function findCommand(
 
 /**
  * @param {string} file
+ * @param {string} platform
  * @returns {BdCommand | null}
  */
-function toCommand(file) {
+function toCommand(file, platform) {
   if (!isExecutable(file)) {
     return null;
   }
@@ -68,15 +72,20 @@ function toCommand(file) {
       .readFileSync(file, 'utf8')
       .match(/"%(?:~dp0|dp0%)\\([^"]+)"\s+%\*/i)?.[1];
     return target
-      ? toCommand(path.join(path.dirname(file), ...target.split('\\')))
+      ? toCommand(
+          path.join(path.dirname(file), ...target.split('\\')),
+          platform
+        )
       : null;
   }
-  if (/\.js$/i.test(file)) {
-    // The script of @beads/bd only starts the bd.exe next to it.
-    const exe = file.replace(/\.js$/i, '.exe');
-    return isExecutable(exe)
-      ? { command: exe, args: [] }
-      : { command: process.execPath, args: [file] };
+  const script = fs.realpathSync(file);
+  if (/\.js$/i.test(script)) {
+    // The script of @beads/bd only starts the bd or bd.exe next to it.
+    const extension = platform === 'win32' ? '.exe' : '';
+    const binary = script.replace(/\.js$/i, extension);
+    return isExecutable(binary)
+      ? { command: binary, args: [] }
+      : { command: process.execPath, args: [script] };
   }
   return { command: file, args: [] };
 }
