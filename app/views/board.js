@@ -13,30 +13,18 @@ import {
 } from '../data/sort.js';
 import { isLoading } from '../data/subscription-issue-stores.js';
 import { createStore, normalizeClosedFilter } from '../state.js';
-import {
-  avatar,
-  dueChip,
-  labelChip,
-  priorityBadge,
-  statusBead,
-  typeBadge
-} from '../utils/badges.js';
+import { statusBead } from '../utils/badges.js';
 import { daysAgo } from '../utils/dates.js';
 import { errorText } from '../utils/errors.js';
-import { icon } from '../utils/icons.js';
+import { bead, icon } from '../utils/icons.js';
+import { isUrgent, issueDetails, issueFacts } from '../utils/issue-facts.js';
 import { applyFilters } from '../utils/issue-filters.js';
-import { issueId } from '../utils/issue-id.js';
 import { debug } from '../utils/logging.js';
 import { openCustomStatuses, statusLabel } from '../utils/status.js';
 import { showToast } from '../utils/toast.js';
-import {
-  hasLiveLease,
-  leaseBadge,
-  phaseBadge,
-  workgraphMeta
-} from '../utils/workgraph-badge.js';
-import { skeletonRows } from './empty-state.js';
-import { filterBar } from './filters.js';
+import { hasLiveLease, workgraphMeta } from '../utils/workgraph-badge.js';
+import { emptyState, froggor, skeletonRows } from './empty-state.js';
+import { NO_FILTERS, activeFilters, filterBar } from './filters.js';
 
 /**
  * @typedef {{
@@ -68,6 +56,9 @@ import { filterBar } from './filters.js';
 
 const CARD_PAGE_SIZE = 60;
 
+/** How long a moved card waits in its new lane for the server to agree. */
+const MOVE_TIMEOUT_MS = 5000;
+
 /** @type {Lane} */
 const BLOCKED_LANE = {
   id: 'blocked-col',
@@ -93,7 +84,7 @@ const PROGRESS_LANE = {
   title: 'In progress',
   status: 'in_progress',
   is_by_status: true,
-  empty: 'Nobody is working on anything'
+  empty: 'Nothing in progress'
 };
 
 /** @type {Lane} */
@@ -102,15 +93,15 @@ const CLOSED_LANE = {
   title: 'Closed',
   status: 'closed',
   list: 'tab:board:closed',
-  empty: 'Nothing was closed in this time'
+  empty: 'Nothing closed in this time'
 };
 
 /** @type {readonly { value: string, label: string }[]} */
 const CLOSED_OPTIONS = [
   { value: 'today', label: 'Today' },
-  { value: '3', label: 'Last 3 days' },
-  { value: '7', label: 'Last 7 days' },
-  { value: '30', label: 'Last 30 days' }
+  { value: '3', label: '3 days' },
+  { value: '7', label: '7 days' },
+  { value: '30', label: '30 days' }
 ];
 
 const BOARD_CLIENT_IDS = [
@@ -143,6 +134,16 @@ function boardLanes() {
 }
 
 /**
+ * A lane name that fits under a thumb: "In progress" becomes "Progress".
+ *
+ * @param {string} title
+ */
+function shortTitle(title) {
+  const name = title.replace(/^In /, '');
+  return name.charAt(0).toUpperCase() + name.slice(1);
+}
+
+/**
  * Create the Board view. Every lane is computed from the issue stores, so the
  * board follows each push from the server.
  *
@@ -168,6 +169,13 @@ export function createBoardView(
   const card_limits = new Map();
   /** @type {Map<string, IssueLite>} */
   let shown_by_id = new Map();
+  /**
+   * A card that was just moved. It is drawn in its new lane until the lists of
+   * the server say the same.
+   *
+   * @type {{ issue: IssueLite, lane_id: string } | null}
+   */
+  let move = null;
 
   /**
    * @param {Lane} lane
@@ -210,53 +218,106 @@ export function createBoardView(
     );
   }
 
+  /**
+   * Draw a moved card where it goes. A card that waits for another issue also
+   * stays in Blocked.
+   *
+   * @param {Map<string, IssueLite[]>} by_lane
+   */
+  function applyMove(by_lane) {
+    if (!move) {
+      return;
+    }
+    const { issue, lane_id } = move;
+    const holds = (/** @type {IssueLite[]} */ items) =>
+      items.some((it) => it.id === issue.id);
+    const old_lanes = [...by_lane].filter(
+      ([id, items]) =>
+        id !== lane_id &&
+        !(id === BLOCKED_LANE.id && issue.blocked_by?.length) &&
+        holds(items)
+    );
+    const target = by_lane.get(lane_id) || [];
+    if (holds(target) && old_lanes.length === 0) {
+      move = null;
+      return;
+    }
+    for (const [id, items] of old_lanes) {
+      by_lane.set(
+        id,
+        items.filter((it) => it.id !== issue.id)
+      );
+    }
+    if (!holds(target)) {
+      by_lane.set(lane_id, [issue, ...target]);
+    }
+  }
+
   function template() {
     const lanes = boardLanes();
     const catalog = readCatalog(issue_stores);
-    const { filters } = store.getState();
+    const state = store.getState();
     /** @type {Map<string, IssueLite[]>} */
-    const by_lane = new Map();
-    shown_by_id = new Map();
-    let count = 0;
-    for (const lane of lanes) {
-      const shown = applyFilters(
-        issuesOf(lane, lanes),
-        filters,
-        (id) => catalog.get(id)?.parent
-      );
-      by_lane.set(lane.id, shown);
-      count += shown.length;
-      for (const it of shown) {
-        shown_by_id.set(it.id, it);
-      }
-    }
+    const by_lane = new Map(
+      lanes.map((lane) => [
+        lane.id,
+        applyFilters(
+          issuesOf(lane, lanes),
+          state.filters,
+          (id) => catalog.get(id)?.parent
+        )
+      ])
+    );
+    applyMove(by_lane);
+    const shown = [...by_lane.values()].flat();
+    shown_by_id = new Map(shown.map((it) => [it.id, it]));
+    const count = shown.length;
+    const is_loaded = !lanes.some(isLaneLoading);
+    const is_filtered = activeFilters({ ...state, view: 'board' }).length > 0;
+    // He sleeps in one lane only, and does not hop while the lists arrive.
+    const froggor_lane = is_loaded
+      ? lanes.find((lane) => by_lane.get(lane.id)?.length === 0)
+      : undefined;
     return html`
       <div class="panel__header">
         ${filterBar({ store, issue_stores, count })}
       </div>
-      <div class="lane-tabs" role="group" aria-label="Go to a column">
-        ${lanes.map(
-          (lane) =>
-            html`<button
-              type="button"
-              class="lane-tab"
-              data-lane=${lane.id}
-              @click=${() => scrollToLane(lane.id)}
-            >
-              ${lane.title}
-              <span class="lane-tab__count"
-                >${by_lane.get(lane.id)?.length ?? 0}</span
-              >
-            </button>`
-        )}
-      </div>
-      <div class="panel__body board-root" @scroll=${markCurrentLane}>
-        ${repeat(
-          lanes,
-          (lane) => lane.id,
-          (lane) => laneTemplate(lane, by_lane.get(lane.id) || [], lanes)
-        )}
-      </div>
+      ${is_loaded && is_filtered && count === 0
+        ? emptyState({
+            title: 'Nothing matches',
+            text: 'No issue on the board fits these filters.',
+            action: 'Clear the filters',
+            onAction: () => store.setState({ filters: NO_FILTERS })
+          })
+        : html`<div class="panel__body board-root" @scroll=${markCurrentLane}>
+              ${repeat(
+                lanes,
+                (lane) => lane.id,
+                (lane) =>
+                  laneTemplate(lane, by_lane.get(lane.id) || [], lanes, {
+                    has_froggor: lane === froggor_lane,
+                    is_filtered
+                  })
+              )}
+            </div>
+            <div class="lane-tabs" role="group" aria-label="Go to a column">
+              ${lanes.map(
+                (lane) =>
+                  html`<button
+                    type="button"
+                    class="lane-tab"
+                    data-lane=${lane.id}
+                    aria-label="${lane.title}, ${by_lane.get(lane.id)?.length ??
+                    0}"
+                    @click=${() => scrollToLane(lane.id)}
+                  >
+                    ${statusBead(lane.status)}
+                    <span class="lane-tab__name"
+                      >${shortTitle(lane.title)}</span
+                    >
+                  </button>`
+              )}
+            </div>`}
     `;
   }
 
@@ -264,21 +325,32 @@ export function createBoardView(
    * @param {Lane} lane
    * @param {IssueLite[]} items
    * @param {Lane[]} lanes
+   * @param {{ has_froggor: boolean, is_filtered: boolean }} options
    */
-  function laneTemplate(lane, items, lanes) {
+  function laneTemplate(lane, items, lanes, { has_froggor, is_filtered }) {
     const limit = card_limits.get(lane.id) || CARD_PAGE_SIZE;
     const count_label =
       items.length === 1 ? '1 issue' : `${items.length} issues`;
     const is_loading = isLaneLoading(lane);
+    const is_empty = items.length === 0 && !is_loading;
     return html`
-      <section class="board-column" id=${lane.id} data-status=${lane.status}>
+      <section
+        class="board-column ${is_empty ? 'board-column--empty' : ''}"
+        id=${lane.id}
+        data-status=${lane.status}
+      >
         <header class="board-column__header">
           <h2 class="board-column__title" id="${lane.id}-header">
             ${statusBead(lane.status)}
             <span class="board-column__title-text">${lane.title}</span>
-            <span class="board-column__count" aria-label=${count_label}
-              >${is_loading ? '' : items.length}</span
-            >
+            ${is_loading
+              ? null
+              : html`<span
+                  class="board-column__count"
+                  role="img"
+                  aria-label=${count_label}
+                  >${items.length}</span
+                >`}
           </h2>
           ${lane === CLOSED_LANE ? closedFilterTemplate() : null}
         </header>
@@ -306,11 +378,13 @@ export function createBoardView(
                 Show ${Math.min(CARD_PAGE_SIZE, items.length - limit)} more
               </button>`
             : null}
-          ${items.length > 0
-            ? null
-            : is_loading
-              ? skeletonRows(3)
-              : html`<p class="board-column__empty">${lane.empty}</p>`}
+          ${is_loading ? skeletonRows(3) : null}
+          ${is_empty
+            ? html`<div class="board-column__empty">
+                ${has_froggor ? froggor(3) : null}
+                <p>${is_filtered ? 'Nothing matches here' : lane.empty}</p>
+              </div>`
+            : null}
         </div>
       </section>
     `;
@@ -346,55 +420,61 @@ export function createBoardView(
    */
   function cardTemplate(it, lane, is_first, lanes) {
     const title = it.title || '(no title)';
-    const { display } = store.getState();
-    const waits_for = lane === BLOCKED_LANE ? it.blocked_by || [] : [];
+    const facts = issueFacts(
+      it,
+      lane === BLOCKED_LANE ? it.blocked_by || [] : []
+    );
+    const details = issueDetails(it);
     return html`
       <div
         class="board-card"
         data-issue-id=${it.id}
         role="listitem"
         tabindex=${is_first ? '0' : '-1'}
-        aria-label="Issue ${title} - Column ${lane.title}"
+        aria-label=${[title, it.id, ...facts, lane.title].join(', ')}
         draggable="true"
         @click=${() => onCardClick(it.id)}
         @dragstart=${(/** @type {DragEvent} */ ev) => onDragStart(ev, it.id)}
         @dragend=${onDragEnd}
       >
-        <div class="board-card__top">
-          ${typeBadge(it.issue_type)} ${issueId(it.id)}
-          <span
-            class="board-card__move"
-            title="Move to another column"
-            @click=${(/** @type {Event} */ ev) => ev.stopPropagation()}
-          >
-            ${icon('move')}
-            <select
-              aria-label="Move ${it.id} to another column"
-              @change=${(/** @type {Event} */ ev) => onMoveSelect(ev, it.id)}
-            >
-              ${lanes.map(
-                (o) =>
-                  html`<option value=${o.status} .selected=${live(o === lane)}>
-                    ${o.title}
-                  </option>`
-              )}
-            </select>
-          </span>
-        </div>
         <div class="board-card__title">${title}</div>
-        ${waits_for.length > 0
-          ? html`<div class="board-card__blocked">
-              Waits for ${waits_for.join(', ')}
-            </div>`
-          : null}
-        <div class="board-card__meta">
-          ${priorityBadge(it.priority)} ${phaseBadge(it)} ${leaseBadge(it)}
-          ${display.due ? dueChip(it) : null}
-          ${display.labels
-            ? (it.labels || []).map((label) => labelChip(label))
+        <div class="board-card__line ${details ? 'has-details' : ''}">
+          <span class="board-card__facts"
+            ><span class="mono">${it.id}</span>${facts.map(
+              (fact) => `, ${fact}`
+            )}</span
+          >
+          ${details
+            ? html`<span class="board-card__details">${details}</span>`
             : null}
-          ${avatar(it.assignee)}
         </div>
+        ${isUrgent(it)
+          ? html`<span class="board-card__mark" title="Late or critical"
+              >${bead('open')}</span
+            >`
+          : null}
+        <span
+          class="board-card__move"
+          title="Move to another column"
+          @click=${(/** @type {Event} */ ev) => ev.stopPropagation()}
+        >
+          ${icon('more')}
+          <select
+            aria-label="Move ${it.id} to another column"
+            @change=${(/** @type {Event} */ ev) =>
+              moveIssue(
+                it.id,
+                /** @type {HTMLSelectElement} */ (ev.currentTarget).value
+              )}
+          >
+            ${lanes.map(
+              (o) =>
+                html`<option value=${o.status} .selected=${live(o === lane)}>
+                  ${o.title}
+                </option>`
+            )}
+          </select>
+        </span>
       </div>
     `;
   }
@@ -422,7 +502,8 @@ export function createBoardView(
       ev.dataTransfer.effectAllowed = 'move';
     }
     const target = /** @type {HTMLElement} */ (ev.target);
-    target.classList.add('board-card--dragging');
+    // The browser takes the picture that follows the pointer after this event.
+    setTimeout(() => target.classList.add('board-card--dragging'), 0);
     mount_element.classList.add('is-dragging');
     log('dragstart %s', id);
   }
@@ -440,15 +521,6 @@ export function createBoardView(
       dragging_id = null;
     }, 0);
     log('dragend');
-  }
-
-  /**
-   * @param {Event} ev
-   * @param {string} id
-   */
-  function onMoveSelect(ev, id) {
-    const select = /** @type {HTMLSelectElement} */ (ev.currentTarget);
-    void moveIssue(id, select.value);
   }
 
   /**
@@ -476,14 +548,26 @@ export function createBoardView(
       doRender();
       return;
     }
+    const lane = boardLanes().find((it) => it.status === new_status);
+    if (issue && lane) {
+      move = { issue, lane_id: lane.id };
+      doRender();
+    }
+    const this_move = move;
+    const forgetMove = () => {
+      if (move === this_move) {
+        move = null;
+        doRender();
+      }
+    };
     try {
       log('update-status %s → %s', id, new_status);
       await send('update-status', { id, status: new_status });
-      showToast('Status updated', 'success', 1500);
+      setTimeout(forgetMove, MOVE_TIMEOUT_MS);
     } catch (err) {
       log('update-status failed: %o', err);
       showToast(errorText(err, 'The issue was not moved'), 'error');
-      doRender();
+      forgetMove();
     }
   }
 
@@ -497,13 +581,16 @@ export function createBoardView(
   }
 
   /**
-   * On a phone one lane fills the screen: mark the tab of the one in view.
+   * On a phone one lane fills the screen: mark the tab of the one in view, and
+   * keep that tab in view when there are more than fit.
    */
   function markCurrentLane() {
     const root = mount_element.querySelector('.board-root');
     if (!root) {
       return;
     }
+    /** @type {HTMLElement | null} */
+    const bar = mount_element.querySelector('.lane-tabs');
     const middle = root.scrollLeft + root.clientWidth / 2;
     for (const tab of Array.from(mount_element.querySelectorAll('.lane-tab'))) {
       const lane = document.getElementById(
@@ -514,12 +601,68 @@ export function createBoardView(
         Boolean(lane) &&
         left <= middle &&
         middle < left + /** @type {HTMLElement} */ (lane).offsetWidth;
-      tab.toggleAttribute('data-current', is_current);
+      if (is_current && tab.getAttribute('aria-current') !== 'true' && bar) {
+        const { offsetLeft, offsetWidth } = /** @type {HTMLElement} */ (tab);
+        bar.scrollLeft = offsetLeft - (bar.clientWidth - offsetWidth) / 2;
+      }
+      tab.setAttribute('aria-current', String(is_current));
+      lane?.toggleAttribute('data-current', is_current);
     }
   }
 
+  let has_started = false;
+
+  /**
+   * On a phone the board opens on the work that is ready, not on what is stuck.
+   */
+  function startAtReady() {
+    const root = mount_element.querySelector('.board-root');
+    const lane = document.getElementById(READY_LANE.id);
+    if (has_started || !root || !lane || root.clientWidth === 0) {
+      return;
+    }
+    has_started = true;
+    if (lane.offsetWidth * 2 > root.clientWidth) {
+      root.scrollTo({ left: lane.offsetLeft, behavior: 'instant' });
+    }
+  }
+
+  function markOpenIssue() {
+    const { selected_id } = store.getState();
+    for (const card of Array.from(
+      mount_element.querySelectorAll('.board-card')
+    )) {
+      card.classList.toggle(
+        'board-card--open',
+        card.getAttribute('data-issue-id') === selected_id
+      );
+    }
+  }
+
+  /**
+   * A card loses the focus when it goes to another place on the board.
+   *
+   * @param {Element | null} before - What had the focus before the render.
+   */
+  function keepFocus(before) {
+    const id = before?.closest('.board-card')?.getAttribute('data-issue-id');
+    if (!before || !id || document.activeElement === before) {
+      return;
+    }
+    const card = Array.from(mount_element.querySelectorAll('.board-card')).find(
+      (it) => it.getAttribute('data-issue-id') === id
+    );
+    const target =
+      before.tagName === 'SELECT' ? card?.querySelector('select') : card;
+    /** @type {HTMLElement | null | undefined} */ (target)?.focus();
+  }
+
   function doRender() {
+    const focused = document.activeElement;
     render(template(), mount_element);
+    keepFocus(focused);
+    markOpenIssue();
+    startAtReady();
     markCurrentLane();
   }
 
@@ -664,13 +807,15 @@ export function createBoardView(
   /** @type {AppState | null} */
   let rendered_state = null;
   store.subscribe((s) => {
-    // Opening an issue changes the state, and nothing on the board.
+    // Opening an issue changes the state, and only a highlight on the board.
     const is_same =
       rendered_state !== null &&
       JSON.stringify({ ...s, selected_id: null }) ===
         JSON.stringify({ ...rendered_state, selected_id: null });
     rendered_state = s;
-    if (!is_same) {
+    if (is_same) {
+      markOpenIssue();
+    } else {
       doRender();
     }
   });

@@ -120,9 +120,9 @@ its spinner adds another 32 px.
 | **One issue**      | Edit the title, texts, status, priority, type, assignee, due date, labels and links. Write comments in Markdown.                                                                     |
 | **New issue**      | Type a title and press Enter. The epic, assignee, labels and due date unfold below.                                                                                                  |
 | **Search**         | <kbd>Ctrl</kbd> <kbd>K</kbd> finds issues by id, title, label, person or description, and runs commands.                                                                             |
-| **Filters**        | Words, label, person and epic. They stay when you change the view or reload.                                                                                                         |
-| **Columns**        | Show or hide labels, due dates, the last change and the creation date.                                                                                                               |
-| **Workspaces**     | Switch between projects. Each browser tab keeps its own. Two folders with the same name show their parent folder, and the git branch is next to the name.                            |
+| **Filters**        | One Filter button for words, label, person and epic. They stay when you change the view or reload.                                                                                   |
+| **Columns**        | Under Filter, show or hide labels, due dates, the last change and the creation date in the lists.                                                                                    |
+| **Workspaces**     | Switch between projects. Each browser tab keeps its own. Two folders with the same name show their parent folder, and pointing at the name shows the git branch.                     |
 | **Links**          | Copy a link that opens an issue in the right workspace.                                                                                                                              |
 | **Live**           | Changes from agents and the terminal appear without a reload.                                                                                                                        |
 | **Agents**         | See which agent holds an issue, if your tools write that into it. The board does not move an issue while an agent holds it.                                                          |
@@ -181,8 +181,8 @@ On a Mac, <kbd>Cmd</kbd> <kbd>K</kbd> works too.
 
 2. Open `http://<address of your computer>:3000` on the phone.
 
-The navigation is at the bottom of the screen, and you swipe between the columns
-of the board.
+The board shows one column at a time. Swipe to the next one, or pick it at the
+bottom of the screen. Press Froggor to change the workspace.
 
 ## Docker
 

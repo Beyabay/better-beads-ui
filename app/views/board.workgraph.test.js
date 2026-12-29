@@ -3,7 +3,7 @@ import { createTestIssueStores } from '../test-stores.js';
 import { createBoardView } from './board.js';
 
 describe('views/board workgraph metadata', () => {
-  test('renders phase and lease badges from issue metadata', async () => {
+  test('says the phase and who holds the issue', async () => {
     const { mount } = await setupBoard({
       workgraph_phase: 'implementing',
       workgraph_risk_tier: 'medium',
@@ -11,18 +11,13 @@ describe('views/board workgraph metadata', () => {
       lease_expires_at: futureIso()
     });
 
-    const phase = mount.querySelector('.wg-badge--phase');
-    const lease = mount.querySelector('.wg-badge--lease');
-
-    expect(phase?.textContent).toBe('implementing');
-    expect(phase?.classList.contains('is-implementing')).toBe(true);
-    expect(lease?.textContent).toContain('workgraph-run');
+    expect(quietLine(mount)).toBe('WG-1, implementing, held by workgraph-run');
   });
 
-  test('renders no workgraph badges without metadata', async () => {
+  test('says only the id without metadata', async () => {
     const { mount } = await setupBoard(undefined);
 
-    expect(mount.querySelector('.wg-badge')).toBe(null);
+    expect(quietLine(mount)).toBe('WG-1');
   });
 
   test('blocks a drop on an issue with a live lease', async () => {
@@ -49,6 +44,13 @@ describe('views/board workgraph metadata', () => {
     expect(calls).toEqual([['update-status', { id: 'WG-1', status: 'open' }]]);
   });
 });
+
+/**
+ * @param {HTMLElement} mount
+ */
+function quietLine(mount) {
+  return mount.querySelector('.board-card__facts')?.textContent?.trim();
+}
 
 /**
  * ISO timestamp comfortably in the future relative to test runtime.

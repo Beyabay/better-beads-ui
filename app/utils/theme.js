@@ -11,12 +11,6 @@ function applyTheme(theme) {
   document
     .querySelector('meta[name="theme-color"]')
     ?.setAttribute('content', BAR_COLORS[theme]);
-  const input = /** @type {HTMLInputElement | null} */ (
-    document.getElementById('theme-switch')
-  );
-  if (input) {
-    input.checked = theme === 'dark';
-  }
 }
 
 /**
@@ -31,22 +25,13 @@ export function initTheme() {
   };
   update();
   system?.addEventListener('change', update);
-  document.getElementById('theme-switch')?.addEventListener('change', (ev) => {
-    const { checked } = /** @type {HTMLInputElement} */ (ev.target);
-    pickTheme(checked ? 'dark' : 'light');
-  });
 }
 
-/**
- * @param {'light' | 'dark'} theme
- */
-export function pickTheme(theme) {
-  window.localStorage.setItem(KEY, theme);
-  applyTheme(theme);
-}
-
+/** Pick the other theme, and remember it. */
 export function toggleTheme() {
   const is_dark =
     document.documentElement.getAttribute('data-theme') === 'dark';
-  pickTheme(is_dark ? 'light' : 'dark');
+  const theme = is_dark ? 'light' : 'dark';
+  window.localStorage.setItem(KEY, theme);
+  applyTheme(theme);
 }

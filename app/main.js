@@ -36,6 +36,7 @@ import { createBoardView } from './views/board.js';
 import { createDetailView } from './views/detail.js';
 import { createEpicsView } from './views/epics.js';
 import { createFatalErrorDialog } from './views/fatal-error-dialog.js';
+import { connectFilterButton, openFilters } from './views/filters.js';
 import { createIssueDialog } from './views/issue-dialog.js';
 import { createListView } from './views/list.js';
 import { createTopNav } from './views/nav.js';
@@ -496,6 +497,11 @@ export function bootstrap(root_element) {
       createTopNav(nav_mount, store, router);
     }
 
+    const filter_button = document.getElementById('filter-btn');
+    if (filter_button) {
+      connectFilterButton(filter_button, store);
+    }
+
     // Workspace picker (mount now that store exists)
     const workspace_mount = document.getElementById('workspace-picker');
     if (workspace_mount) {
@@ -773,12 +779,7 @@ export function bootstrap(root_element) {
       1: { run: () => router.gotoView('issues') },
       2: { run: () => router.gotoView('board') },
       3: { run: () => router.gotoView('epics') },
-      f: {
-        run: () =>
-          /** @type {HTMLElement | null} */ (
-            document.querySelector('.route:not([hidden]) .filters input')
-          )?.focus()
-      },
+      f: { run: openFilters },
       j: { run: focusFirstIssue },
       t: { run: toggleTheme },
       '?': { run: () => shortcuts_dialog.open() }

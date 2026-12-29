@@ -197,19 +197,20 @@ export function createListView(
       ? scope.label
       : status.length === 1
         ? statusLabel(status[0])
-        : `Status (${status.length})`;
+        : `${status.length} picked`;
     return html`<details
-      class="menu filter-dropdown ${status.length > 0 ? 'is-active' : ''}"
+      class="filter-dropdown ${status.length > 0 ? 'is-active' : ''}"
     >
-      <summary class="filter-dropdown__trigger select-pill">
-        <span class="visually-hidden">Status: </span>${text}
+      <summary class="filter-dropdown__trigger filters__row">
+        <span class="filters__name">Status</span>
+        <span class="filters__value">${text}</span>
         ${icon('chevron_down')}
       </summary>
-      <div class="menu__panel filter-dropdown__menu">
+      <div class="filter-dropdown__menu">
         ${SCOPES.map(
           (s) =>
             html`<label
-              class="menu__option filter-dropdown__option filter-dropdown__option--scope"
+              class="filters__option filter-dropdown__option filter-dropdown__option--scope"
             >
               <input
                 type="radio"
@@ -220,11 +221,11 @@ export function createListView(
               <span>${s.label}<small>${s.hint}</small></span>
             </label>`
         )}
-        <div class="menu__title filter-dropdown__divider">Only these</div>
+        <div class="filters__name filter-dropdown__divider">Only these</div>
         ${filterableStatuses().map(
           (s) =>
             html`<label
-              class="menu__option filter-dropdown__option filter-dropdown__option--status"
+              class="filters__option filter-dropdown__option filter-dropdown__option--status"
             >
               <input
                 type="checkbox"
@@ -245,18 +246,19 @@ export function createListView(
         ? 'Any type'
         : type.length === 1
           ? typeLabel(type[0])
-          : `Types (${type.length})`;
+          : `${type.length} picked`;
     return html`<details
-      class="menu filter-dropdown ${type.length > 0 ? 'is-active' : ''}"
+      class="filter-dropdown ${type.length > 0 ? 'is-active' : ''}"
     >
-      <summary class="filter-dropdown__trigger select-pill">
-        <span class="visually-hidden">Type: </span>${text}
+      <summary class="filter-dropdown__trigger filters__row">
+        <span class="filters__name">Type</span>
+        <span class="filters__value">${text}</span>
         ${icon('chevron_down')}
       </summary>
-      <div class="menu__panel filter-dropdown__menu">
+      <div class="filter-dropdown__menu">
         ${ISSUE_TYPES.map(
           (t) =>
-            html`<label class="menu__option filter-dropdown__option">
+            html`<label class="filters__option filter-dropdown__option">
               <input
                 type="checkbox"
                 .checked=${type.includes(t)}
@@ -390,7 +392,6 @@ export function createListView(
   }
 
   function template() {
-    const { filters } = store.getState();
     const rows = visibleIssues();
     const is_loading = isLoading(issue_stores, 'tab:issues');
     return html`
@@ -399,9 +400,7 @@ export function createListView(
           store,
           issue_stores,
           count: rows.length,
-          extra: html`${statusMenu()} ${typeMenu()}`,
-          extra_active:
-            Number(filters.status.length > 0) + Number(filters.type.length > 0)
+          extra: html`${statusMenu()} ${typeMenu()}`
         })}
       </div>
       <div class="view-head">
