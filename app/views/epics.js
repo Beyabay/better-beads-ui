@@ -14,7 +14,7 @@ import { issueId } from '../utils/issue-id.js';
 import { issueHashFor } from '../utils/issue-url.js';
 import { listenForRowKeys } from '../utils/row-keys.js';
 import { isDoneStatus } from '../utils/status.js';
-import { emptyState, skeletonRows } from './empty-state.js';
+import { emptyState, missingList } from './empty-state.js';
 import { NO_FILTERS, filterBar } from './filters.js';
 import { ROW_COLUMNS, createIssueRowRenderer } from './issue-row.js';
 
@@ -171,7 +171,9 @@ export function createEpicsView(
    */
   function bodyTemplate(epics, has_epics) {
     if (isLoading(issue_stores, 'tab:epics')) {
-      return html`<div class="sheet">${skeletonRows(5)}</div>`;
+      return html`<div class="sheet">
+        ${missingList(issue_stores, ['tab:epics'], 5)}
+      </div>`;
     }
     if (epics.length > 0) {
       return repeat(epics, (epic) => epic.id, epicTemplate);
@@ -288,7 +290,7 @@ export function createEpicsView(
    */
   function childrenTemplate(epic_id) {
     if (isLoading(issue_stores, `epic:${epic_id}`)) {
-      return skeletonRows(3);
+      return missingList(issue_stores, [`epic:${epic_id}`], 3);
     }
     /** @type {CatalogIssue[]} */
     const children = issue_stores?.snapshotFor(`epic:${epic_id}`) || [];

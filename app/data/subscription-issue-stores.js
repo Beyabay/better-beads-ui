@@ -9,6 +9,13 @@ import { createSubscriptionIssueStore } from './subscription-issue-store.js';
  */
 
 /**
+ * @typedef {{
+ *   getStore?: (client_id: string) => { hasSnapshot?: () => boolean } | null,
+ *   hasFailed?: (client_id: string) => boolean
+ * }} ListSource
+ */
+
+/**
  * The name of a list, equal for equal specs. The server's `keyOf` makes the
  * same one.
  *
@@ -34,6 +41,8 @@ export function createSubscriptionIssueStores() {
   const stores_by_id = new Map();
   /** @type {Map<string, string>} */
   const key_by_id = new Map();
+  /** @type {Set<string>} */
+  const failed_ids = new Set();
   /** @type {Set<(client_id: string) => void>} */
   const listeners = new Set();
 
@@ -107,11 +116,27 @@ export function createSubscriptionIssueStores() {
     stores_by_id.get(client_id)?.dispose();
     stores_by_id.delete(client_id);
     key_by_id.delete(client_id);
+    failed_ids.delete(client_id);
   }
 
   return {
     register,
     unregister,
+    /**
+     * The server could not load a list. Its views say so until it comes.
+     *
+     * @param {string} client_id
+     */
+    markFailed(client_id) {
+      failed_ids.add(client_id);
+      emit(client_id);
+    },
+    /**
+     * @param {string} client_id
+     */
+    hasFailed(client_id) {
+      return failed_ids.has(client_id);
+    },
     /**
      * Forget the issues of a list, and tell the views.
      *
@@ -176,10 +201,23 @@ export function createSubscriptionIssueStores() {
  * Whether a list is still on its way. A change to one issue can arrive before
  * the list does, so a few issues do not mean the list is there.
  *
- * @param {{ getStore?: (client_id: string) => { hasSnapshot?: () => boolean } | null } | undefined} issue_stores
+ * @param {ListSource | undefined} issue_stores
  * @param {string} client_id
  * @returns {boolean}
  */
 export function isLoading(issue_stores, client_id) {
   return issue_stores?.getStore?.(client_id)?.hasSnapshot?.() === false;
+}
+
+/**
+ * Whether a list is not there because the server could not load it.
+ *
+ * @param {ListSource | undefined} issue_stores
+ * @param {string} client_id
+ */
+export function didFail(issue_stores, client_id) {
+  return (
+    isLoading(issue_stores, client_id) &&
+    issue_stores?.hasFailed?.(client_id) === true
+  );
 }

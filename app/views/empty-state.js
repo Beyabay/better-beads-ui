@@ -1,35 +1,24 @@
-import { html } from 'lit-html';
-
 /**
- * Froggor, asleep where there is nothing. He wakes up when a style around him
- * says so. His pixels stay sharp at whole multiples of 38 by 28.
- *
- * @param {number} scale
+ * @import { ListSource } from '../data/subscription-issue-stores.js'
  */
-export function froggor(scale) {
-  const picture = (/** @type {string} */ state, /** @type {string} */ file) =>
-    html`<img
-      class="froggor__${state}"
-      src="./${file}"
-      width=${38 * scale}
-      height=${28 * scale}
-      alt=""
-      draggable="false"
-    />`;
-  return html`<span class="froggor">
-    ${picture('asleep', 'froggor-asleep.svg')}
-    ${picture('awake', 'froggor.svg')}
-  </span>`;
-}
+import { html } from 'lit-html';
+import { didFail } from '../data/subscription-issue-stores.js';
+import { froggorPicture } from '../utils/froggor.js';
 
 /**
  * What a view says when it has nothing to show, with the next step.
  *
- * @param {{ title: string, text: string, action?: string, onAction?: () => void }} props
+ * @param {{ title: string, text: string, picture?: string, action?: string, onAction?: () => void }} props
  */
-export function emptyState({ title, text, action, onAction }) {
+export function emptyState({
+  title,
+  text,
+  picture = 'nothing',
+  action,
+  onAction
+}) {
   return html`<div class="empty-state">
-    ${froggor(4)}
+    <img class="froggor" src=${froggorPicture(picture)} alt="" />
     <p class="empty-state__title">${title}</p>
     <p class="empty-state__text">${text}</p>
     ${action
@@ -38,6 +27,29 @@ export function emptyState({ title, text, action, onAction }) {
         </button>`
       : null}
   </div>`;
+}
+
+/**
+ * What stands in for a list that is not there: quiet bars while it is on its
+ * way, and words when it does not come.
+ *
+ * @param {ListSource | undefined} issue_stores
+ * @param {readonly string[]} client_ids
+ * @param {number} [count] - How many bars.
+ */
+export function missingList(issue_stores, client_ids, count) {
+  return client_ids.some((id) => didFail(issue_stores, id))
+    ? html`<p class="load-failed">
+        This could not be loaded.
+        <button
+          type="button"
+          class="link-button"
+          @click=${() => window.location.reload()}
+        >
+          Reload
+        </button>
+      </p>`
+    : skeletonRows(count);
 }
 
 /**

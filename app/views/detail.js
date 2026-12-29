@@ -1358,7 +1358,11 @@ export function createDetailView(
           title: 'This issue does not exist',
           text: `${current_id} was deleted, or it belongs to another workspace.`
         })
-      : emptyState({ title: 'The issue could not be loaded', text: message });
+      : emptyState({
+          title: 'The issue could not be loaded',
+          text: message,
+          picture: 'worried'
+        });
   }
 
   /** Whether the server says that there is no such issue. */

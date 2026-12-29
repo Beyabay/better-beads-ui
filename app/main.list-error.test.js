@@ -6,7 +6,15 @@ vi.mock('./ws.js', () => {
   /** @type {Record<string, (p: any) => void>} */
   const handlers = {};
   const client = {
-    async send() {
+    failing_list: '',
+    /**
+     * @param {string} type
+     * @param {any} payload
+     */
+    async send(type, payload) {
+      if (type === 'subscribe-list' && payload.id === client.failing_list) {
+        throw new Error('database is locked');
+      }
       return null;
     },
     /**
@@ -27,7 +35,7 @@ vi.mock('./ws.js', () => {
     close() {},
     getState: () => 'open'
   };
-  return { createWsClient: () => client };
+  return { createWsClient: () => client, isDisconnected: () => false };
 });
 
 test('says once that a list could not be refreshed', () => {
@@ -61,5 +69,24 @@ test('says in the panel why its issue could not be loaded', () => {
 
   expect(document.querySelector('#issue-dialog')?.textContent).toContain(
     'database is locked'
+  );
+});
+
+test('says where a list is missing after the error was closed', async () => {
+  window.location.hash = '#/issues';
+  document.body.innerHTML = '<main id="app"></main>';
+  const client = /** @type {any} */ (createWsClient());
+  client.failing_list = 'tab:issues';
+  bootstrap(/** @type {HTMLElement} */ (document.getElementById('app')));
+
+  await vi.waitFor(() =>
+    expect(document.querySelector('#fatal-error-dialog[open]')).not.toBeNull()
+  );
+  /** @type {HTMLElement} */ (
+    document.querySelector('#fatal-error-close')
+  ).click();
+
+  expect(document.querySelector('#list-panel')?.textContent).toContain(
+    'could not be loaded'
   );
 });

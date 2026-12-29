@@ -23,7 +23,7 @@ import {
   statusLabel,
   storedStatuses
 } from '../utils/status.js';
-import { emptyState, skeletonRows } from './empty-state.js';
+import { emptyState, missingList } from './empty-state.js';
 import { NO_FILTERS, filterBar, hasFilters } from './filters.js';
 import { ROW_COLUMNS, createIssueRowRenderer } from './issue-row.js';
 
@@ -365,7 +365,7 @@ export function createListView(
 
   function bodyTemplate(/** @type {Issue[]} */ rows) {
     if (isLoading(issue_stores, 'tab:issues')) {
-      return skeletonRows();
+      return missingList(issue_stores, ['tab:issues']);
     }
     if (rows.length > 0) {
       return html`${tableTemplate(rows)}
