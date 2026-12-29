@@ -33,7 +33,11 @@ function git(...args) {
 
 beforeEach(() => {
   vi.stubEnv('BEADS_DB', '');
-  root = fs.mkdtempSync(path.join(os.tmpdir(), 'bdui-worktree-'));
+  // Git answers with the long name of a folder that Windows also has a short
+  // name for.
+  root = fs.realpathSync.native(
+    fs.mkdtempSync(path.join(os.tmpdir(), 'bdui-worktree-'))
+  );
   project = path.join(root, 'project');
   worktree = path.join(root, 'worktree');
   fs.mkdirSync(project);
