@@ -17,18 +17,19 @@
   </head>
   <body>
     <a class="skip-link" href="#app">Skip to the issues</a>
+    <p id="app-notice" class="app-notice" role="status" hidden></p>
     <header class="app-header">
-      <div class="header-left">
+      <div class="header-workspace">
         <img
           class="app-mark"
-          src="./icon.svg"
-          width="26"
+          src="./froggor-small.svg"
+          width="36"
           height="26"
-          alt="Beads"
+          alt=""
         />
-        <div id="workspace-picker" class="header-workspace"></div>
-        <div id="top-nav"></div>
+        <div id="workspace-picker"></div>
       </div>
+      <div id="top-nav"></div>
       <div class="header-actions">
         <button
           id="search-btn"
@@ -49,33 +50,15 @@
           <span>Search</span>
           <kbd aria-hidden="true">Ctrl K</kbd>
         </button>
-        <label class="theme-toggle" title="Light or dark (T)">
-          <input
-            id="theme-switch"
-            type="checkbox"
-            role="switch"
-            aria-label="Dark theme"
-          />
-          <svg
-            class="icon theme-toggle__sun"
-            viewBox="0 0 16 16"
-            aria-hidden="true"
-            focusable="false"
-          >
-            <circle cx="8" cy="8" r="2.75" />
-            <path
-              d="M8 1.5v1.25M8 13.25v1.25M1.5 8h1.25M13.25 8h1.25M3.4 3.4l.9.9M11.7 11.7l.9.9M12.6 3.4l-.9.9M4.3 11.7l-.9.9"
-            />
-          </svg>
-          <svg
-            class="icon theme-toggle__moon"
-            viewBox="0 0 16 16"
-            aria-hidden="true"
-            focusable="false"
-          >
-            <path d="M13 9.6A5.5 5.5 0 0 1 6.4 3a5.5 5.5 0 1 0 6.6 6.6Z" />
-          </svg>
-        </label>
+        <button
+          id="filter-btn"
+          class="btn"
+          type="button"
+          aria-haspopup="dialog"
+          title="Filter this view (F)"
+        >
+          Filter
+        </button>
         <button
           id="new-issue-btn"
           class="btn primary"
@@ -104,7 +87,6 @@
         <span class="visually-hidden">Loading</span>
       </div>
     </header>
-    <p id="app-notice" class="app-notice" role="status" hidden></p>
     <main id="app" class="app-shell" tabindex="-1"></main>
     <script type="module" src="main.bundle.js"></script>
   </body>

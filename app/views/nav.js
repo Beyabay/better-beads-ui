@@ -2,18 +2,16 @@
  * @import { ViewName } from '../state.js'
  */
 import { html, render } from 'lit-html';
-import { icon } from '../utils/icons.js';
 
-/** @type {readonly { view: ViewName, label: string, glyph: 'list' | 'board' | 'epics' }[]} */
+/** @type {readonly { view: ViewName, label: string }[]} */
 const TABS = [
-  { view: 'issues', label: 'Issues', glyph: 'list' },
-  { view: 'board', label: 'Board', glyph: 'board' },
-  { view: 'epics', label: 'Epics', glyph: 'epics' }
+  { view: 'issues', label: 'Issues' },
+  { view: 'board', label: 'Board' },
+  { view: 'epics', label: 'Epics' }
 ];
 
 /**
- * The navigation between the views: tabs in the header, and a bar at the
- * bottom of the screen on a phone.
+ * The navigation between the views, in the header.
  *
  * @param {HTMLElement} mount_element
  * @param {{ getState: () => any, subscribe: (fn: (s: any) => void) => () => void }} store
@@ -25,7 +23,7 @@ export function createTopNav(mount_element, store, router) {
     render(
       html`<nav class="header-nav" aria-label="Views">
         ${TABS.map(
-          ({ view, label, glyph }) =>
+          ({ view, label }) =>
             html`<a
               href="#/${view}"
               class="tab ${view === active ? 'active' : ''}"
@@ -34,7 +32,7 @@ export function createTopNav(mount_element, store, router) {
                 ev.preventDefault();
                 router.gotoView(view);
               }}
-              >${icon(glyph)}<span>${label}</span></a
+              >${label}</a
             >`
         )}
       </nav>`,
