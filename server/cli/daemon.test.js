@@ -23,7 +23,7 @@ describe('printServerUrl', () => {
     expect(resolveWorkspaceDatabase).toHaveBeenCalledTimes(1);
     expect(log_spy).toHaveBeenCalledWith('beads db   /repo/.beads (metadata)');
     expect(log_spy).toHaveBeenCalledWith(
-      'beads ui   listening on http://127.0.0.1:3000'
+      'Better Beads UI is running on http://127.0.0.1:3000'
     );
 
     log_spy.mockRestore();

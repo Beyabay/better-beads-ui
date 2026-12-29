@@ -56,7 +56,7 @@ export async function handleStart(options) {
       console.log('Workspace registered: %s', cwd);
     }
     console.warn('Server is already running.');
-    console.log('beads ui   listening on %s', url);
+    console.log('Better Beads UI is running on %s', url);
     if (should_open) {
       await openUrl(url);
     }
@@ -85,7 +85,7 @@ export async function handleStart(options) {
       const registered = await registerCurrentWorkspace(config_url, cwd);
       if (registered) {
         console.log('Workspace registered with existing server: %s', cwd);
-        console.log('beads ui   listening on %s', config_url);
+        console.log('Better Beads UI is running on %s', config_url);
         if (should_open) {
           await openUrl(config_url);
         }
@@ -121,7 +121,7 @@ export async function handleStart(options) {
           'Daemon exited early; registered workspace with existing server: %s',
           cwd
         );
-        console.log('beads ui   listening on %s', url);
+        console.log('Better Beads UI is running on %s', url);
         return 0;
       }
       const reason = readLog().slice(old_log.length).trim();

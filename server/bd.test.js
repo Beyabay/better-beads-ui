@@ -226,7 +226,7 @@ describe('runBd', () => {
     // mutation handlers (which use runBd, not runBdJson) leave no trace.
     const debug_mod = await import('debug');
     const prev_enabled = process.env.DEBUG;
-    debug_mod.default.enable('beads-ui:bd');
+    debug_mod.default.enable('better-beads-ui:bd');
 
     /** @type {string[]} */
     const captured = [];
@@ -243,7 +243,7 @@ describe('runBd', () => {
       expect(res.code).toBe(2);
 
       const joined = captured.join('');
-      expect(joined).toMatch(/beads-ui:bd/);
+      expect(joined).toMatch(/better-beads-ui:bd/);
       expect(joined).toMatch(/code 2/);
       expect(joined).toMatch(/update/);
       expect(joined).toMatch(/boom/);

@@ -1,5 +1,5 @@
 /**
- * Protocol definitions for beads-ui WebSocket communication.
+ * Protocol definitions for the WebSocket messages of Better Beads UI.
  *
  * Conventions
  * - All messages are JSON objects.

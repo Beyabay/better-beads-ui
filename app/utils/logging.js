@@ -9,5 +9,5 @@ import createDebug from 'debug';
  * @param {string} ns - Module namespace suffix (e.g., 'ws', 'views:list').
  */
 export function debug(ns) {
-  return createDebug(`beads-ui:${ns}`);
+  return createDebug(`better-beads-ui:${ns}`);
 }
