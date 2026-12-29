@@ -77,6 +77,32 @@ describe('subscriptions registry', () => {
     expect(d.updated.sort()).toEqual(['A', 'B']);
   });
 
+  test.each([
+    ['a dependency', { dependency_count: 0 }, { dependency_count: 1 }],
+    ['a comment', { comment_count: 1 }, { comment_count: 2 }],
+    ['a label', { labels: ['a'] }, { labels: ['a', 'b'] }],
+    ['a first label', {}, { labels: ['a'] }],
+    ['a parent', { parent: 'E-1' }, {}],
+    [
+      'the status of a dependency',
+      { dependencies: [{ id: 'B', status: 'open' }] },
+      { dependencies: [{ id: 'B', status: 'closed' }] }
+    ]
+  ])('computeDelta notices %s at the same updated_at', (_name, was, is) => {
+    const prev = toItemsMap([
+      { id: 'A', updated_at: 1, ...was },
+      { id: 'B', updated_at: 1 }
+    ]);
+    const next = toItemsMap([
+      { id: 'A', updated_at: 1, ...is },
+      { id: 'B', updated_at: 1 }
+    ]);
+
+    const d = computeDelta(prev, next);
+
+    expect(d).toEqual({ added: [], updated: ['A'], removed: [] });
+  });
+
   test('attach/detach and disconnect-driven eviction', () => {
     const reg = new SubscriptionRegistry();
     /** @type {any} */
