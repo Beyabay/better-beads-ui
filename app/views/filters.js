@@ -55,7 +55,38 @@ function closeMenus(ev) {
   }
 }
 
+/** A menu keeps this distance from the end of the view. */
+const MENU_MARGIN = 8;
+const MENU_MIN_HEIGHT = 160;
+
+/**
+ * Let a menu that opens scroll when the view ends before it does.
+ *
+ * @param {Event} ev
+ */
+function fitMenu(ev) {
+  const menu = /** @type {HTMLElement} */ (ev.target);
+  const app = document.getElementById('app');
+  /** @type {HTMLElement | null} */
+  const panel = menu.querySelector('.menu__panel');
+  if (!app || !panel || !menu.matches('details.menu[open]')) {
+    return;
+  }
+  // The navigation of a phone covers the padding.
+  const bottom =
+    app.getBoundingClientRect().bottom -
+    parseFloat(getComputedStyle(app).paddingBottom);
+  const room = bottom - panel.getBoundingClientRect().top - MENU_MARGIN;
+  Object.assign(panel.style, {
+    maxHeight: `${Math.max(MENU_MIN_HEIGHT, room)}px`,
+    overflowY: 'auto',
+    overscrollBehavior: 'contain'
+  });
+}
+
 if (typeof document !== 'undefined') {
+  // This event does not bubble.
+  document.addEventListener('toggle', fitMenu, true);
   document.addEventListener('pointerdown', closeMenus);
   document.addEventListener('focusin', closeMenus);
   document.addEventListener('keydown', (ev) => {
