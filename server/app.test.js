@@ -1,4 +1,6 @@
+import { once } from 'node:events';
 import fs from 'node:fs';
+import { createServer } from 'node:http';
 import path from 'node:path';
 import { describe, expect, test } from 'vitest';
 import { createApp } from './app.js';
@@ -26,5 +28,32 @@ describe('server app wiring (no listen)', () => {
     const config = getConfig();
     const index_path = path.join(config.app_dir, 'index.html');
     expect(fs.existsSync(index_path)).toBe(true);
+  });
+});
+
+describe('server app responses', () => {
+  /**
+   * @param {string} pathname
+   */
+  async function request(pathname) {
+    const server = createServer(createApp(getConfig())).listen(0, '127.0.0.1');
+    await once(server, 'listening');
+    const { port } = /** @type {import('node:net').AddressInfo} */ (
+      server.address()
+    );
+    const res = await fetch(`http://127.0.0.1:${port}${pathname}`);
+    const body = await res.text();
+    server.close();
+    server.closeAllConnections();
+    return { headers: res.headers, body };
+  }
+
+  test('forbids other websites to show the page in a frame', async () => {
+    const { headers } = await request('/');
+
+    expect(headers.get('x-frame-options')).toBe('DENY');
+    expect(headers.get('content-security-policy')).toBe(
+      "frame-ancestors 'none'"
+    );
   });
 });
