@@ -1,14 +1,26 @@
+/**
+ * @import { BdPriority } from './bd.js'
+ * @import { FetchListResult } from './list-adapters.js'
+ * @import { Subscription, SubscriptionSpec } from './subscriptions.js'
+ */
 import path from 'node:path';
+import { runBdJson } from './bd.js';
 import { resolveWorkspaceDatabase } from './db.js';
+import { fetchListForSubscription } from './list-adapters.js';
 import { debug } from './logging.js';
-import { SubscriptionRegistry } from './subscriptions.js';
+import { FollowedList } from './subscriptions.js';
 
 const log = debug('workspaces');
+const CACHE_LIMIT = 500;
 
 /**
  * Report the changes of the database of a folder until closed.
  *
  * @typedef {(root_dir: string, onChange: () => void) => { close: () => void }} WatchDatabase
+ */
+
+/**
+ * @typedef {{ ok: true, items: unknown[] } | { ok: false, error: { code: string, message: string } }} CommentsResult
  */
 
 /**
@@ -22,6 +34,13 @@ export class Workspace {
   #watcher;
   /** @type {() => { close: () => void }} */
   #watch;
+  /** @type {Map<string, FollowedList>} */
+  #lists = new Map();
+  /** @type {Map<string, FetchListResult>} */
+  #issue_details = new Map();
+  /** @type {Map<string, CommentsResult>} */
+  #comments = new Map();
+  #cache_generation = 0;
 
   /**
    * @param {string} root_dir
@@ -32,12 +51,6 @@ export class Workspace {
     this.root_dir = root_dir;
     this.db_path = db_path;
     this.#watch = () => watch(this);
-    this.registry = new SubscriptionRegistry();
-    /** @type {Map<string, { items: any[] }>} */
-    this.issue_details = new Map();
-    /** @type {Map<string, unknown[]>} */
-    this.comments = new Map();
-    this.cache_generation = 0;
     /** @type {ReturnType<typeof setTimeout> | null} */
     this.refresh_timer = null;
     /** @type {{ resolve: () => void } | null} */
@@ -72,9 +85,118 @@ export class Workspace {
    * not enter the caches of the new generation.
    */
   clearCaches() {
-    this.issue_details.clear();
-    this.comments.clear();
-    this.cache_generation += 1;
+    this.#issue_details.clear();
+    this.#comments.clear();
+    this.#cache_generation += 1;
+  }
+
+  /**
+   * Load a list for a new subscriber and keep it up to date.
+   *
+   * @param {Subscription} subscription
+   */
+  async follow(subscription) {
+    const { key, spec } = subscription;
+    let list = this.#lists.get(key);
+    if (!list) {
+      list = new FollowedList(spec, this.#fetchList);
+      this.#lists.set(key, list);
+    }
+    list.subscribers.add(subscription);
+    const result = await list.load();
+    this.#dropUnused(key, list);
+    return result;
+  }
+
+  /** @param {Subscription} subscription */
+  unfollow(subscription) {
+    const { key } = subscription;
+    const list = this.#lists.get(key);
+    if (list) {
+      list.subscribers.delete(subscription);
+      this.#dropUnused(key, list);
+    }
+  }
+
+  /** Load every list again that somebody follows. */
+  async refreshLists() {
+    this.clearCaches();
+    await Promise.all(
+      Array.from(this.#lists, async ([key, list]) => {
+        const is_detail = list.spec.type === 'issue-detail';
+        await list.reload(is_detail ? 'interactive' : 'background');
+        this.#dropUnused(key, list);
+      })
+    );
+  }
+
+  /**
+   * The comments of an issue.
+   *
+   * @param {string} id
+   * @returns {Promise<CommentsResult>}
+   */
+  getComments(id) {
+    return this.#cached(this.#comments, id, async () => {
+      const args = ['comments', id, '--json'];
+      const res = await runBdJson(args, { cwd: this.root_dir });
+      if (res.code !== 0) {
+        const message = res.stderr || 'bd failed';
+        return { ok: false, error: { code: 'bd_error', message } };
+      }
+      const items = Array.isArray(res.stdoutJson) ? res.stdoutJson : [];
+      return { ok: true, items };
+    });
+  }
+
+  /**
+   * @param {SubscriptionSpec} spec
+   * @param {BdPriority} priority
+   */
+  #fetchList = (spec, priority) => {
+    const load = () =>
+      fetchListForSubscription(spec, { cwd: this.root_dir, priority });
+    return spec.type === 'issue-detail'
+      ? this.#cached(this.#issue_details, String(spec.params?.id), load)
+      : load();
+  };
+
+  /**
+   * @template {{ ok: boolean }} T
+   * @param {Map<string, T>} cache
+   * @param {string} id
+   * @param {() => Promise<T>} load
+   */
+  async #cached(cache, id, load) {
+    const cached = cache.get(id);
+    if (cached) {
+      return cached;
+    }
+    const generation = this.#cache_generation;
+    const result = await load();
+    if (result.ok && generation === this.#cache_generation) {
+      cache.set(id, result);
+      if (cache.size > CACHE_LIMIT) {
+        cache.delete(String(cache.keys().next().value));
+      }
+    }
+    return result;
+  }
+
+  /**
+   * A list that is loading stays, for a client that comes back to it.
+   *
+   * @param {string} key
+   * @param {FollowedList} list
+   */
+  #dropUnused(key, list) {
+    if (
+      list.subscribers.size === 0 &&
+      !list.is_loading &&
+      this.#lists.get(key) === list
+    ) {
+      this.#lists.delete(key);
+    }
   }
 }
 

@@ -170,3 +170,33 @@ test('a tab that closes while a list loads leaves nothing behind', async () => {
   await vi.waitFor(() => expect(fetchList).toHaveBeenCalled());
   expect(fetchList.mock.calls.map(([{ type }]) => type)).toEqual(['epics']);
 });
+
+test('two lists with the same filter share one load', async () => {
+  const release = hold('all-issues');
+  const both = Promise.all([
+    tab.request('subscribe-list', { id: 'issues', type: 'all-issues' }),
+    tab.request('subscribe-list', { id: 'catalog', type: 'all-issues' })
+  ]);
+  await vi.waitFor(() => expect(fetchList).toHaveBeenCalled());
+
+  release();
+  await both;
+
+  expect(fetchList).toHaveBeenCalledTimes(1);
+  expect(titlesPushed('issues')).toEqual(['all-issues']);
+  expect(titlesPushed('catalog')).toEqual(['all-issues']);
+});
+
+test('ping answers while a list is loading', async () => {
+  const release = hold('all-issues');
+  const loading = tab.request('subscribe-list', {
+    id: 'l',
+    type: 'all-issues'
+  });
+
+  const reply = await tab.request('ping');
+
+  expect(reply.ok).toBe(true);
+  release();
+  await loading;
+});

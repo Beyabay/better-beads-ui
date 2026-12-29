@@ -3,7 +3,7 @@
  * @import { RawData, WebSocket } from 'ws'
  * @import { MessageType, RequestEnvelope } from '../app/protocol.js'
  * @import { HandlerResult } from './due.js'
- * @import { SubscriptionSpec } from './subscriptions.js'
+ * @import { Subscription, SubscriptionSpec } from './subscriptions.js'
  * @import { WatchDatabase, Workspace } from './workspaces.js'
  */
 import { WebSocketServer } from 'ws';
@@ -20,7 +20,6 @@ import { getBdCapabilities, getGitUserName, runBd, runBdJson } from './bd.js';
 import { dueValue, updateDue } from './due.js';
 import { readGitBranch } from './git-branch.js';
 import { jiraPull, jiraPush, jiraStatus } from './jira.js';
-import { fetchListForSubscription } from './list-adapters.js';
 import { debug } from './logging.js';
 import { getAvailableWorkspaces } from './registry-watcher.js';
 import { getCustomStatuses } from './statuses.js';
@@ -41,17 +40,6 @@ const WRITE_HANDLERS = new Map([
   ['jira-push', jiraPush]
 ]);
 
-/**
- * @typedef {{ id: string, updated_at: number, closed_at: number | null } & Record<string, unknown>} SubscriptionIssue
- * @typedef {Awaited<ReturnType<typeof fetchListForSubscription>>} FetchListResult
- */
-
-const DETAIL_CACHE_LIMIT = 500;
-
-/**
- * Debounced refresh scheduling for active list subscriptions.
- * A trailing window coalesces rapid change bursts into a single refresh run.
- */
 let REFRESH_DEBOUNCE_MS = 75;
 
 /**
@@ -73,23 +61,9 @@ function triggerMutationRefreshOnce(workspace, timeout_ms = 500) {
     setTimeout(resolve, timeout_ms).unref?.();
   });
   void change.then(async () => {
-    await refreshAllActiveListSubscriptions(workspace);
+    await workspace.refreshLists();
     workspace.mutation_gate = null;
   });
-}
-
-/**
- * Run refresh for every list somebody follows in a workspace.
- *
- * @param {Workspace} workspace
- */
-async function refreshAllActiveListSubscriptions(workspace) {
-  workspace.clearCaches();
-  await Promise.all(
-    workspace.registry
-      .activeSpecs()
-      .map((spec) => refreshAndPublish(workspace, spec))
-  );
 }
 
 /**
@@ -107,7 +81,7 @@ function scheduleListRefresh(workspace) {
   }
   workspace.refresh_timer = setTimeout(() => {
     workspace.refresh_timer = null;
-    void refreshAllActiveListSubscriptions(workspace);
+    void workspace.refreshLists();
   }, REFRESH_DEBOUNCE_MS);
   workspace.refresh_timer.unref?.();
 }
@@ -117,8 +91,8 @@ function scheduleListRefresh(workspace) {
  *
  * @typedef {{
  *   workspace: Workspace,
- *   list_subs: Map<string, { key: string, spec: SubscriptionSpec }>,
- *   list_revisions: Map<string, number>
+ *   subscriptions: Map<string, Subscription>,
+ *   last_revision: number
  * }} Connection
  */
 
@@ -148,8 +122,8 @@ function connectionOf(ws) {
   if (!connection) {
     connection = {
       workspace: WORKSPACES.get(WORKSPACES.start_dir),
-      list_subs: new Map(),
-      list_revisions: new Map()
+      subscriptions: new Map(),
+      last_revision: 0
     };
     connection.workspace.join(ws);
     CONNECTIONS.set(ws, connection);
@@ -163,310 +137,65 @@ function connectionOf(ws) {
  * @param {WebSocket} ws
  * @param {Connection} connection
  */
-function leaveWorkspace(ws, { workspace, list_subs }) {
-  list_subs.clear();
-  workspace.registry.onDisconnect(ws);
-  workspace.leave(ws);
+function leaveWorkspace(ws, connection) {
+  for (const id of connection.subscriptions.keys()) {
+    unfollowList(connection, id);
+  }
+  connection.workspace.leave(ws);
 }
 
 /**
- * @template T
- * @param {Map<string, T>} cache
- * @param {number} limit
+ * Stop following a list, also one that is still loading.
+ *
+ * @param {Connection} connection
+ * @param {string} id
  */
-function evictOldestCacheEntry(cache, limit) {
-  if (cache.size <= limit) {
-    return;
+function unfollowList({ workspace, subscriptions }, id) {
+  const subscription = subscriptions.get(id);
+  if (!subscription) {
+    return false;
   }
-  const oldest_key = cache.keys().next().value;
-  if (oldest_key !== undefined) {
-    cache.delete(oldest_key);
-  }
+  subscriptions.delete(id);
+  workspace.unfollow(subscription);
+  return true;
 }
 
 /**
- * @param {Workspace} workspace
- * @param {SubscriptionSpec} spec
- * @param {SubscriptionIssue[]} items
- * @param {number} generation
- */
-function populateIssueDetailCache(workspace, spec, items, generation) {
-  if (generation !== workspace.cache_generation) {
-    return;
-  }
-  const issue_id = String(spec.params?.id || '').trim();
-  if (issue_id.length === 0) {
-    return;
-  }
-  workspace.issue_details.set(issue_id, { items: items.slice() });
-  evictOldestCacheEntry(workspace.issue_details, DETAIL_CACHE_LIMIT);
-}
-
-/**
- * @param {Workspace} workspace
- * @param {SubscriptionSpec} spec
- * @returns {Promise<FetchListResult>}
- */
-async function fetchCachedIssueDetail(workspace, spec) {
-  const issue_id = String(spec.params?.id || '').trim();
-  if (issue_id.length === 0) {
-    return fetchListForSubscription(spec, {
-      cwd: workspace.root_dir
-    });
-  }
-  const cached = workspace.issue_details.get(issue_id);
-  if (cached) {
-    return { ok: true, items: cached.items.slice() };
-  }
-  const generation = workspace.cache_generation;
-  const result = await fetchListForSubscription(spec, {
-    cwd: workspace.root_dir
-  });
-  if (result.ok) {
-    populateIssueDetailCache(workspace, spec, result.items, generation);
-  }
-  return result;
-}
-
-/**
- * @param {Workspace} workspace
- * @param {SubscriptionSpec} spec
- * @returns {Promise<FetchListResult>}
- */
-function fetchInitialListForSubscription(workspace, spec) {
-  if (String(spec.type) === 'issue-detail') {
-    return fetchCachedIssueDetail(workspace, spec);
-  }
-  return fetchListForSubscription(spec, {
-    cwd: workspace.root_dir
-  });
-}
-
-/**
- * Get next monotonically increasing revision for a subscription key on this connection.
+ * Follow a list under the id the client picked. It replaces the list the
+ * client followed under that id before.
  *
  * @param {WebSocket} ws
- * @param {string} key
+ * @param {Connection} connection
+ * @param {string} id
+ * @param {SubscriptionSpec} spec
+ * @returns {Subscription}
  */
-/**
- * @param {WebSocket} ws
- * @param {string} key
- */
-function nextListRevision(ws, key) {
-  const m = connectionOf(ws).list_revisions;
-  const prev = m.get(key) || 0;
-  const next = prev + 1;
-  m.set(key, next);
-  return next;
-}
-
-/**
- * Emit per-subscription envelopes to a specific client id on a socket.
- * Helpers for snapshot / upsert / delete.
- */
-/**
- * @param {WebSocket} ws
- * @param {string} client_id
- * @param {string} key
- * @param {Array<Record<string, unknown>>} issues
- */
-function emitSubscriptionSnapshot(ws, client_id, key, issues) {
-  const revision = nextListRevision(ws, key);
-  const payload = {
-    type: /** @type {const} */ ('snapshot'),
-    id: client_id,
-    revision,
-    issues
+function followList(ws, connection, id, spec) {
+  unfollowList(connection, id);
+  /** @type {Subscription} */
+  const subscription = {
+    id,
+    key: keyOf(spec),
+    spec,
+    loaded: false,
+    push(type, fields) {
+      if (ws.readyState !== ws.OPEN) {
+        return;
+      }
+      connection.last_revision += 1;
+      const revision = connection.last_revision;
+      ws.send(
+        JSON.stringify({
+          id: `evt-${Date.now()}`,
+          ok: true,
+          type,
+          payload: { type, id, revision, ...fields }
+        })
+      );
+    }
   };
-  const msg = JSON.stringify({
-    id: `evt-${Date.now()}`,
-    ok: true,
-    type: /** @type {MessageType} */ ('snapshot'),
-    payload
-  });
-  try {
-    ws.send(msg);
-  } catch (err) {
-    log('emit snapshot send failed key=%s id=%s: %o', key, client_id, err);
-  }
-}
-
-/**
- * @param {WebSocket} ws
- * @param {string} client_id
- * @param {string} key
- * @param {Record<string, unknown>} issue
- */
-function emitSubscriptionUpsert(ws, client_id, key, issue) {
-  const revision = nextListRevision(ws, key);
-  const payload = {
-    type: 'upsert',
-    id: client_id,
-    revision,
-    issue
-  };
-  const msg = JSON.stringify({
-    id: `evt-${Date.now()}`,
-    ok: true,
-    type: /** @type {MessageType} */ ('upsert'),
-    payload
-  });
-  try {
-    ws.send(msg);
-  } catch (err) {
-    log('emit upsert send failed key=%s id=%s: %o', key, client_id, err);
-  }
-}
-
-/**
- * @param {WebSocket} ws
- * @param {string} client_id
- * @param {string} key
- * @param {string} issue_id
- */
-function emitSubscriptionDelete(ws, client_id, key, issue_id) {
-  const revision = nextListRevision(ws, key);
-  const payload = {
-    type: 'delete',
-    id: client_id,
-    revision,
-    issue_id
-  };
-  const msg = JSON.stringify({
-    id: `evt-${Date.now()}`,
-    ok: true,
-    type: /** @type {MessageType} */ ('delete'),
-    payload
-  });
-  try {
-    ws.send(msg);
-  } catch (err) {
-    log('emit delete send failed key=%s id=%s: %o', key, client_id, err);
-  }
-}
-
-/**
- * Tell every subscriber of a list that it could not be refreshed.
- *
- * @param {Workspace} workspace
- * @param {string} key
- * @param {{ code: string, message: string, details?: unknown }} error
- */
-function emitListError(workspace, key, error) {
-  for (const ws of workspace.registry.get(key)?.subscribers || []) {
-    if (ws.readyState !== ws.OPEN) {
-      continue;
-    }
-    for (const [id, sub] of connectionOf(ws).list_subs) {
-      if (sub.key === key) {
-        ws.send(
-          JSON.stringify({
-            id: `evt-${Date.now()}`,
-            ok: true,
-            type: /** @type {MessageType} */ ('list-error'),
-            payload: { id, error }
-          })
-        );
-      }
-    }
-  }
-}
-
-// issues-changed removed in v2: detail and lists are pushed via subscriptions
-
-/**
- * Refresh a subscription spec: fetch via adapter, apply to registry and emit
- * per-subscription full-issue envelopes to subscribers. Serialized per key.
- *
- * @param {Workspace} workspace
- * @param {SubscriptionSpec} spec
- */
-async function refreshAndPublish(workspace, spec) {
-  const { registry } = workspace;
-  const key = keyOf(spec);
-  await registry.withKeyLock(key, async () => {
-    const is_detail = String(spec.type) === 'issue-detail';
-    const detail_cache_generation = workspace.cache_generation;
-    const res = await fetchListForSubscription(spec, {
-      cwd: workspace.root_dir,
-      priority: is_detail ? 'interactive' : 'background'
-    });
-    if (!res.ok) {
-      log('refresh failed for %s: %s %o', key, res.error.message, res.error);
-      emitListError(workspace, key, res.error);
-      return;
-    }
-    const items = applyClosedIssuesFilter(spec, res.items);
-    if (is_detail) {
-      populateIssueDetailCache(workspace, spec, items, detail_cache_generation);
-    }
-    const prev_size = registry.get(key)?.itemsById.size || 0;
-    const delta = registry.applyItems(key, items);
-    const entry = registry.get(key);
-    if (!entry || entry.subscribers.size === 0) {
-      return;
-    }
-    /** @type {Map<string, any>} */
-    const by_id = new Map();
-    for (const it of items) {
-      if (it && typeof it.id === 'string') {
-        by_id.set(it.id, it);
-      }
-    }
-    for (const ws of entry.subscribers) {
-      if (ws.readyState !== ws.OPEN) continue;
-      const subs = connectionOf(ws).list_subs;
-      /** @type {string[]} */
-      const client_ids = [];
-      for (const [cid, v] of subs.entries()) {
-        if (v.key === key) client_ids.push(cid);
-      }
-      if (client_ids.length === 0) continue;
-      if (prev_size === 0) {
-        for (const cid of client_ids) {
-          emitSubscriptionSnapshot(ws, cid, key, items);
-        }
-        continue;
-      }
-      for (const cid of client_ids) {
-        for (const id of [...delta.added, ...delta.updated]) {
-          const issue = by_id.get(id);
-          if (issue) {
-            emitSubscriptionUpsert(ws, cid, key, issue);
-          }
-        }
-        for (const id of delta.removed) {
-          emitSubscriptionDelete(ws, cid, key, id);
-        }
-      }
-    }
-  });
-}
-
-/**
- * Apply pre-diff filtering for closed-issues lists based on spec.params.since (epoch ms).
- *
- * @param {{ type: string, params?: Record<string, string|number|boolean> }} spec
- * @param {Array<{ id: string, updated_at: number, closed_at: number | null } & Record<string, unknown>>} items
- */
-function applyClosedIssuesFilter(spec, items) {
-  if (String(spec.type) !== 'closed-issues') {
-    return items;
-  }
-  const p = spec.params || {};
-  const since = typeof p.since === 'number' ? p.since : 0;
-  if (!Number.isFinite(since) || since <= 0) {
-    return items;
-  }
-  /** @type {typeof items} */
-  const out = [];
-  for (const it of items) {
-    const ca = it.closed_at;
-    if (typeof ca === 'number' && Number.isFinite(ca) && ca >= since) {
-      out.push(it);
-    }
-  }
-  return out;
+  connection.subscriptions.set(id, subscription);
+  return subscription;
 }
 
 /**
@@ -736,77 +465,23 @@ export async function handleMessage(ws, data) {
       );
       return;
     }
-    const client_id = validation.id;
-    const spec = validation.spec;
-    const key = keyOf(spec);
-
-    /**
-     * Reply with an error and avoid attaching the subscription when
-     * initialization fails.
-     *
-     * @param {string} code
-     * @param {string} message
-     * @param {Record<string, unknown>|undefined} details
-     */
-    const replyWithError = (code, message, details = undefined) => {
-      ws.send(JSON.stringify(makeError(req, code, message, details)));
-    };
-
-    /** @type {FetchListResult | null} */
-    let initial = null;
-    try {
-      initial = await fetchInitialListForSubscription(workspace, spec);
-    } catch (err) {
-      log('subscribe-list snapshot error for %s: %o', key, err);
-      const message =
-        (err && /** @type {any} */ (err).message) || 'Failed to load list';
-      replyWithError('bd_error', String(message), { key });
+    const { id, spec } = validation;
+    const subscription = followList(ws, connection, id, spec);
+    const { key } = subscription;
+    const result = await workspace.follow(subscription);
+    if (connection.subscriptions.get(id) !== subscription) {
+      ws.send(JSON.stringify(makeOk(req, { id, superseded: true })));
       return;
     }
-
-    if (connection.workspace !== workspace) {
-      ws.send(JSON.stringify(makeOk(req, { id: client_id, superseded: true })));
-      return;
-    }
-
-    if (!initial.ok) {
-      log(
-        'initial snapshot failed for %s: %s %o',
-        key,
-        initial.error.message,
-        initial.error
+    if (!result.ok) {
+      unfollowList(connection, id);
+      const { code, message, details } = result.error;
+      ws.send(
+        JSON.stringify(makeError(req, code, message, { ...details, key }))
       );
-      const details = { ...(initial.error.details || {}), key };
-      replyWithError(initial.error.code, initial.error.message, details);
       return;
     }
-
-    const { registry } = workspace;
-    const { key: attached_key } = registry.attach(spec, ws);
-    connection.list_subs.set(client_id, { key: attached_key, spec });
-
-    try {
-      await registry.withKeyLock(attached_key, async () => {
-        const items = applyClosedIssuesFilter(
-          spec,
-          initial ? initial.items : []
-        );
-        void registry.applyItems(attached_key, items);
-        emitSubscriptionSnapshot(ws, client_id, attached_key, items);
-      });
-    } catch (err) {
-      log('subscribe-list snapshot error for %s: %o', attached_key, err);
-      connection.list_subs.delete(client_id);
-      try {
-        registry.detach(spec, ws);
-      } catch {
-        // ignore detach errors
-      }
-      replyWithError('bd_error', 'Failed to publish snapshot', { key });
-      return;
-    }
-
-    ws.send(JSON.stringify(makeOk(req, { id: client_id, key: attached_key })));
+    ws.send(JSON.stringify(makeOk(req, { id, key })));
     return;
   }
 
@@ -822,16 +497,7 @@ export async function handleMessage(ws, data) {
       );
       return;
     }
-    const sub = connection.list_subs.get(client_id);
-    let removed = false;
-    if (sub) {
-      try {
-        removed = workspace.registry.detach(sub.spec, ws);
-      } catch {
-        removed = false;
-      }
-      connection.list_subs.delete(client_id);
-    }
+    const removed = unfollowList(connection, client_id);
     ws.send(
       JSON.stringify(
         makeOk(req, {
@@ -1352,25 +1018,16 @@ export async function handleMessage(ws, data) {
       );
       return;
     }
-    const cached = workspace.comments.get(id);
-    if (cached !== undefined) {
-      ws.send(JSON.stringify(makeOk(req, cached)));
-      return;
-    }
-    const generation = workspace.cache_generation;
-    const res = await runBdJson(['comments', id, '--json'], bd_options);
-    if (res.code !== 0) {
+    const comments = await workspace.getComments(id);
+    if (!comments.ok) {
       ws.send(
-        JSON.stringify(makeError(req, 'bd_error', res.stderr || 'bd failed'))
+        JSON.stringify(
+          makeError(req, comments.error.code, comments.error.message)
+        )
       );
       return;
     }
-    const comments = Array.isArray(res.stdoutJson) ? res.stdoutJson : [];
-    if (generation === workspace.cache_generation) {
-      workspace.comments.set(id, comments.slice());
-      evictOldestCacheEntry(workspace.comments, DETAIL_CACHE_LIMIT);
-    }
-    ws.send(JSON.stringify(makeOk(req, comments)));
+    ws.send(JSON.stringify(makeOk(req, comments.items)));
     return;
   }
 
@@ -1412,25 +1069,16 @@ export async function handleMessage(ws, data) {
     }
     workspace.clearCaches();
 
-    // Return updated comments list
-    const generation = workspace.cache_generation;
-    const comments = await runBdJson(['comments', id, '--json'], bd_options);
-    if (comments.code !== 0) {
+    const comments = await workspace.getComments(id);
+    if (!comments.ok) {
       ws.send(
         JSON.stringify(
-          makeError(req, 'bd_error', comments.stderr || 'bd failed')
+          makeError(req, comments.error.code, comments.error.message)
         )
       );
       return;
     }
-    const comment_list = Array.isArray(comments.stdoutJson)
-      ? comments.stdoutJson
-      : [];
-    if (generation === workspace.cache_generation) {
-      workspace.comments.set(id, comment_list.slice());
-      evictOldestCacheEntry(workspace.comments, DETAIL_CACHE_LIMIT);
-    }
-    ws.send(JSON.stringify(makeOk(req, comment_list)));
+    ws.send(JSON.stringify(makeOk(req, comments.items)));
     return;
   }
 

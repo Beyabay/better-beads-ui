@@ -244,54 +244,9 @@ describe('ws list subscriptions', () => {
     expect(sock.sent.map((msg) => JSON.parse(msg))).toEqual([
       expect.objectContaining({
         type: 'list-error',
-        payload: { id: 'mine', error }
+        payload: expect.objectContaining({ id: 'mine', error })
       })
     ]);
-  });
-
-  test('closed-issues pre-filter applies before diff', async () => {
-    const now = Date.now();
-    // Configure adapter mock for this test case
-    const mock = /** @type {import('vitest').Mock} */ (
-      fetchListForSubscription
-    );
-    mock.mockResolvedValueOnce({
-      ok: true,
-      items: [
-        { id: 'old', updated_at: now - 3000, closed_at: now - 2000 },
-        { id: 'recent', updated_at: now - 100, closed_at: now - 100 },
-        { id: 'open', updated_at: now - 50, closed_at: null }
-      ]
-    });
-
-    const sock = {
-      sent: /** @type {string[]} */ ([]),
-      readyState: 1,
-      OPEN: 1,
-      /** @param {string} msg */
-      send(msg) {
-        this.sent.push(String(msg));
-      }
-    };
-
-    const since = now - 1000;
-    await handleMessage(
-      /** @type {any} */ (sock),
-      Buffer.from(
-        JSON.stringify({
-          id: 'sub-closed',
-          type: /** @type {any} */ ('subscribe-list'),
-          payload: { id: 'c-closed', type: 'closed-issues', params: { since } }
-        })
-      )
-    );
-
-    const snapshot = sock.sent
-      .map((msg) => JSON.parse(msg))
-      .find((msg) => msg.type === 'snapshot');
-    expect(
-      snapshot.payload.issues.map((/** @type {any} */ issue) => issue.id)
-    ).toEqual(['recent']);
   });
 
   test('subscribe-list accepts status-blocked-issues', async () => {

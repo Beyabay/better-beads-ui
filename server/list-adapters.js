@@ -186,13 +186,15 @@ export function normalizeIssueList(value) {
  * @property {{ code: string, message: string, details?: Record<string, unknown> }} error
  */
 
+/** @typedef {FetchListResultSuccess | FetchListResultFailure} FetchListResult */
+
 /**
  * Execute the mapped `bd` command for a subscription spec and return normalized items.
  * Errors do not throw; they are surfaced as a structured object.
  *
  * @param {{ type: string, params?: Record<string, string | number | boolean> }} spec
  * @param {{ cwd?: string, priority?: 'interactive' | 'background' }} [options] - Optional bd command settings
- * @returns {Promise<FetchListResultSuccess | FetchListResultFailure>}
+ * @returns {Promise<FetchListResult>}
  */
 export async function fetchListForSubscription(spec, options = {}) {
   /** @type {readonly CustomStatus[]} */
@@ -278,7 +280,7 @@ export async function fetchListForSubscription(spec, options = {}) {
       });
     }
 
-    const items = normalizeIssueList(raw);
+    const items = applyClosedIssuesFilter(spec, normalizeIssueList(raw));
     return { ok: true, items };
   } catch (err) {
     log('bd invocation failed for %o (args=%o): %o', spec, args, err);
@@ -291,6 +293,20 @@ export async function fetchListForSubscription(spec, options = {}) {
       }
     };
   }
+}
+
+/**
+ * Keep the issues closed since `params.since` (epoch ms).
+ *
+ * @param {{ type: string, params?: Record<string, string|number|boolean> }} spec
+ * @param {FetchListResultSuccess['items']} items
+ */
+function applyClosedIssuesFilter(spec, items) {
+  const since = Number(spec.params?.since);
+  if (spec.type !== 'closed-issues' || !(since > 0)) {
+    return items;
+  }
+  return items.filter(({ closed_at }) => (closed_at ?? 0) >= since);
 }
 
 /**

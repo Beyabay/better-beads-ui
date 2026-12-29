@@ -265,6 +265,25 @@ describe('list adapters for subscription types', () => {
     }
   });
 
+  test('closed-issues keeps the issues closed since a moment', async () => {
+    vi.mocked(getCustomStatuses).mockResolvedValue([]);
+    vi.mocked(runBdJson).mockResolvedValue({
+      code: 0,
+      stdoutJson: [
+        { id: 'old', closed_at: '2026-01-01T00:00:00Z' },
+        { id: 'recent', closed_at: '2026-01-03T00:00:00Z' },
+        { id: 'open' }
+      ]
+    });
+
+    const result = await fetchListForSubscription({
+      type: 'closed-issues',
+      params: { since: Date.parse('2026-01-02T00:00:00Z') }
+    });
+
+    expect(result).toMatchObject({ ok: true, items: [{ id: 'recent' }] });
+  });
+
   test('forwards bd scheduling priority', async () => {
     /** @type {import('vitest').Mock} */ (runBdJson).mockResolvedValue({
       code: 0,
