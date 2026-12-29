@@ -225,6 +225,47 @@ describe('ws list subscriptions', () => {
     // Do not assert full eviction here due to global registry used across tests
   });
 
+  test('sends the error of bd to subscribers when a refresh fails', async () => {
+    vi.useFakeTimers();
+    const { wss } = attachWsServer(createServer(), { refresh_debounce_ms: 50 });
+    const sock = {
+      sent: /** @type {string[]} */ ([]),
+      readyState: 1,
+      OPEN: 1,
+      /** @param {string} msg */
+      send(msg) {
+        this.sent.push(String(msg));
+      }
+    };
+    wss.clients.add(/** @type {any} */ (sock));
+    await handleMessage(
+      /** @type {any} */ (sock),
+      Buffer.from(
+        JSON.stringify({
+          id: 'sub',
+          type: 'subscribe-list',
+          payload: { id: 'mine', type: 'ready-issues' }
+        })
+      )
+    );
+    sock.sent = [];
+    const error = { code: 'bd_error', message: 'Error: disk full' };
+    /** @type {import('vitest').Mock} */ (
+      fetchListForSubscription
+    ).mockResolvedValueOnce({ ok: false, error });
+
+    scheduleListRefresh();
+    await vi.advanceTimersByTimeAsync(50);
+    vi.useRealTimers();
+
+    expect(sock.sent.map((msg) => JSON.parse(msg))).toEqual([
+      expect.objectContaining({
+        type: 'list-error',
+        payload: { id: 'mine', error }
+      })
+    ]);
+  });
+
   test('closed-issues pre-filter applies before diff', async () => {
     const now = Date.now();
     // Configure adapter mock for this test case

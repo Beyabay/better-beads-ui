@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { PassThrough } from 'node:stream';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
-import { getGitUserName, runBd, runBdJson } from './bd.js';
+import { getBdCapabilities, getGitUserName, runBd, runBdJson } from './bd.js';
 
 // Mock child_process.spawn before importing the module under test
 vi.mock('node:child_process', () => ({ spawn: vi.fn() }));
@@ -398,6 +398,72 @@ function bdCalls() {
   return mockedSpawn.mock.calls.map((call) => call[1]);
 }
 
+describe('flags that some versions of bd lack', () => {
+  test('leaves out a flag the installed bd does not know', async () => {
+    mockBd({ help: { show: '  --json  Output JSON' } });
+
+    await runBd(['show', 'UI-1', '--json', '--include-dependents']);
+
+    expect(bdCalls().at(-1)).toEqual([
+      '--sandbox',
+      '--readonly',
+      'show',
+      'UI-1',
+      '--json'
+    ]);
+  });
+
+  test('keeps a flag the installed bd knows', async () => {
+    mockBd({ help: { list: '      --tree   Hierarchical (default true)' } });
+
+    await runBd(['list', '--json', '--tree=false']);
+
+    expect(bdCalls().at(-1)).toContain('--tree=false');
+  });
+
+  test('asks bd for its flags once per command', async () => {
+    mockBd({ help: { list: '--tree', show: '--include-dependents' } });
+
+    await runBd(['list', '--tree=false']);
+    await runBd(['list', '--tree=false']);
+    await runBd(['show', 'UI-1', '--include-dependents']);
+
+    const help_calls = bdCalls().filter((args) => args.includes('--help'));
+    expect(help_calls).toHaveLength(2);
+  });
+});
+
+describe('getBdCapabilities', () => {
+  test.each([
+    ['1.0.0', true],
+    ['1.4.2', true],
+    ['1.10.0', true],
+    ['2.0.0-rc.1', true],
+    ['0.47.0', false],
+    ['0.63.3', false]
+  ])('judges version %s', async (version, bd_supported) => {
+    mockBd({ version });
+
+    const capabilities = await getBdCapabilities();
+
+    expect(capabilities).toEqual({
+      bd_version: version,
+      bd_minimum: '1.0.0',
+      bd_supported
+    });
+  });
+
+  test('passes on that bd was not found', async () => {
+    vi.stubEnv('BD_BIN', path.join(make_temp_dir(), 'bd'));
+
+    const capabilities = await getBdCapabilities();
+
+    expect(capabilities).toMatchObject({
+      message: expect.stringContaining('bd was not found')
+    });
+  });
+});
+
 describe('reads and writes', () => {
   test.each([
     [['list', '--json']],
@@ -461,6 +527,18 @@ describe('a locked database', () => {
     await runBd(['update', 'UI-1', '--status', 'open']);
 
     expect(mockedSpawn).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('errors of bd', () => {
+  test('leaves out the usage text bd prints after an error', async () => {
+    mockedSpawn.mockImplementation(() =>
+      makeFakeProc('', 'Error: unknown flag: --x\nUsage:\n  bd list [flags]', 1)
+    );
+
+    const res = await runBd(['list', '--x']);
+
+    expect(res.stderr).toBe('Error: unknown flag: --x\n');
   });
 });
 
