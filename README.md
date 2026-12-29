@@ -115,8 +115,8 @@ its spinner adds another 32 px.
 |                    |                                                                                                                                                                                      |
 | ------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | **Board**          | Blocked, Ready, In progress and Closed, plus a column for each of your own open statuses. Drag a card, or pick a column from its menu. A blocked card names the issues it waits for. |
-| **Issues**         | A table you can sort by any column and edit in place. Show open work, only what is ready, everything, or the statuses and types you pick.                                            |
-| **Epics**          | Every epic with its progress. Open one to see and edit its issues. The page remembers which ones you opened.                                                                         |
+| **Issues**         | One list in the order you pick. Change a row in place. Show open work, only what is ready, everything, or the statuses and types you pick.                                           |
+| **Epics**          | Every epic with a bead for each issue. Open one to see and edit its issues. The page remembers which ones you opened.                                                                |
 | **One issue**      | Edit the title, texts, status, priority, type, assignee, due date, labels and links. Write comments in Markdown.                                                                     |
 | **New issue**      | All fields at once, also the epic, the assignee, the labels and the due date.                                                                                                        |
 | **Search**         | <kbd>Ctrl</kbd> <kbd>K</kbd> finds issues by id, title, label, person or description, and runs commands.                                                                             |
@@ -132,7 +132,7 @@ its spinner adds another 32 px.
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="media/readme/epics-dark.webp">
-    <img src="media/readme/epics-light.webp" width="100%" alt="The Epics view. Each epic shows its issues as beads on a thread, with the finished ones filled in. One epic is open and lists its issues.">
+    <img src="media/readme/epics-light.webp" width="100%" alt="The Epics view. Each epic shows its issues as a row of beads, with the finished ones filled in. One epic is open and lists its issues.">
   </picture>
 </p>
 
