@@ -78,6 +78,31 @@ export function isSettableStatus(status) {
  */
 
 /**
+ * Read a list of custom statuses. Entries without a name, duplicates and names
+ * of built-in statuses are dropped.
+ *
+ * @param {unknown} value - The `custom_statuses` of `bd statuses --json` or of
+ * a `get-statuses` reply.
+ * @returns {CustomStatus[]}
+ */
+export function parseCustomStatusList(value) {
+  /** @type {CustomStatus[]} */
+  const statuses = [];
+  /** @type {Set<string>} */
+  const seen = new Set(STATUSES);
+  for (const entry of Array.isArray(value) ? value : []) {
+    const name = typeof entry?.name === 'string' ? entry.name.trim() : '';
+    if (name.length === 0 || seen.has(name)) {
+      continue;
+    }
+    seen.add(name);
+    const category = typeof entry.category === 'string' ? entry.category : '';
+    statuses.push({ name, category });
+  }
+  return statuses;
+}
+
+/**
  * @typedef {Object} RequestEnvelope
  * @property {string} id - Unique id to correlate request/response.
  * @property {MessageType} type - Message type.
@@ -103,23 +128,20 @@ export function isSettableStatus(status) {
 export const MESSAGE_TYPES = /** @type {const} */ ([
   // Answered at once, to find dead connections
   'ping',
-  'list-issues',
   'update-status',
   'edit-text',
   'update-priority',
   'update-type',
   'create-issue',
-  'list-ready',
   'dep-add',
   'dep-remove',
-  'epic-status',
   'update-assignee',
   'label-add',
   'label-remove',
   'list-labels',
   'subscribe-list',
   'unsubscribe-list',
-  // vNext per-subscription full-issue push events
+  // Pushes of a followed list
   'snapshot',
   'upsert',
   'delete',
@@ -133,8 +155,6 @@ export const MESSAGE_TYPES = /** @type {const} */ ([
   // Workspace management
   'list-workspaces',
   'set-workspace',
-  'get-workspace',
-  'workspace-changed',
   // bd's configured custom statuses
   'get-statuses',
   // The version of the installed bd

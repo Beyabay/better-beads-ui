@@ -170,3 +170,63 @@ test('a tab that closes while a list loads leaves nothing behind', async () => {
   await vi.waitFor(() => expect(fetchList).toHaveBeenCalled());
   expect(fetchList.mock.calls.map(([{ type }]) => type)).toEqual(['epics']);
 });
+
+test('two lists with the same filter share one load', async () => {
+  const release = hold('all-issues');
+  const both = Promise.all([
+    tab.request('subscribe-list', { id: 'issues', type: 'all-issues' }),
+    tab.request('subscribe-list', { id: 'catalog', type: 'all-issues' })
+  ]);
+  await vi.waitFor(() => expect(fetchList).toHaveBeenCalled());
+
+  release();
+  await both;
+
+  expect(fetchList).toHaveBeenCalledTimes(1);
+  expect(titlesPushed('issues')).toEqual(['all-issues']);
+  expect(titlesPushed('catalog')).toEqual(['all-issues']);
+});
+
+test('ping answers while a list is loading', async () => {
+  const release = hold('all-issues');
+  const loading = tab.request('subscribe-list', {
+    id: 'l',
+    type: 'all-issues'
+  });
+
+  const reply = await tab.request('ping');
+
+  expect(reply.ok).toBe(true);
+  release();
+  await loading;
+});
+
+test('every push names the filter it belongs to', async () => {
+  const items = (/** @type {string[]} */ ...ids) => ({
+    ok: /** @type {const} */ (true),
+    items: ids.map((id) => ({ id, updated_at: 1, closed_at: null }))
+  });
+  fetchList
+    .mockResolvedValueOnce(items('X-1'))
+    .mockResolvedValueOnce(items('X-2'))
+    .mockResolvedValueOnce({
+      ok: false,
+      error: { code: 'bd_error', message: 'disk full' }
+    });
+  const params = { closed: true, parent: 'X-9' };
+  await tab.request('subscribe-list', { id: 'l', type: 'all-issues', params });
+  reportChange();
+  await vi.waitFor(() => expect(tab.pushes('l')).toHaveLength(3));
+  reportChange();
+  await vi.waitFor(() => expect(tab.pushes('l')).toHaveLength(4));
+
+  const pushed = tab.pushes('l').map(({ type, key }) => [type, key]);
+
+  const key = 'all-issues?closed=true&parent=X-9';
+  expect(pushed).toEqual([
+    ['snapshot', key],
+    ['upsert', key],
+    ['delete', key],
+    ['list-error', key]
+  ]);
+});

@@ -1,8 +1,8 @@
 # DB Watching and Resolution
 
-The server watches the active beads database for changes and schedules a refresh
-of active list subscriptions. Clients receive `snapshot`/`upsert`/`delete`
-envelopes for their active subscriptions.
+The server watches the database of every workspace that a client is on, with one
+watcher per workspace. A change refreshes the lists that clients follow in that
+workspace. The watcher stops when the last client leaves.
 
 ## Resolution Order
 
@@ -10,7 +10,7 @@ The DB path is resolved to match beads CLI precedence:
 
 1. `--db <path>` flag (when forced by the server configuration)
 2. `BEADS_DB` environment variable
-3. Nearest `.beads/*.db` by walking up from the server `root_dir`
+3. Nearest `.beads/*.db` by walking up from the folder of the workspace
 4. Nearest `.beads/metadata.json`, which marks a workspace without a SQLite
    file, for example one on Dolt
 5. `~/.beads/default.db` fallback

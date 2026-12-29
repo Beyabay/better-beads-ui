@@ -302,13 +302,20 @@ try {
   assert.deepEqual(await readList('all-issues', { parent: epic.id }), []);
   const [closed_child] = await readList('all-issues', {
     parent: epic.id,
-    closed: true
+    closed: true,
+    full: true
   });
   assert.equal(closed_child.id, child.id);
   assert.equal(closed_child.description, '- first item');
   assert.deepEqual(closed_child.labels, ['one', 'two, with a comma']);
   assert.equal(closed_child.assignee, 'compat-reader');
   assert.ok(closed_child.due_at);
+  const [row] = await readList('all-issues', { parent: epic.id, closed: true });
+  for (const name of Object.keys(closed_child)) {
+    if (name !== 'description') {
+      assert.deepEqual(row[name], closed_child[name], `a row keeps ${name}`);
+    }
+  }
   await request('set-workspace', { path: workspace });
   assert.equal((await readList('all-issues')).length, 9);
 

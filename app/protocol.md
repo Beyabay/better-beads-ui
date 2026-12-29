@@ -1,112 +1,126 @@
-# beads-ui WebSocket Protocol (v2.0.0)
+# WebSocket protocol
 
-Note (2025-10-26)
+The browser and the local server exchange JSON text frames over one WebSocket
+connection, `/ws`. Messages are defined in `app/protocol.js`. How followed lists
+are kept up to date is described in `docs/protocol/issues-push-v2.md`.
 
-- The server no longer implements legacy read RPCs `list-issues` and
-  `epic-status`. Clients must use the push-only protocol described in
-  `docs/protocol/issues-push-v2.md` (subscribe-list with per-subscription events
-  snapshot/upsert/delete). The shapes below are retained for historical
-  reference of v1.
+## Envelopes
 
-This document defines the JSON messages exchanged between the browser client and
-the local server.
+- Request: `{ id: string, type: string, payload?: object }`
+- Reply: `{ id, ok: true, type, payload }` or
+  `{ id, ok: false, type, error: { code, message, details? } }`, with the `id`
+  and `type` of the request
+- Push: the shape of a reply with `ok: true` and an `id` of its own. The types
+  are `snapshot`, `upsert`, `delete` and `list-error`.
 
-- Transport: single WebSocket connection
-- Encoding: JSON text frames
-- Correlation: all request/response pairs share the same `id`
+Requests do not wait for each other, so replies may arrive in another order.
 
-## Envelope Shapes
+## Connection
 
-- RequestEnvelope: `{ id: string, type: string, payload?: any }`
-- ReplyEnvelope:
-  `{ id: string, ok: boolean, type: string, payload?: any, error?: { code: string, message: string, details?: any } }`
+- `ping` payload: `{}`. Reply payload: `{ ts: number }`. Answered at once, also
+  while `bd` is busy.
+- Every connection has a workspace of its own. It starts in the folder the
+  server was started for. After a reconnect the client sends `set-workspace`
+  again.
+- A message over 4 MB ends the connection.
 
-Server may send unsolicited events (e.g., subscription
-`snapshot`/`upsert`/`delete`) using the ReplyEnvelope shape with `ok: true` and
-a generated `id`.
+## Workspaces
 
-## Message Types
-
-- Removed in v2: `list-issues` (use subscriptions + push stores)
-- `update-status` payload:
-  `{ id: string, status: 'open'|'in_progress'|'blocked'|'deferred'|'closed' }`
-  (bd's `pinned` and `hooked` statuses are machine-managed and rejected here),
-  or any custom status the workspace configures in bd's `status.custom`
-- `get-statuses` payload: `{}`. Reply payload:
-  `{ custom_statuses: Array<{ name: string, category: string }> }`, the custom
-  statuses `bd statuses --json` reports for the current workspace (empty when
-  none are configured or bd has no `statuses` command)
-- `get-capabilities` payload: `{}`. Reply payload:
-  `{ bd_version: string, bd_minimum: string, bd_supported: boolean }`. The reply
-  is a `bd_error` when bd is not installed.
-- `list-error` (server event) payload:
-  `{ id: string, error: { code: string, message: string, details?: any } }`. The
-  list `id` could not be refreshed, for example because `bd` failed. It keeps
-  the issues of the last refresh until the next one succeeds.
-- `edit-text` payload:
-  `{ id: string, field: 'title'|'description'|'acceptance'|'notes'|'design', value: string }`
-- `update-priority` payload: `{ id: string, priority: 0|1|2|3|4 }`
-- `create-issue` payload:
-  `{ title: string, type?: 'bug'|'feature'|'task'|'epic'|'chore', priority?: 0|1|2|3|4, description?: string, labels?: string[], assignee?: string, parent?: string, due?: string }`,
-  where `parent` is the id of an epic and `due` a date (`YYYY-MM-DD`). Reply
-  payload: `{ created: true, id: string }`
-- `update-due` payload: `{ id: string, due: string }`, where `due` is the picked
-  day (`YYYY-MM-DD`) or `''` to clear it. The server stores 10:00 UTC of that
-  day. Reply payload is the updated issue.
-- `jira-status` payload: `{}`. Reply payload:
-  `{ configured: boolean, last_sync: string, pending_push: number }`.
-- `jira-pull` payload: `{}`. Imports from Jira. Reply payload:
-  `{ summary: string }`, the output of `bd`.
-- `jira-push` payload: `{ id: string }`. Sends that one issue to Jira. Reply
-  payload: `{ summary: string }`. The server runs `jira-pull` and `jira-push`
-  only for these messages.
-- `list-ready` payload: `{}`
-- Removed in v2: `subscribe-updates` and the `issues-changed` event. All list
-  and detail updates flow via per-subscription push envelopes
-  (`snapshot`/`upsert`/`delete`).
-- `dep-add` payload: `{ a: string, b: string, view_id?: string }` where `a`
-  depends on `b` (i.e., `a` is blocked by `b`). Reply payload is the updated
-  issue for `view_id` (or `a` when omitted).
-- `dep-remove` payload: `{ a: string, b: string, view_id?: string }` removing
-  the `a` depends on `b` link. Reply payload is the updated issue for `view_id`
-  (or `a`).
-- `subscribe-list` with type `all-issues` takes the optional params
-  `{ closed?: boolean, parent?: string }`. With `closed` the list holds every
-  issue, closed ones included, without a limit. With `parent`, the id of an
-  epic, it holds only the children of that epic.
-- `list-labels` payload: `{}`. Reply payload is the labels in use in the current
-  workspace, sorted: `string[]`.
+- `set-workspace` payload: `{ path: string }`. Reply payload:
+  `{ changed: boolean, workspace: { root_dir: string, db_path: string } }`.
+  Moves this connection only. With `changed: true` it follows no lists anymore,
+  not even those that were still loading, and subscribes again. With
+  `changed: false` its lists go on.
 - `list-workspaces` payload: `{}`. Reply payload:
-  `{ workspaces: Workspace[], current }` where `Workspace` is
-  `{ path: string, database: string, pid: number, version: string, branch?: string }`.
-- `get-workspace` payload: `{}`. Reply payload, also the `current` above:
-  `{ root_dir: string, db_path: string, branch?: string }`. `branch` is the git
-  branch checked out in the folder. It is absent outside a git repository and
-  for a detached HEAD.
+  `{ workspaces: Workspace[], current }`. A `Workspace` is
+  `{ path, database, pid, version, branch? }`. `current` is the workspace of
+  this connection: `{ root_dir, db_path, branch? }`. `branch` is the git branch
+  checked out in the folder. It is absent outside a git repository and for a
+  detached HEAD.
 
-## Mapping to `bd` CLI
+## Lists
 
-- Removed in v2: `list-issues` → use subscriptions and push
-  (`docs/protocol/issues-push-v2.md`)
-- `update-status` → `bd update <id> --status <status>`
-- `edit-text` → `bd update <id> --title <t>` or `--description <d>` or
-  `--acceptance-criteria <a>` or `--notes <n>` or `--design <z>`
-- `update-priority` → `bd update <id> --priority <n>`
-- `create-issue` →
-  `bd create --json --title=<t> --type=<type> --priority=<n> --description=<d> --labels=<csv> --assignee=<a> --parent=<id> --due=<day>T10:00:00Z`
-- `update-due` → `bd update <id> --due <day>T10:00:00Z`, or `--due ''`
-- `jira-status` → `bd jira status --json`
-- `jira-pull` → `bd jira sync --pull`
-- `jira-push` → `bd jira push <id>`
-- `list-ready` → `bd ready --json`
-- `list-labels` → `bd label list-all --json`
-- `get-statuses` → `bd statuses --json`
-- `get-capabilities` → `bd version`
+- `subscribe-list` payload: `{ id: string, type: string, params?: object }`. The
+  client picks the `id`. Reply payload: `{ id, key }`, or
+  `{ id, superseded: true }`.
+- `unsubscribe-list` payload: `{ id: string }`. Reply payload:
+  `{ id, unsubscribed: boolean }`.
+
+| Type                    | Params                        | Issues                                                                                                    |
+| ----------------------- | ----------------------------- | --------------------------------------------------------------------------------------------------------- |
+| `all-issues`            | `closed?`, `parent?`, `full?` | Open ones. `closed: true` adds the closed ones. `parent` keeps the children of one epic.                  |
+| `ready-issues`          |                               | Open ones that nothing blocks                                                                             |
+| `blocked-issues`        |                               | Open ones that wait for another issue                                                                     |
+| `status-blocked-issues` |                               | Status `blocked`                                                                                          |
+| `in-progress-issues`    |                               | Status `in_progress`                                                                                      |
+| `custom-status-issues`  |                               | An open custom status                                                                                     |
+| `closed-issues`         | `since?` (epoch ms)           | `closed` or a custom status of the category `done`. `since` keeps those finished at or after that moment. |
+| `epics`                 |                               | Epics with `total_children` and `closed_children`                                                         |
+| `issue-detail`          | `id`                          | One issue with its dependencies and dependents                                                            |
+
+The rows of `all-issues`, `ready-issues`, `status-blocked-issues`,
+`in-progress-issues`, `custom-status-issues` and `closed-issues` come without
+`description`, `design`, `acceptance_criteria` and `notes`. `full: true` brings
+the texts back for `all-issues`. A `bd` older than `--brief` always sends them.
+
+`bd` stores no closing time for a custom status, so `since` compares
+`updated_at` where `closed_at` is `null`.
+
+A type or param that is not in the table is a `bad_request`.
+
+## Reading
+
+- `get-comments` payload: `{ id: string }`. Reply payload: `Comment[]`
+- `list-labels` payload: `{}`. Reply payload: the labels in use, sorted:
+  `string[]`
+- `get-statuses` payload: `{}`. Reply payload:
+  `{ custom_statuses: Array<{ name: string, category: string }> }`. Empty when
+  none are configured or `bd` has no `statuses` command.
+- `get-capabilities` payload: `{}`. Reply payload:
+  `{ bd_version: string, bd_minimum: string, bd_supported: boolean }`. A
+  `bd_error` when `bd` is not installed.
+- `jira-status` payload: `{}`. Reply payload:
+  `{ configured: boolean, last_sync: string, pending_push: number }`
+
+## Editing
+
+These reply with the issue after the edit, as `issue-detail` has it: one object,
+with times in epoch ms.
+
+- `update-status` payload: `{ id, status }`. The status is `open`,
+  `in_progress`, `blocked`, `deferred`, `closed` or a custom status of the
+  workspace. `pinned` and `hooked` belong to `bd` and are refused.
+- `update-priority` payload: `{ id, priority: 0|1|2|3|4 }`
+- `update-type` payload: `{ id, type }`
+- `update-assignee` payload: `{ id, assignee: string }`. `''` clears it.
+- `update-due` payload: `{ id, due: string }`. The picked day (`YYYY-MM-DD`), or
+  `''` to clear it. The server stores 10:00 UTC of that day.
+- `edit-text` payload:
+  `{ id, field: 'title'|'description'|'acceptance'|'notes'|'design', value: string }`
+- `label-add` and `label-remove` payload: `{ id, label: string }`
+- `dep-add` and `dep-remove` payload: `{ a, b, view_id? }`. `a` depends on `b`.
+  The reply is the issue `view_id`, or `a` without it.
+
+These have replies of their own.
+
+- `create-issue` payload:
+  `{ title, type?, priority?, description?, labels?: string[], assignee?, parent?, due? }`.
+  `parent` is the id of an epic. Reply payload: `{ created: true, id: string }`
+- `delete-issue` payload: `{ id }`. Reply payload:
+  `{ deleted: true, id: string }`
+- `add-comment` payload: `{ id, text: string }`. Reply payload: `Comment[]`
+- `jira-pull` payload: `{}`. Imports from Jira. Reply payload:
+  `{ summary: string }`, the output of `bd`
+- `jira-push` payload: `{ id }`. Sends that one issue to Jira. Reply payload:
+  `{ summary: string }`. The server runs `jira-pull` and `jira-push` only for
+  these messages.
 
 ## Errors
 
-Errors follow the shape `{ code, message, details? }`. Common codes:
-
-- `bad_request` – malformed payload or unknown type
-- `not_found` – entity not found (e.g., issue id)
-- `bd_error` – underlying `bd` command failed
+- `bad_request`: the message breaks the protocol. Nothing was run.
+- `not_found`: there is no such issue to follow. An edit of a missing issue is a
+  `bd_error`.
+- `bd_error`: `bd` failed. The message is what `bd` printed.
+- `unknown_type`: the server does not know the message type.
+- `bad_json`: the frame is not JSON.
+- `internal_error`: a fault in the server, which also logs it.

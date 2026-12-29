@@ -3,10 +3,12 @@
  */
 import { execFileSync } from 'node:child_process';
 import { mkdtempSync, rmSync } from 'node:fs';
+import { createServer } from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import { afterAll, beforeAll, describe, expect, test } from 'vitest';
-import { updateDue } from './due.js';
+import { requestOnce } from '../test/ws-client.js';
+import { attachWsServer } from './ws.js';
 
 const bd_bin = process.env.BD_BIN || 'bd';
 
@@ -36,6 +38,7 @@ describe.skipIf(!hasBd())('update-due with bd', { timeout: 60_000 }, () => {
       encoding: 'utf8'
     });
     id = JSON.parse(created).id;
+    attachWsServer(createServer(), { root_dir: cwd });
   }, 60_000);
 
   afterAll(() => {
@@ -43,12 +46,12 @@ describe.skipIf(!hasBd())('update-due with bd', { timeout: 60_000 }, () => {
   });
 
   test('sets and then clears the due date', async () => {
-    const set = await updateDue({ id, due: '2027-03-10' }, { cwd });
-    const cleared = await updateDue({ id, due: '' }, { cwd });
+    const set = await requestOnce('update-due', { id, due: '2027-03-10' });
+    const cleared = await requestOnce('update-due', { id, due: '' });
 
     expect(set).toMatchObject({
       ok: true,
-      value: [{ id, due_at: '2027-03-10T10:00:00Z' }]
+      payload: { id, due_at: '2027-03-10T10:00:00Z' }
     });
     expect(cleared.ok).toBe(true);
     expect(JSON.stringify(cleared)).not.toContain('due_at');

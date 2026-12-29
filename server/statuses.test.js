@@ -1,10 +1,7 @@
 import { beforeEach, describe, expect, test, vi } from 'vitest';
+import { parseCustomStatusList } from '../app/protocol.js';
 import { runBdJson } from './bd.js';
-import {
-  clearCustomStatusesCache,
-  getCustomStatuses,
-  parseCustomStatuses
-} from './statuses.js';
+import { clearCustomStatusesCache, getCustomStatuses } from './statuses.js';
 
 vi.mock('./bd.js', () => ({ runBdJson: vi.fn() }));
 
@@ -22,29 +19,20 @@ describe('custom statuses from bd', () => {
     clearCustomStatusesCache();
   });
 
-  test('parses the custom statuses of `bd statuses --json`', () => {
-    expect(parseCustomStatuses(BD_STATUSES)).toEqual([
-      { name: 'awaiting-owner', category: 'frozen' },
-      { name: 'resolved', category: 'done' }
-    ]);
-  });
-
   test('drops unnamed, duplicate and built-in-shadowing entries', () => {
-    const parsed = parseCustomStatuses({
-      custom_statuses: [
-        { name: 'closed', category: 'done' },
-        { category: 'wip' },
-        { name: 'paused' },
-        { name: 'paused', category: 'active' }
-      ]
-    });
+    const parsed = parseCustomStatusList([
+      { name: 'closed', category: 'done' },
+      { category: 'wip' },
+      { name: ' paused ' },
+      { name: 'paused', category: 'active' }
+    ]);
 
     expect(parsed).toEqual([{ name: 'paused', category: '' }]);
   });
 
   test('returns no custom statuses for unexpected output', () => {
-    expect(parseCustomStatuses(null)).toEqual([]);
-    expect(parseCustomStatuses({ custom_statuses: 'x' })).toEqual([]);
+    expect(parseCustomStatusList(null)).toEqual([]);
+    expect(parseCustomStatusList('x')).toEqual([]);
   });
 
   test('asks bd for the workspace statuses', async () => {

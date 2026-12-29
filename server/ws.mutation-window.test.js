@@ -1,6 +1,6 @@
 import { createServer } from 'node:http';
 import { beforeEach, describe, expect, test, vi } from 'vitest';
-import { runBdJson } from './bd.js';
+import { runBd } from './bd.js';
 import { fetchListForSubscription } from './list-adapters.js';
 import { attachWsServer, handleMessage } from './ws.js';
 
@@ -72,8 +72,8 @@ async function subscribeTwoLists() {
   );
 }
 
-describe('mutation window gating', () => {
-  test('watcher-first resolves gate and refreshes once', async () => {
+describe('refresh after an edit', () => {
+  test('refreshes once when the watcher reports the edit', async () => {
     startServer();
 
     await subscribeTwoLists();
@@ -85,8 +85,11 @@ describe('mutation window gating', () => {
     mFetch.mockClear();
 
     // Prepare mutation stubs
-    const mJson = /** @type {import('vitest').Mock} */ (runBdJson);
-    mJson.mockResolvedValueOnce({ code: 0, stdoutJson: { id: 'UI-99' } });
+    vi.mocked(runBd).mockResolvedValueOnce({
+      code: 0,
+      stdout: '{"id":"UI-99"}',
+      stderr: ''
+    });
 
     // Fire a mutation
     const ws = makeSocket();
@@ -104,15 +107,13 @@ describe('mutation window gating', () => {
     // Simulate watcher event arriving before timeout
     reportChange();
 
-    // Allow pending promises and microtasks to flush
-    await vi.advanceTimersByTimeAsync(0);
-    await Promise.resolve();
+    await vi.advanceTimersByTimeAsync(1000);
 
     // Exactly one refresh pass over active specs
     expect(mFetch.mock.calls.length).toBe(2);
   });
 
-  test('timeout-first triggers refresh after 500ms', async () => {
+  test('refreshes after 500 ms when the watcher reports nothing', async () => {
     startServer();
 
     await subscribeTwoLists();
@@ -122,8 +123,11 @@ describe('mutation window gating', () => {
     );
     mFetch.mockClear();
 
-    const mJson = /** @type {import('vitest').Mock} */ (runBdJson);
-    mJson.mockResolvedValueOnce({ code: 0, stdoutJson: { id: 'UI-100' } });
+    vi.mocked(runBd).mockResolvedValueOnce({
+      code: 0,
+      stdout: '{"id":"UI-100"}',
+      stderr: ''
+    });
 
     const ws = makeSocket();
     await handleMessage(
