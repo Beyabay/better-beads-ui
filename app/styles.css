@@ -1509,7 +1509,6 @@ tr:hover .row-title__edit,
   font-weight: 600;
   line-height: 21px;
   overflow-wrap: anywhere;
-  text-wrap: pretty;
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 4;
 }
