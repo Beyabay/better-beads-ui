@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, test, vi } from 'vitest';
+import { CATALOG_ID } from '../data/catalog.js';
 import { createSubscriptionIssueStores } from '../data/subscription-issue-stores.js';
 import { listsFor } from '../data/view-lists.js';
 import { createBoardView } from './board.js';
@@ -34,7 +35,7 @@ async function setup(transport, fields = {}, list = 'tab:board:ready') {
     issue_stores
   );
   await view.load();
-  return { mount, goto_issue };
+  return { mount, goto_issue, issue_stores };
 }
 
 function moveSelect() {
@@ -105,6 +106,26 @@ describe('views/board: move an issue without dragging', () => {
     await vi.waitFor(() => expect(toastText()).toContain('boom'));
     expect(moveSelect().selectedOptions[0].textContent?.trim()).toBe('Ready');
   });
+
+  test('keeps the keyboard on the issue when its card goes to another column', async () => {
+    let refuse = () => {};
+    await setup(
+      () =>
+        new Promise((_, reject) => {
+          refuse = () => reject(new Error('boom'));
+        })
+    );
+    moveSelect().focus();
+
+    moveTo('Closed');
+    expect(document.querySelector('#closed-col select')).not.toBeNull();
+    expect(document.activeElement).toBe(moveSelect());
+
+    refuse();
+    await vi.waitFor(() => expect(toastText()).toContain('boom'));
+    expect(moveSelect().closest('section')?.id).toBe('ready-col');
+    expect(document.activeElement).toBe(moveSelect());
+  });
 });
 
 describe('views/board: a card that was just moved', () => {
@@ -123,6 +144,26 @@ describe('views/board: a card that was just moved', () => {
 
     expect(idsIn('in-progress-col')).toEqual(['UI-1']);
     expect(idsIn('ready-col')).toEqual([]);
+  });
+
+  test('is in one lane, with the focus, while the lists of the server arrive', async () => {
+    const { mount, issue_stores } = await setup(async () => null);
+    const moved = { ...ISSUE, status: 'in_progress' };
+    moveSelect().focus();
+    moveTo('In progress');
+
+    issue_stores.getStore(CATALOG_ID)?.applyPush({
+      type: 'snapshot',
+      id: CATALOG_ID,
+      revision: 2,
+      issues: [{ ...moved, id: 'UI-0', priority: 0 }, moved]
+    });
+
+    await vi.waitFor(() =>
+      expect(mount.querySelector('[data-issue-id="UI-0"]')).not.toBeNull()
+    );
+    expect(mount.querySelectorAll('[data-issue-id="UI-1"]').length).toBe(1);
+    expect(document.activeElement).toBe(moveSelect());
   });
 
   test('goes back when the server refuses', async () => {

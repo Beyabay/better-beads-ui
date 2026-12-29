@@ -127,7 +127,7 @@ function boardLanes() {
       title: statusLabel(status),
       status,
       is_by_status: true,
-      empty: `Nothing ${statusLabel(status).toLowerCase()}`
+      empty: 'Nothing here'
     })),
     CLOSED_LANE
   ];
@@ -229,20 +229,28 @@ export function createBoardView(
       return;
     }
     const { issue, lane_id } = move;
+    const holds = (/** @type {IssueLite[]} */ items) =>
+      items.some((it) => it.id === issue.id);
+    const old_lanes = [...by_lane].filter(
+      ([id, items]) =>
+        id !== lane_id &&
+        !(id === BLOCKED_LANE.id && issue.blocked_by?.length) &&
+        holds(items)
+    );
     const target = by_lane.get(lane_id) || [];
-    if (target.some((it) => it.id === issue.id)) {
+    if (holds(target) && old_lanes.length === 0) {
       move = null;
       return;
     }
-    for (const [id, items] of by_lane) {
-      if (id !== BLOCKED_LANE.id || !issue.blocked_by?.length) {
-        by_lane.set(
-          id,
-          items.filter((it) => it.id !== issue.id)
-        );
-      }
+    for (const [id, items] of old_lanes) {
+      by_lane.set(
+        id,
+        items.filter((it) => it.id !== issue.id)
+      );
     }
-    by_lane.set(lane_id, [issue, ...target]);
+    if (!holds(target)) {
+      by_lane.set(lane_id, [issue, ...target]);
+    }
   }
 
   function template() {
@@ -453,7 +461,11 @@ export function createBoardView(
           ${icon('more')}
           <select
             aria-label="Move ${it.id} to another column"
-            @change=${(/** @type {Event} */ ev) => onMoveSelect(ev, it.id)}
+            @change=${(/** @type {Event} */ ev) =>
+              moveIssue(
+                it.id,
+                /** @type {HTMLSelectElement} */ (ev.currentTarget).value
+              )}
           >
             ${lanes.map(
               (o) =>
@@ -512,15 +524,6 @@ export function createBoardView(
   }
 
   /**
-   * @param {Event} ev
-   * @param {string} id
-   */
-  function onMoveSelect(ev, id) {
-    const select = /** @type {HTMLSelectElement} */ (ev.currentTarget);
-    void moveIssue(id, select.value);
-  }
-
-  /**
    * Set the status that puts an issue in another lane.
    *
    * @param {string} id
@@ -565,7 +568,6 @@ export function createBoardView(
       log('update-status failed: %o', err);
       showToast(errorText(err, 'The issue was not moved'), 'error');
       forgetMove();
-      doRender();
     }
   }
 
@@ -625,7 +627,6 @@ export function createBoardView(
     }
   }
 
-  /** Show which card belongs to the open issue. */
   function markOpenIssue() {
     const { selected_id } = store.getState();
     for (const card of Array.from(
@@ -638,8 +639,28 @@ export function createBoardView(
     }
   }
 
+  /**
+   * A card loses the focus when it goes to another place on the board.
+   *
+   * @param {Element | null} before - What had the focus before the render.
+   */
+  function keepFocus(before) {
+    const id = before?.closest('.board-card')?.getAttribute('data-issue-id');
+    if (!before || !id || document.activeElement === before) {
+      return;
+    }
+    const card = Array.from(mount_element.querySelectorAll('.board-card')).find(
+      (it) => it.getAttribute('data-issue-id') === id
+    );
+    const target =
+      before.tagName === 'SELECT' ? card?.querySelector('select') : card;
+    /** @type {HTMLElement | null | undefined} */ (target)?.focus();
+  }
+
   function doRender() {
+    const focused = document.activeElement;
     render(template(), mount_element);
+    keepFocus(focused);
     markOpenIssue();
     startAtReady();
     markCurrentLane();
