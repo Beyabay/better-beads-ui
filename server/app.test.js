@@ -48,6 +48,16 @@ describe('server app responses', () => {
     return { headers: res.headers, body };
   }
 
+  test('names the app and its process in the health check', async () => {
+    const { body } = await request('/healthz');
+
+    expect(JSON.parse(body)).toEqual({
+      ok: true,
+      name: 'better-beads-ui',
+      pid: process.pid
+    });
+  });
+
   test('forbids other websites to show the page in a frame', async () => {
     const { headers } = await request('/');
 

@@ -1,3 +1,5 @@
+import { spawn } from 'node:child_process';
+import { once } from 'node:events';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -5,19 +7,20 @@ import {
   afterAll,
   afterEach,
   beforeAll,
+  beforeEach,
   describe,
   expect,
   test,
   vi
 } from 'vitest';
+import { freePort } from '../../test/free-port.js';
 import { handleRestart, handleStart, handleStop } from './commands.js';
 import * as daemon from './daemon.js';
 
-// Mock browser open + readiness wait to avoid external effects and flakiness
-vi.mock('./open.js', () => ({
-  openUrl: async () => true,
-  waitForServer: async () => {},
-  registerWorkspaceWithServer: async () => true
+// Mock browser open to avoid external effects
+vi.mock('./open.js', async (importOriginal) => ({
+  .../** @type {object} */ (await importOriginal()),
+  openUrl: async () => true
 }));
 
 // Mock db resolution to avoid file system dependencies
@@ -39,7 +42,7 @@ let tmp_runtime_dir;
 /** @type {Record<string, string | undefined>} */
 let prev_env;
 
-beforeAll(() => {
+beforeAll(async () => {
   // Snapshot selected env vars to restore later
   prev_env = {
     BDUI_RUNTIME_DIR: process.env.BDUI_RUNTIME_DIR,
@@ -48,8 +51,7 @@ beforeAll(() => {
 
   tmp_runtime_dir = fs.mkdtempSync(path.join(os.tmpdir(), 'bdui-it-'));
   process.env.BDUI_RUNTIME_DIR = tmp_runtime_dir;
-  // Use port 0 so OS assigns an ephemeral port; URL printing still occurs
-  process.env.PORT = '0';
+  process.env.PORT = String(await freePort());
   vi.spyOn(console, 'log').mockImplementation(() => {});
 });
 
@@ -144,5 +146,42 @@ describe('commands integration', () => {
 
     // cleanup
     await handleStop();
+  });
+
+  describe('with the process id of another program', () => {
+    /** @type {import('node:child_process').ChildProcess} */
+    let program;
+
+    beforeEach(async () => {
+      program = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)']);
+      await once(program, 'spawn');
+      daemon.writePidFile(Number(program.pid));
+      daemon.writeServerAddress({
+        host: '127.0.0.1',
+        port: Number(process.env.PORT)
+      });
+      vi.spyOn(console, 'error').mockImplementation(() => {});
+    });
+
+    afterEach(() => {
+      program.kill();
+    });
+
+    test('stop leaves the program running', async () => {
+      const code = await handleStop();
+
+      expect(code).toBe(2);
+      expect(daemon.isProcessRunning(Number(program.pid))).toBe(true);
+    });
+
+    test('start starts a server', async () => {
+      vi.spyOn(daemon, 'printServerUrl').mockImplementation(() => {});
+
+      const code = await handleStart();
+
+      expect(code).toBe(0);
+      expect(daemon.readPidFile()).not.toBe(program.pid);
+      expect(await handleStop()).toBe(0);
+    });
   });
 });

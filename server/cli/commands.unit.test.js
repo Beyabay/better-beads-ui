@@ -17,7 +17,7 @@ import * as open from './open.js';
 // Mock open.js to avoid external effects
 vi.mock('./open.js', () => ({
   openUrl: async () => true,
-  waitForServer: async () => {},
+  isServerProcess: vi.fn(async () => true),
   fetchWorkspacesFromServer: vi.fn(async () => []),
   registerWorkspaceWithServer: vi.fn(async () => true)
 }));
@@ -321,7 +321,7 @@ describe('handleRestart (unit)', () => {
     );
   });
 
-  test('falls back to default when port detection fails', async () => {
+  test('keeps the default port when port detection fails', async () => {
     vi.spyOn(daemon, 'readPidFile')
       .mockReturnValueOnce(3333)
       .mockReturnValueOnce(3333)
@@ -342,9 +342,8 @@ describe('handleRestart (unit)', () => {
     const code = await handleRestart();
 
     expect(code).toBe(0);
-    // port should not be set — falls through to default
-    expect(start_daemon.mock.calls[0]?.[0]).toEqual(
-      expect.not.objectContaining({ port: expect.any(Number) })
+    expect(start_daemon).toHaveBeenCalledWith(
+      expect.objectContaining({ port: 3000 })
     );
   });
 
