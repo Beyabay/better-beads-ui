@@ -140,9 +140,23 @@ export function bootstrap(root_element) {
     }
 
     const client = createWsClient();
-    const tracked_send = activity.wrapSend((type, payload) =>
-      client.send(type, payload)
-    );
+    /**
+     * True from a lost connection until the new one is in the workspace of
+     * this page. An edit sent in between could land in another project.
+     */
+    let is_away = false;
+    /**
+     * @param {MessageType} type
+     * @param {unknown} [payload]
+     */
+    const sendInWorkspace = (type, payload) =>
+      is_away
+        ? Promise.reject({
+            code: 'disconnected',
+            message: 'Not connected. Try again in a moment.'
+          })
+        : client.send(type, payload);
+    const tracked_send = activity.wrapSend(sendInWorkspace);
     const sub_issue_stores = createSubscriptionIssueStores();
     const lists = createLiveLists({
       send: tracked_send,
@@ -382,39 +396,59 @@ export function bootstrap(root_element) {
       }
     }
 
-    let had_disconnect = false;
-    if (typeof client.onConnection === 'function') {
-      /** @type {(s: 'connecting'|'open'|'closed'|'reconnecting') => void} */
-      const onConn = (s) => {
-        log('ws state %s', s);
-        if ((s === 'closed' || s === 'reconnecting') && !had_disconnect) {
-          had_disconnect = true;
-          showToast('Connection lost. Reconnecting…', 'error', 4000);
-        } else if (s === 'open' && had_disconnect) {
-          had_disconnect = false;
-          resumeConnection();
-          showToast('Reconnected', 'success', 2200);
-        }
-      };
-      client.onConnection(onConn);
-    }
+    let is_connected = true;
+    client.onConnection?.((/** @type {string} */ connection) => {
+      log('ws state %s', connection);
+      is_connected = connection === 'open';
+      if (is_connected && is_away) {
+        void resumeConnection();
+      } else if (
+        (connection === 'closed' || connection === 'reconnecting') &&
+        !is_away
+      ) {
+        is_away = true;
+        showToast('Connection lost. Reconnecting…', 'error', 4000);
+      }
+    });
+
     /**
      * A new connection starts in the start folder of the server and follows no
-     * list. This runs before anything that waited for the connection is sent,
-     * so an edit never lands in another project.
+     * list.
      */
-    function resumeConnection() {
+    async function resumeConnection() {
       const { current } = store.getState().workspace;
+      let is_same = true;
+      try {
+        if (current) {
+          await client.send('set-workspace', { path: current.path });
+        }
+      } catch (err) {
+        if (isDisconnected(err)) {
+          return;
+        }
+        // The project is gone from the server: show the one it does have.
+        is_same = false;
+        showToast(errorText(err, 'The project could not be opened'), 'error');
+        closeDetail();
+        await loadWorkspaces();
+        if (!is_connected) {
+          return;
+        }
+      }
+      is_away = false;
+      if (is_same) {
+        lists.resume();
+        showToast('Reconnected', 'success', 2200);
+      } else {
+        lists.restart();
+      }
       if (current) {
-        client.send('set-workspace', { path: current.path }).catch((err) => {
-          showToast(errorText(err, 'The project could not be opened'), 'error');
-        });
         loadSettings();
       } else {
         void loadWorkspaces();
       }
-      lists.resume();
     }
+
     const store = createStore(loadPreferences());
     savePreferences(store);
     // A link can also arrive in a loaded tab: pasted into the address bar,
@@ -542,7 +576,7 @@ export function bootstrap(root_element) {
      */
     const detail_transport = async (type, payload) => {
       if (type === 'get-comments') {
-        return client.send(/** @type {MessageType} */ (type), payload);
+        return sendInWorkspace(/** @type {MessageType} */ (type), payload);
       }
       return transport(type, payload);
     };
