@@ -68,18 +68,9 @@ export function activeFilters({ view, filters }, titleOf = () => undefined) {
   ].filter((words) => typeof words === 'string' && words !== '');
 }
 
-/**
- * @returns {HTMLDialogElement | null}
- */
-function visiblePanel() {
-  return document.querySelector('.route:not([hidden]) dialog.filters');
-}
-
-/**
- * Open the filters of the view on the screen.
- */
 export function openFilters() {
-  const panel = visiblePanel();
+  /** @type {HTMLDialogElement | null} */
+  const panel = document.querySelector('.route:not([hidden]) dialog.filters');
   if (!panel) {
     return;
   }
@@ -264,7 +255,7 @@ export function filterBar({
     >
       <div class="filters__panel">
         <header class="filters__head">
-          <h2 class="filters__title" tabindex="-1" autofocus>Filter</h2>
+          <p class="filters__title" tabindex="-1" autofocus>Filter</p>
           <button
             type="button"
             class="icon-button"
@@ -353,8 +344,7 @@ export function filterBar({
 }
 
 /**
- * What a row shows besides its title. A card of the board shows it when it is
- * pointed at.
+ * What a row of a list shows besides its title.
  *
  * @param {FilterStore} store
  */
