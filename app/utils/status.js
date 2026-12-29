@@ -17,7 +17,7 @@ export { SETTABLE_STATUSES, STATUSES, isSettableStatus };
  * membership. There is no `all` member — an empty selection *is* "all
  * issues".
  *
- * @typedef {'ready' | Status | string} StatusFilter
+ * @typedef {'ready' | 'all' | Status | string} StatusFilter
  */
 
 /**
@@ -126,12 +126,13 @@ export const FILTERABLE_STATUSES = STATUSES.filter((s) => s !== 'hooked');
  *
  * @type {readonly StatusFilter[]}
  */
-const STATUS_FILTER_VALUES = ['ready', ...STATUSES];
+const STATUS_FILTER_VALUES = ['ready', 'all', ...STATUSES];
 
 /**
  * Normalize any stored, persisted or legacy status filter into the canonical
- * array form and enforce the model's invariant: the result is either exactly
- * `['ready']` or a subset of the stored statuses, never a mix.
+ * array form and enforce the model's invariant: the result is exactly
+ * `['ready']`, exactly `['all']` or a subset of the stored statuses, never a
+ * mix.
  *
  * `ready` is not a per-row predicate — readiness is a top-level membership
  * concept the server answers with its own list, and a list row carries no
@@ -139,8 +140,11 @@ const STATUS_FILTER_VALUES = ['ready', ...STATUSES];
  * a union with stored statuses; a mixed value resolves to the stored statuses,
  * which are the narrower, evaluable half of the selection.
  *
+ * `['all']` asks for closed issues too. An empty selection is the default list,
+ * which holds the open ones.
+ *
  * Accepts the legacy scalar form (`'open'`, `'all'`) so a selection persisted
- * by an older build survives the upgrade.
+ * by an older build survives the upgrade. There, `'all'` meant no filter.
  *
  * @param {unknown} value
  * @returns {StatusFilter[]}
@@ -165,11 +169,8 @@ export function normalizeStatusFilters(value) {
     }
   }
 
-  const stored = selected.filter((s) => s !== 'ready');
-  if (stored.length > 0) {
-    return stored;
-  }
-  return selected.length > 0 ? ['ready'] : [];
+  const stored = selected.filter((s) => s !== 'ready' && s !== 'all');
+  return stored.length > 0 ? stored : selected.slice(0, 1);
 }
 
 /**
