@@ -41,8 +41,8 @@ function setup() {
       lists,
       gotoIssue,
       getCommands: () => [
-        { title: 'New issue', glyph: 'plus', run: create },
-        { title: 'Go to Board', glyph: 'board', run: () => {} }
+        { title: 'New issue', run: create },
+        { title: 'Go to Board', run: () => {} }
       ]
     }
   );

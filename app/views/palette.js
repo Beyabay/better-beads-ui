@@ -3,17 +3,17 @@
  */
 import { html, render } from 'lit-html';
 import { CATALOG_ID } from '../data/catalog.js';
-import { statusBadge, typeBadge } from '../utils/badges.js';
+import { quietWords, statusBead } from '../utils/badges.js';
 import { closeDialog, closeOnBackdrop, openDialog } from '../utils/dialog.js';
 import { icon } from '../utils/icons.js';
-import { isDoneStatus } from '../utils/status.js';
+import { isDoneStatus, statusLabel } from '../utils/status.js';
 
 const LIST_ID = 'palette-issues';
 
 const MAX_ISSUES = 30;
 
 /**
- * @typedef {{ title: string, hint?: string, glyph: Parameters<typeof icon>[0], run: () => void }} Command
+ * @typedef {{ title: string, hint?: string, run: () => void }} Command
  */
 
 /**
@@ -168,7 +168,7 @@ export function createPalette(
           aria-controls="palette-list"
           aria-activedescendant=${count > 0 ? `palette-option-${active}` : ''}
           aria-label="Search issues and commands"
-          placeholder="Search issues and commands"
+          placeholder="Search"
           autocomplete="off"
           spellcheck="false"
           .value=${query}
@@ -193,7 +193,7 @@ export function createPalette(
         </button>
       </div>
       <ul
-        class="palette__list"
+        class="palette__list ${issues.length > 0 ? 'has-issues' : ''}"
         id="palette-list"
         role="listbox"
         aria-label="Results"
@@ -201,26 +201,35 @@ export function createPalette(
         ${issues.map((it, i) =>
           option(
             i,
-            html`${typeBadge(it.issue_type)}
-              <span class="palette__title">${it.title || '(no title)'}</span>
-              <span class="mono palette__id">${it.id}</span>
-              ${statusBadge(it.status)}`
+            html`${statusBead(it.status)}
+              <span class="palette__issue">
+                <span class="palette__title">${it.title || '(no title)'}</span>
+                <span class="palette__words"
+                  >${quietWords([
+                    it.id,
+                    statusLabel(it.status || 'open').toLowerCase(),
+                    it.assignee
+                  ])}</span
+                >
+              </span>`
           )
         )}
         ${commands.map((c, i) =>
           option(
             issues.length + i,
-            html`${icon(c.glyph)}
-              <span class="palette__title">${c.title}</span>
+            html`<span class="palette__title palette__command">${c.title}</span>
               ${c.hint ? html`<kbd>${c.hint}</kbd>` : null}`
           )
         )}
       </ul>
       ${count === 0
-        ? html`<p class="palette__empty" role="status">
-            No issue has these words. The search looks at ids, titles, labels,
-            assignees and descriptions.
-          </p>`
+        ? html`<div class="palette__empty" role="status">
+            <img src="./froggor-asleep.svg" width="114" height="84" alt="" />
+            <p>
+              No issue has these words. The search looks at ids, titles, labels,
+              assignees and descriptions.
+            </p>
+          </div>`
         : null}
     </div>`;
   }
@@ -255,7 +264,14 @@ export function createPalette(
     }
   }
 
+  /** On an iPhone the keyboard covers the page instead of shrinking it. */
+  function fitAboveKeyboard() {
+    const height = window.visualViewport?.height;
+    dialog.style.setProperty('--visible-height', height ? `${height}px` : '');
+  }
+
   closeOnBackdrop(dialog, close);
+  window.visualViewport?.addEventListener('resize', fitAboveKeyboard);
   dialog.addEventListener('close', () => lists.sync('palette', {}));
   issue_stores.subscribeFor([LIST_ID, CATALOG_ID], doRender);
 
@@ -266,6 +282,7 @@ export function createPalette(
       }
       query = '';
       active = 0;
+      fitAboveKeyboard();
       openDialog(dialog);
       doRender();
       dialog.querySelector('input')?.focus();
