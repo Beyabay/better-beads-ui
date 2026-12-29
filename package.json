@@ -1,15 +1,23 @@
 {
-  "name": "beads-ui",
-  "version": "0.12.6",
-  "description": "Local UI for Beads — Collaborate on issues with your coding agent.",
+  "name": "better-beads-ui",
+  "version": "1.0.0",
+  "description": "A fast, friendly web UI for Beads (bd) that works on your phone.",
   "keywords": [
+    "beads",
     "agent",
     "issue-tracker",
     "local-first",
     "ai-tools"
   ],
-  "homepage": "https://github.com/mantoni/beads-ui",
-  "author": "Maximilian Antoni <mail@maxantoni.de>",
+  "homepage": "https://github.com/Beyabay/better-beads-ui#readme",
+  "bugs": {
+    "url": "https://github.com/Beyabay/better-beads-ui/issues"
+  },
+  "license": "MIT",
+  "author": "Mustafa Badi",
+  "contributors": [
+    "Maximilian Antoni <mail@maxantoni.de>"
+  ],
   "type": "module",
   "bin": {
     "bdui": "bin/bdui.js"
@@ -28,11 +36,8 @@
     "lint": "eslint --ext .js .",
     "prettier:write": "prettier --write .",
     "prettier:check": "prettier --check .",
-    "preversion": "npm run all",
-    "version": "changes --commits --footer",
-    "postversion": "git push --follow-tags && npm publish",
     "prepack": "npm run build",
-    "postpack": "rm app/main.bundle.js app/main.bundle.js.map"
+    "postpack": "node -e \"for (const f of ['app/main.bundle.js','app/main.bundle.js.map']) require('node:fs').rmSync(f,{force:true})\""
   },
   "dependencies": {
     "debug": "^4.4.3",
@@ -44,7 +49,6 @@
   },
   "devDependencies": {
     "@eslint/js": "^9.39.1",
-    "@studio/changes": "^3.0.0",
     "@trivago/prettier-plugin-sort-imports": "^6.0.0",
     "@types/debug": "^4.1.12",
     "@types/express": "^5.0.6",
@@ -66,6 +70,10 @@
     "app/styles.css",
     "app/main.bundle.js",
     "app/main.bundle.js.map",
+    "app/fonts/*.woff2",
+    "app/icon.svg",
+    "app/icon-*.png",
+    "app/manifest.webmanifest",
     "app/protocol.js",
     "app/utils/issue-type.js",
     "bin",
@@ -77,6 +85,6 @@
   ],
   "repository": {
     "type": "git",
-    "url": "https://github.com/mantoni/beads-ui.git"
+    "url": "git+https://github.com/Beyabay/better-beads-ui.git"
   }
 }
