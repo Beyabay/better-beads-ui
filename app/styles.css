@@ -2626,6 +2626,21 @@ dialog[open]::backdrop {
     --filter-top: 46px;
   }
 
+  /* The name of a list shares its line with Filter, as a lane does. */
+  .panel__header + .view-head {
+    flex-wrap: wrap;
+    row-gap: 0;
+    padding: 14px calc(var(--gutter) + 88px) 10px var(--gutter);
+  }
+
+  .panel__header + .view-head > .view-head__title {
+    line-height: 44px;
+  }
+
+  .panel__header + .view-head > .list-sort {
+    margin-left: -14px;
+  }
+
   #new-issue-btn {
     position: fixed;
     right: 14px;
@@ -2807,7 +2822,7 @@ dialog[open]::backdrop {
     text-align: end;
   }
 
-  /* One lane fills the screen; swipe, or use the bar, for the next. */
+  /* One lane fills the screen. */
   .board-root {
     grid-auto-columns: 100%;
     gap: 10px;
