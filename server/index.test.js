@@ -115,6 +115,6 @@ describe('server process', () => {
     other.close();
 
     expect(code).toBe(1);
-    expect(stderr).toContain('EADDRINUSE');
+    expect(stderr).toMatch(/^The server could not start: .*EADDRINUSE.*\n$/);
   });
 });

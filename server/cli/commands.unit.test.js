@@ -5,6 +5,7 @@ import {
   afterAll,
   afterEach,
   beforeAll,
+  beforeEach,
   describe,
   expect,
   test,
@@ -199,6 +200,34 @@ describe('handleStart (unit)', () => {
         database: path.join(process.cwd(), '.beads')
       }
     );
+  });
+});
+
+describe('handleStart when the server exits early', () => {
+  beforeEach(() => {
+    vi.spyOn(daemon, 'readPidFile').mockReturnValue(null);
+    vi.spyOn(daemon, 'startDaemon').mockReturnValue({ pid: 7777 });
+    vi.spyOn(daemon, 'isProcessRunning').mockReturnValue(false);
+    vi.mocked(open.registerWorkspaceWithServer).mockResolvedValue(false);
+  });
+
+  afterEach(() => {
+    vi.mocked(open.registerWorkspaceWithServer).mockResolvedValue(true);
+  });
+
+  test('prints what this server wrote to the log, and where', async () => {
+    vi.spyOn(daemon, 'readLog')
+      .mockReturnValueOnce('an old error\n')
+      .mockReturnValueOnce('an old error\nport 3210 is taken\n');
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+
+    const code = await handleStart({ port: 3210 });
+
+    expect(code).toBe(1);
+    expect(error.mock.calls).toEqual([
+      ['port 3210 is taken'],
+      ['Log file: %s', path.join(runtime_dir, 'daemon.log')]
+    ]);
   });
 });
 
