@@ -97,9 +97,9 @@ export function watchDb(root_dir, onChange, options = {}) {
     }
 
     const manifest_path =
-      resolved.source === 'metadata'
-        ? findEmbeddedDoltManifest(current_dir)
-        : null;
+      findEmbeddedDoltManifest(current_dir) ??
+      // BEADS_DB may name the folder of the database inside `.beads`.
+      findEmbeddedDoltManifest(path.dirname(current_dir));
     if (manifest_path) {
       watchManifest(manifest_path);
       return;
