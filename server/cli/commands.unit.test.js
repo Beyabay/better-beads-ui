@@ -36,15 +36,6 @@ vi.mock('../db.js', () => ({
   })
 }));
 
-// Mock config - mirrors real getConfig() so env var overrides are testable
-vi.mock('../config.js', () => ({
-  getConfig: () => {
-    const port = Number.parseInt(process.env.PORT || '', 10) || 3000;
-    const host = process.env.HOST || '127.0.0.1';
-    return { host, port, url: `http://${host}:${port}` };
-  }
-}));
-
 /** @type {string} */
 let runtime_dir;
 
@@ -445,6 +436,24 @@ describe('port auto-increment (unit)', () => {
     expect(code).toBe(0);
     // Should NOT have started a new daemon — reused existing
     expect(start_daemon).not.toHaveBeenCalled();
+  });
+
+  test('asks an IPv6 address with a busy port for its server', async () => {
+    process.env.HOST = '::1';
+    const register_workspace = vi
+      .mocked(open.registerWorkspaceWithServer)
+      .mockResolvedValueOnce(true);
+    vi.spyOn(daemon, 'readPidFile').mockReturnValue(null);
+    vi.spyOn(daemon, 'findAvailablePort').mockResolvedValue(3001);
+    vi.spyOn(console, 'log').mockImplementation(() => {});
+
+    const code = await handleStart();
+
+    expect(code).toBe(0);
+    expect(register_workspace).toHaveBeenCalledWith(
+      'http://[::1]:3000',
+      expect.anything()
+    );
   });
 
   test('does not auto-increment when explicit port is given', async () => {
