@@ -81,10 +81,9 @@ export function priorityBadge(priority) {
  * A label as a quiet word.
  *
  * @param {string} label
- * @param {unknown} [action] - What can be done with the label, after its name.
  */
-export function labelChip(label, action = null) {
-  return html`<span class="chip chip--label">${label}${action}</span>`;
+export function labelChip(label) {
+  return html`<span class="chip chip--label">${label}</span>`;
 }
 
 /**
