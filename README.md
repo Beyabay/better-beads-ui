@@ -8,7 +8,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/Beyabay/better-beads-ui/releases/latest"><img src="https://img.shields.io/github/v/release/Beyabay/better-beads-ui?style=flat-square&labelColor=12283a&color=1b6a66&label=release" alt="Latest release"></a>
+  <a href="https://www.npmjs.com/package/better-beads-ui"><img src="https://img.shields.io/npm/v/better-beads-ui?style=flat-square&labelColor=12283a&color=1b6a66&label=npm" alt="Version on npm"></a>
   <a href="https://github.com/Beyabay/better-beads-ui/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/Beyabay/better-beads-ui/ci.yml?branch=main&style=flat-square&labelColor=12283a&label=tests" alt="State of the tests"></a>
   <img src="https://img.shields.io/badge/bd-1.0_or_newer-1b6a66?style=flat-square&labelColor=12283a" alt="Works with bd 1.0 or newer">
   <img src="https://img.shields.io/badge/Node-22_or_newer-1b6a66?style=flat-square&labelColor=12283a" alt="Needs Node 22 or newer">
@@ -46,7 +46,7 @@ You need [Node](https://nodejs.org) 22 or newer and
 [`bd`](https://github.com/gastownhall/beads#-installation).
 
 ```sh
-npm install -g https://github.com/Beyabay/better-beads-ui/releases/latest/download/better-beads-ui.tgz
+npm install -g better-beads-ui
 ```
 
 Then start it in a project that has Beads:
