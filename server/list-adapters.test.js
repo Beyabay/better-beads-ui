@@ -482,4 +482,32 @@ describe('list adapters for subscription types', () => {
       expect(res.error.details && res.error.details.exit_code).toBe(2);
     }
   });
+
+  test.each([
+    'Issue UI-1 not found\nHint: this ID may have never existed',
+    'Error: no issue found matching "UI-1"'
+  ])('tells an issue that is gone from a bd that fails: %s', async (stderr) => {
+    vi.mocked(runBdJson).mockResolvedValue({ code: 1, stderr });
+
+    const result = await fetchListForSubscription({
+      type: 'issue-detail',
+      params: { id: 'UI-1' }
+    });
+
+    expect(result).toMatchObject({ ok: false, error: { code: 'not_found' } });
+  });
+
+  test('does not take a missing bd for a missing issue', async () => {
+    vi.mocked(runBdJson).mockResolvedValue({
+      code: 127,
+      stderr: 'bd was not found.'
+    });
+
+    const result = await fetchListForSubscription({
+      type: 'issue-detail',
+      params: { id: 'UI-1' }
+    });
+
+    expect(result).toMatchObject({ ok: false, error: { code: 'bd_error' } });
+  });
 });

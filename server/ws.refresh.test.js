@@ -134,3 +134,24 @@ test('a refresh that ends after a switch of project does not reach the new list'
   expect(pushed).toHaveLength(1);
   expect(lastTitle()).toBe(`second in ${path.basename(other)}`);
 });
+
+test('an open issue that is deleted elsewhere leaves its list', async () => {
+  const detail = { id: 'd', type: 'issue-detail', params: { id: 'X-1' } };
+  await tab.request('subscribe-list', detail);
+  fetchList.mockResolvedValue({
+    ok: false,
+    error: { code: 'not_found', message: 'Issue X-1 not found' }
+  });
+
+  reportChange();
+
+  await vi.waitFor(() =>
+    expect(tab.pushes('d').at(-1)).toMatchObject({
+      type: 'delete',
+      issue_id: 'X-1'
+    })
+  );
+  const late_tab = await server.connect();
+  const reply = await late_tab.request('subscribe-list', detail);
+  expect(reply).toMatchObject({ ok: false, error: { code: 'not_found' } });
+});
