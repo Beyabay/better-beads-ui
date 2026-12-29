@@ -385,13 +385,11 @@ input[type='radio'] {
 .select-pill {
   position: relative;
   display: inline-flex;
-  gap: 4px;
   align-items: center;
   height: var(--control);
-  background: var(--sunken);
+  background: var(--surface);
   border-radius: var(--radius-pill);
   color: var(--ink-soft);
-  font-weight: 500;
   white-space: nowrap;
 }
 
@@ -399,28 +397,25 @@ input[type='radio'] {
   background: var(--hover);
 }
 
-.select-pill .icon {
-  width: 13px;
-  height: 13px;
-  color: var(--ink-faint);
-  pointer-events: none;
-}
-
 .select-pill select {
   max-width: 180px;
   height: 100%;
-  padding: 0 34px 0 16px;
+  padding: 0 32px 0 14px;
   background: none;
   border: 0;
   border-radius: inherit;
   appearance: none;
-  font-weight: inherit;
+  field-sizing: content;
   text-overflow: ellipsis;
 }
 
-.select-pill select + .icon {
+.select-pill .icon {
   position: absolute;
-  right: 13px;
+  right: 12px;
+  width: 13px;
+  height: 13px;
+  color: var(--ink-faint);
+  pointer-events: none;
 }
 
 .select-pill option {
@@ -428,82 +423,40 @@ input[type='radio'] {
   background: var(--surface);
 }
 
-summary.select-pill {
-  padding: 0 13px 0 16px;
-}
-
-.select-pill.is-active,
-.menu.is-active > summary {
-  color: var(--accent);
-  background: var(--accent-soft);
-}
-
-.select-pill--sort {
-  display: none;
-}
-
 .select-pill--quiet {
   height: 32px;
+  color: var(--ink-faint);
   background: none;
   font-size: var(--small);
 }
 
-/* ---------- Menus ---------- */
-
-.menu {
+.link-button {
   position: relative;
+  padding: 0;
+  color: var(--accent);
+  background: none;
+  border: 0;
+  border-radius: 6px;
+  font-weight: 600;
 }
 
-.menu__panel {
+.link-button:hover {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+/* The place to press is larger than the word. */
+.link-button::after {
   position: absolute;
-  top: calc(100% + 6px);
-  left: 0;
-  z-index: 5;
-  min-width: 260px;
-  padding: 8px;
-  background: var(--surface);
-  border-radius: var(--radius-large);
-  box-shadow: var(--shadow-pop);
-}
-
-.menu--right .menu__panel {
-  right: 0;
-  left: auto;
-}
-
-.menu__title {
-  padding: 8px 12px 4px;
-  color: var(--ink-faint);
-  font-size: var(--small);
-}
-
-.filter-dropdown__divider {
-  margin-top: 6px;
-  border-top: 1px solid var(--line);
-}
-
-.menu__option {
-  display: flex;
-  gap: 10px;
-  align-items: center;
-  min-height: 40px;
-  padding: 4px 12px;
-  border-radius: var(--radius);
-}
-
-.menu__option:hover {
-  background: var(--hover);
-}
-
-.menu__option small {
-  display: block;
-  color: var(--ink-faint);
-  font-size: var(--small);
+  inset: -12px;
+  content: '';
 }
 
 /* ---------- Header ---------- */
 
 .app-header {
+  --control: 44px;
+
   position: relative;
   z-index: 4;
   display: flex;
@@ -750,10 +703,9 @@ summary.select-pill {
 }
 
 .panel__header {
-  position: relative;
-  z-index: 3;
+  display: flex;
   flex: none;
-  padding: 10px var(--gutter);
+  padding: 0 var(--gutter);
 }
 
 .panel__body {
@@ -771,62 +723,186 @@ summary.select-pill {
   border-radius: var(--radius-large) var(--radius-large) 0 0;
 }
 
-.filters {
+.filters-note {
+  padding: 0 0 10px 18px;
   display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-  align-items: center;
-}
-
-.filters__search {
-  position: relative;
-  flex: 1 1 150px;
-  max-width: 230px;
-}
-
-.filters__search .icon {
-  position: absolute;
-  top: 50%;
-  left: 10px;
+  gap: 12px;
+  min-width: 0;
   color: var(--ink-faint);
-  pointer-events: none;
-  transform: translateY(-50%);
 }
 
-.filters__search input {
-  padding-left: 32px;
-  border-color: var(--line);
-}
-
-.filters__toggle {
-  display: none;
-}
-
-.filters__controls {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-  align-items: center;
-}
-
-.filters__count {
-  margin-left: auto;
-  color: var(--ink-faint);
-  font-size: 13px;
-  font-variant-numeric: tabular-nums;
+.filters-note__words {
+  overflow: hidden;
+  text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-.count-dot {
-  display: inline-grid;
-  place-items: center;
-  min-width: 18px;
-  height: 18px;
-  padding: 0 5px;
-  color: var(--on-accent);
-  background: var(--accent);
-  border-radius: 9px;
-  font-size: 11.5px;
+/* The panel hangs under the Filter button. */
+.filters {
+  width: 380px;
+  max-height: calc(100dvh - var(--header) - 16px);
+  margin: calc(var(--header) - 8px) var(--gutter) auto auto;
+  border-radius: var(--radius-large);
+}
+
+.filters[open] {
+  display: flex;
+}
+
+.filters::backdrop {
+  background: none;
+}
+
+.filters__panel {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.filters__head {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: space-between;
+  padding: 16px 14px 10px 24px;
+}
+
+.filters__title {
+  font-size: 23px;
+  font-weight: 700;
+  line-height: 28px;
+  outline: none;
+}
+
+.filters__body {
+  flex: 1;
+  min-height: 0;
+  padding: 4px 24px 8px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.filters__rows {
+  display: flex;
+  flex-direction: column;
+  margin: 10px 0;
+}
+
+.filters__row {
+  position: relative;
+  display: flex;
+  align-items: center;
+  min-height: 44px;
+  padding: 0 12px;
+  margin: 0 -12px;
+  border-radius: var(--radius);
+}
+
+.filters__row:hover {
+  background: var(--hover);
+}
+
+.filters__row:has(:focus-visible) {
+  outline: 2px solid var(--accent);
+}
+
+.filters__name {
+  flex: none;
+  width: 92px;
+  color: var(--ink-faint);
+}
+
+.filters__row select,
+.filters__value {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.filters__row select {
+  align-self: stretch;
+  padding: 0 24px 0 0;
+  background: none;
+  border: 0;
+  outline: 0;
+  appearance: none;
+}
+
+.filters__row option {
+  color: var(--ink);
+  background: var(--surface);
+}
+
+.is-active > summary > .filters__value,
+.is-active > select {
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.filters__row > .icon {
+  position: absolute;
+  right: 12px;
+  color: var(--ink-faint);
+  pointer-events: none;
+  transition: transform 0.16s var(--ease);
+}
+
+.filter-dropdown[open] > .filters__row > .icon {
+  transform: rotate(180deg);
+}
+
+/* How to sort comes after what to leave out. */
+.select-pill--sort {
+  order: 1;
+}
+
+.filter-dropdown__menu {
+  padding: 2px 0 10px 92px;
+}
+
+.filter-dropdown__divider {
+  padding: 8px 0 2px;
+}
+
+.filters__show legend {
+  padding: 0;
+}
+
+.filters__show {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  padding: 0;
+  margin: 0;
+  border: 0;
+}
+
+.filters__option {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  min-height: 40px;
+}
+
+.filters__option small {
+  display: block;
+  color: var(--ink-faint);
+  font-size: var(--small);
+}
+
+.filters__foot {
+  display: flex;
+  flex: none;
+  gap: 8px;
+  align-items: center;
+  justify-content: flex-end;
+  padding: 10px 24px 20px;
+}
+
+.filters__clear {
+  margin: 0 auto 0 -18px;
 }
 
 .show-more {
@@ -2533,56 +2609,59 @@ dialog[open]::backdrop {
     padding-block: 8px;
   }
 
-  .filters__search {
-    flex: 1;
+  #new-issue-btn span {
+    position: absolute;
+    clip-path: inset(50%);
+  }
+
+  #new-issue-btn .icon {
+    display: block;
+    width: 24px;
+    height: 24px;
+  }
+
+  .filters-note {
+    padding: 8px 0 4px;
+    font-size: 15px;
+  }
+
+  /* A sheet from the bottom, where the thumb is. */
+  .filters {
+    font-size: 16px;
+    width: 100vw;
     max-width: none;
+    max-height: calc(100dvh - 24px - env(safe-area-inset-top));
+    margin: auto 0 0;
+    border-radius: var(--radius-large) var(--radius-large) 0 0;
   }
 
-  .filters__toggle {
-    display: inline-flex;
+  .filters::backdrop {
+    background: var(--scrim);
   }
 
-  .filters__count,
-  .filters__display {
-    display: none;
+  .filters__head {
+    padding: 14px 10px 8px var(--gutter);
   }
 
-  .filters__controls {
-    display: none;
-    order: 3;
-    width: 100%;
+  .filters__body {
+    padding: 4px var(--gutter) 8px;
   }
 
-  .filters.is-open .filters__controls {
-    display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
+  .filters__option {
+    min-height: 44px;
   }
 
-  .select-pill--sort {
-    display: inline-flex;
-    order: 1;
+  .filters__foot {
+    padding: 10px var(--gutter) calc(20px + env(safe-area-inset-bottom));
+  }
+
+  .filters__foot .btn.primary {
+    flex: 1;
+    min-height: 48px;
   }
 
   .filters__clear {
-    order: 2;
-  }
-
-  .filters__controls :is(.select-pill, .select-pill select, .menu > summary) {
-    width: 100%;
-    max-width: none;
-  }
-
-  .filters__controls summary .icon {
-    margin-left: auto;
-  }
-
-  .filters__controls .menu:nth-of-type(2n) .menu__panel {
-    right: 0;
-    left: auto;
-  }
-
-  .menu__option {
-    min-height: 44px;
+    margin: 0;
   }
 
   /* A row of the table becomes a card of two lines. */
