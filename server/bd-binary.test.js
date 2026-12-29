@@ -56,7 +56,9 @@ function windowsEnv(...folders) {
 }
 
 beforeEach(() => {
-  root = fs.mkdtempSync(path.join(os.tmpdir(), 'bdui-binary-'));
+  root = fs.realpathSync(
+    fs.mkdtempSync(path.join(os.tmpdir(), 'bdui-binary-'))
+  );
 });
 
 afterEach(() => {
@@ -141,6 +143,22 @@ describe('findBd elsewhere', () => {
 
     expect(bd).toEqual({ command: file, args: [] });
   });
+
+  // Making a link takes special rights on Windows.
+  test.skipIf(process.platform === 'win32')(
+    'runs the bd next to the script that npm links to',
+    () => {
+      const bin = 'lib/node_modules/@beads/bd/bin';
+      const script = addFile(`${bin}/bd.js`);
+      const real_bd = addFile(`${bin}/bd`);
+      fs.mkdirSync(path.join(root, 'bin'));
+      fs.symlinkSync(script, path.join(root, 'bin/bd'));
+
+      const bd = findBd(windowsEnv('bin'), 'linux');
+
+      expect(bd).toEqual({ command: real_bd, args: [] });
+    }
+  );
 
   test('uses BD_BIN', () => {
     const file = addFile('bin/other-bd');

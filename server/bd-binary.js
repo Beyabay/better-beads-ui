@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 
 /**
- * What to spawn to run bd: the arguments of bd follow `args`.
+ * What to spawn to run a program: its own arguments follow `args`.
  *
  * @typedef {{ command: string, args: string[] }} BdCommand
  */
@@ -10,15 +10,32 @@ import path from 'node:path';
 /**
  * Find the bd executable: `BD_BIN`, or `bd` on the PATH.
  *
- * Windows starts only .exe files without a shell. npm installs a `bd.cmd`
- * there, so this looks up the script which that file runs.
- *
  * @param {Record<string, string | undefined>} [env]
  * @param {string} [platform]
  * @returns {BdCommand | null}
  */
 export function findBd(env = process.env, platform = process.platform) {
-  const name = env.BD_BIN || 'bd';
+  return findCommand(env.BD_BIN || 'bd', env, platform);
+}
+
+/**
+ * Find a program, given as a path or by its name on the PATH. Left to itself,
+ * Windows would first look in the folder the program runs in, which is the
+ * project somebody else may have written.
+ *
+ * Windows starts only .exe files without a shell. npm installs a `bd.cmd`
+ * there, so this looks up the script which that file runs.
+ *
+ * @param {string} name
+ * @param {Record<string, string | undefined>} [env]
+ * @param {string} [platform]
+ * @returns {BdCommand | null}
+ */
+export function findCommand(
+  name,
+  env = process.env,
+  platform = process.platform
+) {
   const folders = /[\\/]/.test(name)
     ? ['']
     : (env.PATH || '').split(path.delimiter).filter(Boolean);
@@ -28,7 +45,10 @@ export function findBd(env = process.env, platform = process.platform) {
       : [''];
   for (const folder of folders) {
     for (const extension of extensions) {
-      const command = toCommand(path.resolve(folder, name + extension));
+      const command = toCommand(
+        path.resolve(folder, name + extension),
+        platform
+      );
       if (command) {
         return command;
       }
@@ -39,9 +59,10 @@ export function findBd(env = process.env, platform = process.platform) {
 
 /**
  * @param {string} file
+ * @param {string} platform
  * @returns {BdCommand | null}
  */
-function toCommand(file) {
+function toCommand(file, platform) {
   if (!isExecutable(file)) {
     return null;
   }
@@ -51,15 +72,20 @@ function toCommand(file) {
       .readFileSync(file, 'utf8')
       .match(/"%(?:~dp0|dp0%)\\([^"]+)"\s+%\*/i)?.[1];
     return target
-      ? toCommand(path.join(path.dirname(file), ...target.split('\\')))
+      ? toCommand(
+          path.join(path.dirname(file), ...target.split('\\')),
+          platform
+        )
       : null;
   }
-  if (/\.js$/i.test(file)) {
-    // The script of @beads/bd only starts the bd.exe next to it.
-    const exe = file.replace(/\.js$/i, '.exe');
-    return isExecutable(exe)
-      ? { command: exe, args: [] }
-      : { command: process.execPath, args: [file] };
+  const script = fs.realpathSync(file);
+  if (/\.js$/i.test(script)) {
+    // The script of @beads/bd only starts the bd or bd.exe next to it.
+    const extension = platform === 'win32' ? '.exe' : '';
+    const binary = script.replace(/\.js$/i, extension);
+    return isExecutable(binary)
+      ? { command: binary, args: [] }
+      : { command: process.execPath, args: [script] };
   }
   return { command: file, args: [] };
 }

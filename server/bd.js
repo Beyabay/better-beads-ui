@@ -1,23 +1,24 @@
 /**
- * @import { ChildProcess } from 'node:child_process'
+ * @import { ChildProcess, SpawnOptions } from 'node:child_process'
  * @import { BdCommand } from './bd-binary.js'
+ * @import { BdPriority } from './bd-queue.js'
  */
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
-import { findBd } from './bd-binary.js';
+import { findBd, findCommand } from './bd-binary.js';
+import { inBdTurn } from './bd-queue.js';
 import { resolveDbPath } from './db.js';
 import { debug } from './logging.js';
 
 const log = debug('bd');
-const BD_INTERACTIVE_BURST_LIMIT = 4;
 /** The oldest bd the UI is tested with. */
 const BD_MINIMUM = '1.0.0';
 /**
  * Flags the UI wants but not every bd has. Before `--include-dependents`,
  * `bd show` always listed the dependents; before `--tree`, `bd list` never
- * printed a tree.
+ * printed a tree. `--brief` only saves time.
  */
-const OPTIONAL_FLAGS = ['--include-dependents', '--tree=false'];
+const OPTIONAL_FLAGS = ['--include-dependents', '--tree=false', '--brief'];
 /** Commands that only read, by their first one or two words. */
 const READ_COMMANDS = [
   'list',
@@ -28,6 +29,10 @@ const READ_COMMANDS = [
   'epic status',
   'label list-all'
 ];
+const HAS_PROCESS_GROUPS = process.platform !== 'win32';
+const GIT_TIMEOUT_MS = 10_000;
+/** `bd` calls run one at a time, so none may hold up the others forever. */
+const BD_TIMEOUT_MS = 60_000;
 const DATABASE_LOCKED = /holds the exclusive lock/;
 /** The waits before a call on a locked database is repeated. */
 const LOCK_RETRY_MS = [100, 200, 400, 800, 1600];
@@ -37,16 +42,14 @@ const BD_NOT_FOUND =
   'bd was not found. Install Beads (https://github.com/gastownhall/beads#-installation), or set the environment variable BD_BIN to the path of bd.';
 
 /**
- * @typedef {'interactive' | 'background'} BdPriority
- * @typedef {{ operation: () => Promise<any>, resolve: (value: any) => void, reject: (error: unknown) => void }} BdQueueTask
+ * @typedef {{
+ *   cwd?: string,
+ *   env?: Record<string, string | undefined>,
+ *   timeout_ms?: number,
+ *   input?: string,
+ *   priority?: BdPriority
+ * }} BdOptions - `input` is what bd reads for a value of `-`.
  */
-
-/** @type {BdQueueTask[]} */
-const bd_queue_interactive = [];
-/** @type {BdQueueTask[]} */
-const bd_queue_background = [];
-let bd_queue_running = false;
-let bd_queue_interactive_burst = 0;
 
 /**
  * Get the git user name from git config.
@@ -55,10 +58,16 @@ let bd_queue_interactive_burst = 0;
  * @returns {Promise<string>}
  */
 export async function getGitUserName(options = {}) {
+  const git = findCommand('git');
+  if (!git) {
+    return '';
+  }
   return new Promise((resolve) => {
-    const child = spawn('git', ['config', 'user.name'], {
+    const child = spawn(git.command, [...git.args, 'config', 'user.name'], {
       cwd: options.cwd || process.cwd(),
       shell: false,
+      stdio: ['ignore', 'pipe', 'ignore'],
+      timeout: GIT_TIMEOUT_MS,
       windowsHide: true
     });
 
@@ -125,11 +134,11 @@ function modifiedAt({ command, args: [script] }) {
  * Shell is not used to avoid injection; args must be pre-split.
  *
  * @param {string[]} args - Arguments to pass (e.g., ["list", "--json"]).
- * @param {{ cwd?: string, env?: Record<string, string | undefined>, timeout_ms?: number, priority?: BdPriority }} [options]
+ * @param {BdOptions} [options]
  * @returns {Promise<{ code: number, stdout: string, stderr: string }>}
  */
 export function runBd(args, options = {}) {
-  return withBdRunQueue(() => runBdWithRetry(args, options), options.priority);
+  return inBdTurn(() => runBdWithRetry(args, options), options.priority);
 }
 
 /**
@@ -157,7 +166,7 @@ export async function getBdCapabilities(options = {}) {
  * a call failed before it read or wrote anything.
  *
  * @param {string[]} args
- * @param {{ cwd?: string, env?: Record<string, string | undefined>, timeout_ms?: number }} options
+ * @param {BdOptions} options
  */
 async function runBdWithRetry(args, options) {
   let result = await runBdUnlocked(args, options);
@@ -176,7 +185,7 @@ async function runBdWithRetry(args, options) {
  * Run the `bd` CLI with provided arguments without queueing.
  *
  * @param {string[]} args
- * @param {{ cwd?: string, env?: Record<string, string | undefined>, timeout_ms?: number }} [options]
+ * @param {BdOptions} [options]
  * @returns {Promise<{ code: number, stdout: string, stderr: string }>}
  */
 async function runBdUnlocked(args, options = {}) {
@@ -199,10 +208,16 @@ async function runBdUnlocked(args, options = {}) {
   }
 
   const cwd = options.cwd || process.cwd();
+  const { input, timeout_ms = BD_TIMEOUT_MS } = options;
+  /** @type {SpawnOptions} */
   const spawn_opts = {
     cwd,
+    // A group of its own, so that a time limit reaches what bd started.
+    detached: HAS_PROCESS_GROUPS,
     env: env_with_db,
     shell: false,
+    // Some values make bd read its input, which must not wait for a person.
+    stdio: [input === undefined ? 'ignore' : 'pipe', 'pipe', 'pipe'],
     windowsHide: true
   };
 
@@ -238,16 +253,16 @@ async function runBdUnlocked(args, options = {}) {
       });
     }
 
-    /** @type {ReturnType<typeof setTimeout> | undefined} */
-    let timer;
+    // A bd that fails early leaves its input unread.
+    child.stdin?.on('error', () => {});
+    child.stdin?.end(input);
+
     let timed_out = false;
-    if (options.timeout_ms && options.timeout_ms > 0) {
-      timer = setTimeout(() => {
-        timed_out = true;
-        child.kill('SIGKILL');
-      }, options.timeout_ms);
-      timer.unref?.();
-    }
+    const timer = setTimeout(() => {
+      timed_out = true;
+      stop(child);
+    }, timeout_ms);
+    timer.unref();
 
     child.on('error', (err) => {
       clearTimeout(timer);
@@ -259,7 +274,7 @@ async function runBdUnlocked(args, options = {}) {
       let stderr = err_chunks.join('').replace(/^Usage:\n[^]*/m, '');
       if (code === null) {
         const reason = timed_out
-          ? `took longer than ${Number(options.timeout_ms) / 1000} seconds and was stopped`
+          ? `took longer than ${timeout_ms / 1000} seconds and was stopped`
           : `was stopped by ${signal}`;
         stderr = `bd ${reason}.${stderr && `\n${stderr}`}`;
       }
@@ -277,6 +292,25 @@ async function runBdUnlocked(args, options = {}) {
       resolve({ code: exit_code, stdout: out_chunks.join(''), stderr });
     });
   });
+}
+
+/**
+ * Stop a process, and do not wait for others that hold its output open.
+ *
+ * @param {ChildProcess} child
+ */
+function stop(child) {
+  try {
+    if (HAS_PROCESS_GROUPS && child.pid) {
+      process.kill(-child.pid, 'SIGKILL');
+    } else {
+      child.kill('SIGKILL');
+    }
+  } catch (err) {
+    log('bd was gone already: %o', err);
+  }
+  child.stdout?.destroy();
+  child.stderr?.destroy();
 }
 
 /**
@@ -316,20 +350,41 @@ async function dropUnknownFlags(args, install) {
   if (!args.some((arg) => OPTIONAL_FLAGS.includes(arg))) {
     return args;
   }
-  const command = args[0];
+  const help = await helpOf(args[0], install);
+  return args.filter(
+    (arg) =>
+      !help || !OPTIONAL_FLAGS.includes(arg) || help.includes(arg.split('=')[0])
+  );
+}
+
+/**
+ * Whether the installed bd lists a flag in the help of a command.
+ *
+ * @param {string} command
+ * @param {string} flag
+ */
+export async function bdKnowsFlag(command, flag) {
+  const install = getBdInstall();
+  const help = install && (await inBdTurn(() => helpOf(command, install)));
+  return Boolean(help?.includes(flag));
+}
+
+/**
+ * @param {string} command
+ * @param {BdInstall} install
+ * @returns {Promise<string>} Empty when bd did not answer.
+ */
+async function helpOf(command, install) {
   let help = install.help.get(command);
   if (help === undefined) {
-    const result = await runBdUnlocked([command, '--help']);
-    if (result.code !== 0) {
-      return args;
+    const { code, stdout } = await runBdUnlocked([command, '--help']);
+    if (code !== 0) {
+      return '';
     }
-    help = result.stdout;
+    help = stdout;
     install.help.set(command, help);
   }
-  const known = help;
-  return args.filter(
-    (arg) => !OPTIONAL_FLAGS.includes(arg) || known.includes(arg.split('=')[0])
-  );
+  return help;
 }
 
 /**
@@ -353,77 +408,10 @@ function buildBdArgs(args) {
 }
 
 /**
- * Serialize `bd` invocations.
- * Dolt embedded mode can crash when multiple `bd` processes run concurrently
- * against the same workspace.
- *
- * Interactive work is dequeued before watcher-driven list refreshes. A bounded
- * burst prevents background refreshes from starving under sustained activity.
- *
- * @template T
- * @param {() => Promise<T>} operation
- * @param {BdPriority} [priority]
- * @returns {Promise<T>}
- */
-function withBdRunQueue(operation, priority = 'interactive') {
-  return new Promise((resolve, reject) => {
-    const queue =
-      priority === 'background' ? bd_queue_background : bd_queue_interactive;
-    queue.push({ operation, resolve, reject });
-    void pumpBdQueue();
-  });
-}
-
-/** Drain queued bd operations one at a time. */
-async function pumpBdQueue() {
-  if (bd_queue_running) {
-    return;
-  }
-  bd_queue_running = true;
-  try {
-    for (;;) {
-      const task = nextBdQueueTask();
-      if (!task) {
-        break;
-      }
-      try {
-        task.resolve(await task.operation());
-      } catch (err) {
-        task.reject(err);
-      }
-    }
-  } finally {
-    bd_queue_running = false;
-  }
-}
-
-/**
- * Select the next task while keeping background work bounded.
- *
- * @returns {BdQueueTask | undefined}
- */
-function nextBdQueueTask() {
-  if (bd_queue_interactive.length === 0) {
-    bd_queue_interactive_burst = 0;
-    return bd_queue_background.shift();
-  }
-  if (bd_queue_background.length === 0) {
-    bd_queue_interactive_burst = 0;
-    return bd_queue_interactive.shift();
-  }
-  if (bd_queue_interactive_burst >= BD_INTERACTIVE_BURST_LIMIT) {
-    bd_queue_interactive_burst = 0;
-    return bd_queue_background.shift();
-  }
-  bd_queue_interactive_burst += 1;
-  return bd_queue_interactive.shift();
-}
-
-/**
  * Run `bd` and parse JSON from stdout if exit code is 0.
  *
  * @param {string[]} args - Must include flags that cause JSON to be printed (e.g., `--json`).
- * @param {{ cwd?: string, env?: Record<string, string | undefined>, timeout_ms?: number, priority?: BdPriority }} [options]
+ * @param {BdOptions} [options]
  * @returns {Promise<{ code: number, stdoutJson?: unknown, stderr?: string }>}
  */
 export async function runBdJson(args, options = {}) {

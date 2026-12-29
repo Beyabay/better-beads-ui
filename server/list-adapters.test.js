@@ -33,10 +33,11 @@ describe('list adapters for subscription types', () => {
       'list',
       '--json',
       '--tree=false',
-      '--status',
-      'open,in_progress,blocked,deferred,pinned,hooked,awaiting-owner,paused',
       '--limit',
-      '0'
+      '0',
+      '--brief',
+      '--status',
+      'open,in_progress,blocked,deferred,pinned,hooked,awaiting-owner,paused'
     ]);
   });
 
@@ -45,7 +46,14 @@ describe('list adapters for subscription types', () => {
       { name: 'resolved', category: 'done' }
     ]);
 
-    expect(args).toEqual(['list', '--json', '--tree=false', '--limit', '0']);
+    expect(args).toEqual([
+      'list',
+      '--json',
+      '--tree=false',
+      '--limit',
+      '0',
+      '--brief'
+    ]);
   });
 
   test('all-issues with closed asks for every issue', () => {
@@ -58,9 +66,10 @@ describe('list adapters for subscription types', () => {
       'list',
       '--json',
       '--tree=false',
-      '--all',
       '--limit',
-      '0'
+      '0',
+      '--brief',
+      '--all'
     ]);
   });
 
@@ -74,9 +83,26 @@ describe('list adapters for subscription types', () => {
       'list',
       '--json',
       '--tree=false',
-      ...flags,
       '--limit',
-      '0'
+      '0',
+      '--brief',
+      ...flags
+    ]);
+  });
+
+  test('all-issues with full asks for the long texts too', () => {
+    const args = mapSubscriptionToBdArgs({
+      type: 'all-issues',
+      params: { closed: true, full: true }
+    });
+
+    expect(args).toEqual([
+      'list',
+      '--json',
+      '--tree=false',
+      '--limit',
+      '0',
+      '--all'
     ]);
   });
 
@@ -90,10 +116,11 @@ describe('list adapters for subscription types', () => {
       'list',
       '--json',
       '--tree=false',
-      '--status',
-      'closed,resolved',
       '--limit',
-      '0'
+      '0',
+      '--brief',
+      '--status',
+      'closed,resolved'
     ]);
   });
 
@@ -107,10 +134,11 @@ describe('list adapters for subscription types', () => {
       'list',
       '--json',
       '--tree=false',
-      '--status',
-      'awaiting-owner,paused',
       '--limit',
-      '0'
+      '0',
+      '--brief',
+      '--status',
+      'awaiting-owner,paused'
     ]);
   });
 
@@ -151,7 +179,14 @@ describe('list adapters for subscription types', () => {
   test('mapSubscriptionToBdArgs returns args for all-issues', () => {
     const args = mapSubscriptionToBdArgs({ type: 'all-issues' });
     // `--limit 0` = unlimited; without it bd list truncates at its default 50
-    expect(args).toEqual(['list', '--json', '--tree=false', '--limit', '0']);
+    expect(args).toEqual([
+      'list',
+      '--json',
+      '--tree=false',
+      '--limit',
+      '0',
+      '--brief'
+    ]);
   });
 
   test('mapSubscriptionToBdArgs returns args for epics', () => {
@@ -167,7 +202,7 @@ describe('list adapters for subscription types', () => {
 
   test('mapSubscriptionToBdArgs returns args for ready-issues', () => {
     const args = mapSubscriptionToBdArgs({ type: 'ready-issues' });
-    expect(args).toEqual(['ready', '--limit', '0', '--json']);
+    expect(args).toEqual(['ready', '--json', '--limit', '0', '--brief']);
   });
 
   test('mapSubscriptionToBdArgs returns args for in-progress-issues', () => {
@@ -177,10 +212,11 @@ describe('list adapters for subscription types', () => {
       'list',
       '--json',
       '--tree=false',
-      '--status',
-      'in_progress',
       '--limit',
-      '0'
+      '0',
+      '--brief',
+      '--status',
+      'in_progress'
     ]);
   });
 
@@ -190,10 +226,11 @@ describe('list adapters for subscription types', () => {
       'list',
       '--json',
       '--tree=false',
-      '--status',
-      'closed',
       '--limit',
-      '0'
+      '0',
+      '--brief',
+      '--status',
+      'closed'
     ]);
   });
 
@@ -206,10 +243,11 @@ describe('list adapters for subscription types', () => {
       'list',
       '--json',
       '--tree=false',
-      '--status',
-      'blocked',
       '--limit',
-      '0'
+      '0',
+      '--brief',
+      '--status',
+      'blocked'
     ]);
   });
 
@@ -265,6 +303,56 @@ describe('list adapters for subscription types', () => {
     }
   });
 
+  describe('closed-issues since a moment', () => {
+    const spec = {
+      type: 'closed-issues',
+      params: { since: Date.parse('2026-01-02T00:00:00Z') }
+    };
+
+    test('lets bd leave out the issues closed before', async () => {
+      const args = mapSubscriptionToBdArgs(spec);
+
+      expect(args).toEqual([
+        'list',
+        '--json',
+        '--tree=false',
+        '--limit',
+        '0',
+        '--brief',
+        '--status',
+        'closed',
+        '--closed-after',
+        '2026-01-02T00:00:00.000Z'
+      ]);
+    });
+
+    test('uses the last update of an issue with a done custom status', async () => {
+      vi.mocked(getCustomStatuses).mockResolvedValue(CUSTOM_STATUSES);
+      vi.mocked(runBdJson).mockResolvedValue({
+        code: 0,
+        stdoutJson: [
+          { id: 'recent', status: 'resolved', updated_at: '2026-01-03' },
+          {
+            id: 'touched-later',
+            status: 'closed',
+            updated_at: '2026-01-03',
+            closed_at: '2026-01-01'
+          }
+        ]
+      });
+
+      const result = await fetchListForSubscription(spec);
+
+      expect(result).toMatchObject({ ok: true, items: [{ id: 'recent' }] });
+      expect(vi.mocked(runBdJson).mock.calls[0][0].slice(6)).toEqual([
+        '--status',
+        'closed,resolved',
+        '--updated-after',
+        '2026-01-02T00:00:00.000Z'
+      ]);
+    });
+  });
+
   test('forwards bd scheduling priority', async () => {
     /** @type {import('vitest').Mock} */ (runBdJson).mockResolvedValue({
       code: 0,
@@ -277,7 +365,7 @@ describe('list adapters for subscription types', () => {
     );
 
     expect(runBdJson).toHaveBeenCalledWith(
-      ['list', '--json', '--tree=false', '--limit', '0'],
+      ['list', '--json', '--tree=false', '--limit', '0', '--brief'],
       { cwd: '/workspace', priority: 'background' }
     );
   });
@@ -395,14 +483,31 @@ describe('list adapters for subscription types', () => {
     }
   });
 
-  test('fetchListForSubscription returns error for unknown type', async () => {
-    const res = await fetchListForSubscription(
-      /** @type {any} */ ({ type: 'unknown' })
-    );
-    expect(res.ok).toBe(false);
-    if (!res.ok) {
-      expect(res.error.code).toBe('bad_request');
-      expect(res.error.message).toMatch(/Unknown subscription type/);
-    }
+  test.each([
+    'Issue UI-1 not found\nHint: this ID may have never existed',
+    'Error: no issue found matching "UI-1"'
+  ])('tells an issue that is gone from a bd that fails: %s', async (stderr) => {
+    vi.mocked(runBdJson).mockResolvedValue({ code: 1, stderr });
+
+    const result = await fetchListForSubscription({
+      type: 'issue-detail',
+      params: { id: 'UI-1' }
+    });
+
+    expect(result).toMatchObject({ ok: false, error: { code: 'not_found' } });
+  });
+
+  test('does not take a missing bd for a missing issue', async () => {
+    vi.mocked(runBdJson).mockResolvedValue({
+      code: 127,
+      stderr: 'bd was not found.'
+    });
+
+    const result = await fetchListForSubscription({
+      type: 'issue-detail',
+      params: { id: 'UI-1' }
+    });
+
+    expect(result).toMatchObject({ ok: false, error: { code: 'bd_error' } });
   });
 });

@@ -1,20 +1,8 @@
 /**
- * @import { WebSocket } from 'ws'
+ * @import { BdPriority } from './bd-queue.js'
+ * @import { FetchListResult } from './list-adapters.js'
  */
 import { hash } from 'node:crypto';
-
-/**
- * Server-side subscription registry for list-like data.
- *
- * Maintains per-subscription entries keyed by a stable string derived from
- * `{ type, params }`. Each entry stores:
- *  - `itemsById`: Map<string, string>, the hash of each item by its id
- *  - `subscribers`: Set<WebSocket>
- *  - `lock`: Promise chain to serialize refresh/update operations per key
- *
- * No TTL eviction; entries are swept when sockets disconnect (and only when
- * that leaves the subscriber set empty).
- */
 
 /**
  * @typedef {{
@@ -24,27 +12,21 @@ import { hash } from 'node:crypto';
  */
 
 /**
+ * One client that follows one list. `loaded` turns true with its first
+ * snapshot.
+ *
  * @typedef {{
+ *   id: string,
+ *   key: string,
  *   spec: SubscriptionSpec,
- *   itemsById: Map<string, string>,
- *   subscribers: Set<WebSocket>,
- *   lock: Promise<void>
- * }} Entry
+ *   loaded: boolean,
+ *   push: (type: 'snapshot' | 'upsert' | 'delete' | 'list-error', fields: Record<string, unknown>) => void
+ * }} Subscription
  */
 
 /**
- * Create a new, empty entry object.
- *
- * @returns {Entry}
+ * @typedef {(spec: SubscriptionSpec, priority: BdPriority) => Promise<FetchListResult>} FetchList
  */
-function createEntry() {
-  return {
-    spec: { type: '' },
-    itemsById: new Map(),
-    subscribers: new Set(),
-    lock: Promise.resolve()
-  };
-}
 
 /**
  * Generate a stable subscription key string from a spec. Sorts params keys.
@@ -116,171 +98,88 @@ export function toItemsMap(items) {
 }
 
 /**
- * Create a subscription registry with attach/detach and per-key locking.
+ * A list of issues and everybody who follows it.
  */
-export class SubscriptionRegistry {
-  constructor() {
-    /** @type {Map<string, Entry>} */
-    this._entries = new Map();
-  }
+export class FollowedList {
+  /** @type {Set<Subscription>} */
+  subscribers = new Set();
+  /** @type {Map<string, string>} */
+  #hashes = new Map();
+  /** @type {Promise<FetchListResult> | null} */
+  #running = null;
+  #fetchList;
 
   /**
-   * Get an entry by key, or null if missing.
-   *
-   * @param {string} key
-   * @returns {Entry | null}
-   */
-  get(key) {
-    return this._entries.get(key) || null;
-  }
-
-  /**
-   * Ensure an entry exists for a spec; returns the key and entry.
-   *
    * @param {SubscriptionSpec} spec
-   * @returns {{ key: string, entry: Entry }}
+   * @param {FetchList} fetchList
    */
-  ensure(spec) {
-    const key = keyOf(spec);
-    let entry = this._entries.get(key);
-    if (!entry) {
-      entry = createEntry();
-      this._entries.set(key, entry);
-    }
-    entry.spec = spec;
-    return { key, entry };
+  constructor(spec, fetchList) {
+    this.spec = spec;
+    this.#fetchList = fetchList;
+  }
+
+  get is_loading() {
+    return this.#running !== null;
   }
 
   /**
-   * Attach a subscriber to a spec. Creates the entry if missing.
+   * Load the list and send every subscriber what it does not have yet. Shares
+   * the load that is running.
    *
-   * @param {SubscriptionSpec} spec
-   * @param {WebSocket} ws
-   * @returns {{ key: string, subscribed: true }}
+   * @param {BdPriority} [priority]
    */
-  attach(spec, ws) {
-    const { key, entry } = this.ensure(spec);
-    entry.subscribers.add(ws);
-    return { key, subscribed: true };
-  }
-
-  /**
-   * Detach a subscriber from the spec. Keeps entry even if empty; eviction
-   * is handled by `onDisconnect` sweep.
-   *
-   * @param {SubscriptionSpec} spec
-   * @param {WebSocket} ws
-   * @returns {boolean} true when the subscriber was removed
-   */
-  detach(spec, ws) {
-    const key = keyOf(spec);
-    const entry = this._entries.get(key);
-    if (!entry) {
-      return false;
-    }
-    return entry.subscribers.delete(ws);
-  }
-
-  /**
-   * On socket disconnect, remove it from all subscriber sets and evict any
-   * entries that become empty as a result of this sweep.
-   *
-   * @param {WebSocket} ws
-   */
-  onDisconnect(ws) {
-    /** @type {string[]} */
-    const empties = [];
-    for (const [key, entry] of this._entries) {
-      entry.subscribers.delete(ws);
-      if (entry.subscribers.size === 0) {
-        empties.push(key);
-      }
-    }
-    for (const key of empties) {
-      this._entries.delete(key);
-    }
-  }
-
-  /**
-   * Serialize a function against a key so only one runs at a time per key.
-   *
-   * @template T
-   * @param {string} key
-   * @param {() => Promise<T>} fn
-   * @returns {Promise<T>}
-   */
-  async withKeyLock(key, fn) {
-    let entry = this._entries.get(key);
-    if (!entry) {
-      entry = createEntry();
-      this._entries.set(key, entry);
-    }
-    // Chain onto the existing lock
-    const prev = entry.lock;
-    // Create our own release function and store it locally (not in shared state)
-    // to avoid race conditions when multiple operations queue concurrently
-    /** @type {(v?: void) => void} */
-    let release = () => {};
-    const our_lock = new Promise((resolve) => {
-      release = resolve;
+  load(priority = 'interactive') {
+    this.#running ??= this.#run(priority).finally(() => {
+      this.#running = null;
     });
-    // Update the entry's lock to our lock so the next operation waits on us
-    entry.lock = our_lock;
-    // Wait for previous operations to finish
-    await prev.catch(() => {});
-    try {
-      const result = await fn();
+    return this.#running;
+  }
+
+  /**
+   * Load the list after a change, which the load that is running may have
+   * missed.
+   *
+   * @param {BdPriority} priority
+   */
+  async reload(priority) {
+    await this.#running;
+    return this.load(priority);
+  }
+
+  /** @param {BdPriority} priority */
+  async #run(priority) {
+    const result = await this.#fetchList(this.spec, priority);
+    // Everybody who has the issue learns that it is deleted.
+    const is_gone = !result.ok && result.error.code === 'not_found';
+    if (!result.ok && !is_gone) {
+      for (const subscription of this.subscribers) {
+        if (subscription.loaded) {
+          subscription.push('list-error', { error: result.error });
+        }
+      }
       return result;
-    } finally {
-      // Release our lock for the next queued operation
-      // Use the locally-captured release function, not entry.lockTail
-      try {
-        release();
-      } catch {
-        // ignore
+    }
+    const items = result.ok ? result.items : [];
+    const hashes = toItemsMap(items);
+    const { added, updated, removed } = computeDelta(this.#hashes, hashes);
+    this.#hashes = hashes;
+    const changed_ids = new Set([...added, ...updated]);
+    const changed = items.filter(({ id }) => changed_ids.has(id));
+    for (const subscription of this.subscribers) {
+      if (!subscription.loaded) {
+        if (result.ok) {
+          subscription.loaded = true;
+          subscription.push('snapshot', { issues: items });
+        }
+        continue;
+      }
+      for (const issue of changed) {
+        subscription.push('upsert', { issue });
+      }
+      for (const issue_id of removed) {
+        subscription.push('delete', { issue_id });
       }
     }
-  }
-
-  /**
-   * Replace items for a key and compute the delta, storing the new map.
-   *
-   * @param {string} key
-   * @param {Map<string, string>} next_map
-   * @returns {{ added: string[], updated: string[], removed: string[] }}
-   */
-  applyNextMap(key, next_map) {
-    let entry = this._entries.get(key);
-    if (!entry) {
-      entry = createEntry();
-      this._entries.set(key, entry);
-    }
-    const prev = entry.itemsById;
-    const delta = computeDelta(prev, next_map);
-    entry.itemsById = new Map(next_map);
-    return delta;
-  }
-
-  /**
-   * Convenience: update items from an array of issues.
-   *
-   * @param {string} key
-   * @param {Array<{ id: string } & Record<string, unknown>>} items
-   * @returns {{ added: string[], updated: string[], removed: string[] }}
-   */
-  applyItems(key, items) {
-    const next_map = toItemsMap(items);
-    return this.applyNextMap(key, next_map);
-  }
-
-  /**
-   * The specs of the lists that somebody follows.
-   *
-   * @returns {SubscriptionSpec[]}
-   */
-  activeSpecs() {
-    return Array.from(this._entries.values())
-      .filter((entry) => entry.subscribers.size > 0)
-      .map((entry) => entry.spec);
+    return result;
   }
 }

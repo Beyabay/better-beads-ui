@@ -139,7 +139,7 @@ describe('handleStart (unit)', () => {
       expect.anything()
     );
     expect(log).toHaveBeenLastCalledWith(
-      expect.stringContaining('listening on'),
+      expect.stringContaining('running on'),
       'http://192.168.1.5:3001'
     );
   });

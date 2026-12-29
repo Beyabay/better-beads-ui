@@ -1,12 +1,7 @@
-import { describe, expect, test, vi } from 'vitest';
-import {
-  SubscriptionRegistry,
-  computeDelta,
-  keyOf,
-  toItemsMap
-} from './subscriptions.js';
+import { describe, expect, test } from 'vitest';
+import { computeDelta, keyOf, toItemsMap } from './subscriptions.js';
 
-describe('subscriptions registry', () => {
+describe('subscriptions', () => {
   test('keyOf sorts params for stable keys', () => {
     const a = keyOf({ type: 'list', params: { status: 'open', limit: 50 } });
     const b = keyOf({ type: 'list', params: { limit: 50, status: 'open' } });
@@ -101,54 +96,5 @@ describe('subscriptions registry', () => {
     const d = computeDelta(prev, next);
 
     expect(d).toEqual({ added: [], updated: ['A'], removed: [] });
-  });
-
-  test('attach/detach and disconnect-driven eviction', () => {
-    const reg = new SubscriptionRegistry();
-    /** @type {any} */
-    const ws_a = { OPEN: 1, readyState: 1, send: vi.fn() };
-    /** @type {any} */
-    const ws_b = { OPEN: 1, readyState: 1, send: vi.fn() };
-
-    const spec = { type: 'list', params: { status: 'open' } };
-    const { key } = reg.attach(spec, ws_a);
-    reg.attach(spec, ws_b);
-
-    const entry1 = reg.get(key);
-    expect(entry1 && entry1.subscribers.size).toBe(2);
-
-    const removed_a = reg.detach(spec, ws_a);
-    expect(removed_a).toBe(true);
-    const entry2 = reg.get(key);
-    expect(entry2 && entry2.subscribers.size).toBe(1);
-
-    // Disconnecting B should sweep it and remove empty entry
-    reg.onDisconnect(ws_b);
-    const entry3 = reg.get(key);
-    expect(entry3).toBeNull();
-  });
-
-  test('applyItems stores map and returns correct delta', () => {
-    const reg = new SubscriptionRegistry();
-    /** @type {any} */
-    const ws = { OPEN: 1, readyState: 1, send: vi.fn() };
-    const spec = { type: 'list', params: { ready: true } };
-    const { key } = reg.attach(spec, ws);
-
-    const d1 = reg.applyItems(key, [
-      { id: 'A', updated_at: 1 },
-      { id: 'B', updated_at: 1 }
-    ]);
-    expect(d1.added.sort()).toEqual(['A', 'B']);
-    expect(d1.updated).toEqual([]);
-    expect(d1.removed).toEqual([]);
-
-    const d2 = reg.applyItems(key, [
-      { id: 'B', updated_at: 2 },
-      { id: 'C', updated_at: 1 }
-    ]);
-    expect(d2.added).toEqual(['C']);
-    expect(d2.updated).toEqual(['B']);
-    expect(d2.removed).toEqual(['A']);
   });
 });

@@ -4,7 +4,15 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { PassThrough } from 'node:stream';
-import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
+import {
+  afterEach,
+  beforeEach,
+  describe,
+  expect,
+  onTestFinished,
+  test,
+  vi
+} from 'vitest';
 import { getBdCapabilities, getGitUserName, runBd, runBdJson } from './bd.js';
 
 // Mock child_process.spawn before importing the module under test
@@ -218,7 +226,7 @@ describe('runBd', () => {
     // mutation handlers (which use runBd, not runBdJson) leave no trace.
     const debug_mod = await import('debug');
     const prev_enabled = process.env.DEBUG;
-    debug_mod.default.enable('beads-ui:bd');
+    debug_mod.default.enable('better-beads-ui:bd');
 
     /** @type {string[]} */
     const captured = [];
@@ -235,7 +243,7 @@ describe('runBd', () => {
       expect(res.code).toBe(2);
 
       const joined = captured.join('');
-      expect(joined).toMatch(/beads-ui:bd/);
+      expect(joined).toMatch(/better-beads-ui:bd/);
       expect(joined).toMatch(/code 2/);
       expect(joined).toMatch(/update/);
       expect(joined).toMatch(/boom/);
@@ -546,6 +554,20 @@ describe('a bd that does not finish', () => {
     );
   });
 
+  test('has a time limit nobody has to ask for', async () => {
+    vi.useFakeTimers();
+    onTestFinished(() => void vi.useRealTimers());
+    const cp = makeControlledProc().cp;
+    cp.kill = (/** @type {string} */ signal) => cp.emit('close', null, signal);
+    mockedSpawn.mockReturnValueOnce(cp);
+
+    const result = runBd(['update', 'UI-1', '--status', 'closed']);
+    await vi.advanceTimersByTimeAsync(10 * 60_000);
+
+    const res = await result;
+    expect(res.stderr).toMatch(/took longer than \d+ seconds/);
+  });
+
   test('fails when something else stops bd', async () => {
     const cp = makeControlledProc().cp;
     mockedSpawn.mockReturnValueOnce(cp);
@@ -607,5 +629,20 @@ describe('getGitUserName', () => {
     mockedSpawn.mockReturnValueOnce(makeFakeProc('', 'error', 1));
     const name = await getGitUserName();
     expect(name).toBe('');
+  });
+
+  test('runs the git of the PATH, not one in the project folder', async () => {
+    const name = process.platform === 'win32' ? 'git.exe' : 'git';
+    const tools_dir = make_temp_dir();
+    const project_dir = make_temp_dir();
+    for (const dir of [tools_dir, project_dir]) {
+      fs.writeFileSync(path.join(dir, name), '', { mode: 0o755 });
+    }
+    vi.stubEnv('PATH', tools_dir);
+    mockedSpawn.mockReturnValueOnce(makeFakeProc('Alice', '', 0));
+
+    await getGitUserName({ cwd: project_dir });
+
+    expect(mockedSpawn.mock.calls[0][0]).toBe(path.join(tools_dir, name));
   });
 });

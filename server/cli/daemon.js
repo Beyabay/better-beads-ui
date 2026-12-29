@@ -12,7 +12,7 @@ import { resolveWorkspaceDatabase } from '../db.js';
 
 /**
  * Resolve the runtime directory used for PID and log files.
- * Prefers `BDUI_RUNTIME_DIR`, then `$XDG_RUNTIME_DIR/beads-ui`,
+ * Prefers `BDUI_RUNTIME_DIR`, then `$XDG_RUNTIME_DIR/better-beads-ui`,
  * and finally a folder of this user in `os.tmpdir()`.
  *
  * @returns {string}
@@ -25,11 +25,13 @@ export function getRuntimeDir() {
 
   const xdg_dir = process.env.XDG_RUNTIME_DIR;
   if (xdg_dir && xdg_dir.length > 0) {
-    return ensureDir(path.join(xdg_dir, 'beads-ui'));
+    return ensureDir(path.join(xdg_dir, 'better-beads-ui'));
   }
 
   // On Linux every user shares `/tmp`.
-  const name = process.getuid ? `beads-ui-${process.getuid()}` : 'beads-ui';
+  const name = process.getuid
+    ? `better-beads-ui-${process.getuid()}`
+    : 'better-beads-ui';
   const dir = ensureDir(path.join(os.tmpdir(), name));
   assertPrivateDir(dir);
   return dir;
@@ -440,5 +442,5 @@ export function printServerUrl() {
   );
 
   const { url } = getConfig();
-  console.log(`beads ui   listening on ${url}`);
+  console.log(`Better Beads UI is running on ${url}`);
 }

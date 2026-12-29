@@ -11,6 +11,11 @@ beforeEach(() => {
   /** @type {import('vitest').Mock} */ (runBdJson).mockReset();
 });
 
+/** @param {string} id */
+function created(id) {
+  return { code: 0, stdout: JSON.stringify({ id }), stderr: '' };
+}
+
 function makeStubSocket() {
   return {
     sent: /** @type {string[]} */ ([]),
@@ -253,8 +258,8 @@ describe('ws mutation handlers', () => {
   ])(
     'creates the requested %s type without silently defaulting',
     async (type) => {
-      const mJson = /** @type {import('vitest').Mock} */ (runBdJson);
-      mJson.mockResolvedValueOnce({ code: 0, stdoutJson: { id: 'UI-99' } });
+      const mRun = vi.mocked(runBd);
+      mRun.mockResolvedValueOnce(created('UI-99'));
       const ws = makeStubSocket();
 
       await handleMessage(
@@ -268,7 +273,7 @@ describe('ws mutation handlers', () => {
         )
       );
 
-      expect(mJson.mock.calls[0][0]).toEqual([
+      expect(mRun.mock.calls[0][0]).toEqual([
         'create',
         '--json',
         '--title=Typed issue',
@@ -279,7 +284,6 @@ describe('ws mutation handlers', () => {
   );
 
   test('rejects an explicit unsupported create type instead of creating a task', async () => {
-    const mJson = /** @type {import('vitest').Mock} */ (runBdJson);
     const ws = makeStubSocket();
 
     await handleMessage(
@@ -296,7 +300,7 @@ describe('ws mutation handlers', () => {
     expect(JSON.parse(ws.sent[ws.sent.length - 1]).error?.code).toBe(
       'bad_request'
     );
-    expect(mJson).not.toHaveBeenCalled();
+    expect(runBd).not.toHaveBeenCalled();
   });
 
   test('update-type invalid payload yields bad_request', async () => {
@@ -360,117 +364,6 @@ describe('ws mutation handlers', () => {
     expect(obj.payload.id).toBe('UI-31');
   });
 
-  test('edit-text acceptance success', async () => {
-    const mRun = /** @type {import('vitest').Mock} */ (runBd);
-    const mJson = /** @type {import('vitest').Mock} */ (runBdJson);
-    mRun.mockResolvedValueOnce({ code: 0, stdout: '', stderr: '' });
-    mJson.mockResolvedValueOnce({
-      code: 0,
-      stdoutJson: { id: 'UI-7', acceptance: 'Done when...' }
-    });
-    const ws = makeStubSocket();
-    const req = {
-      id: 'r4a',
-      type: 'edit-text',
-      payload: { id: 'UI-7', field: 'acceptance', value: 'Done when...' }
-    };
-    await handleMessage(
-      /** @type {any} */ (ws),
-      Buffer.from(JSON.stringify(req))
-    );
-    const obj = JSON.parse(ws.sent[ws.sent.length - 1]);
-    expect(obj.ok).toBe(true);
-    expect(obj.payload.acceptance).toBe('Done when...');
-    // Verify correct flag mapping for acceptance
-    expect(mRun.mock.calls[0][0]).toEqual([
-      'update',
-      'UI-7',
-      '--acceptance-criteria',
-      'Done when...'
-    ]);
-  });
-
-  test('edit-text notes success', async () => {
-    const mRun = /** @type {import('vitest').Mock} */ (runBd);
-    const mJson = /** @type {import('vitest').Mock} */ (runBdJson);
-    mRun.mockResolvedValueOnce({ code: 0, stdout: '', stderr: '' });
-    mJson.mockResolvedValueOnce({
-      code: 0,
-      stdoutJson: { id: 'UI-12', notes: 'Some note' }
-    });
-    const ws = makeStubSocket();
-    const req = {
-      id: 'r4n',
-      type: 'edit-text',
-      payload: { id: 'UI-12', field: 'notes', value: 'Some note' }
-    };
-    await handleMessage(
-      /** @type {any} */ (ws),
-      Buffer.from(JSON.stringify(req))
-    );
-    const obj = JSON.parse(ws.sent[ws.sent.length - 1]);
-    expect(obj.ok).toBe(true);
-    expect(obj.payload.notes).toBe('Some note');
-    // Verify correct flag mapping for notes
-    expect(mRun.mock.calls[0][0]).toEqual([
-      'update',
-      'UI-12',
-      '--notes',
-      'Some note'
-    ]);
-  });
-
-  test('edit-text description success and flag mapping', async () => {
-    const mRun = /** @type {import('vitest').Mock} */ (runBd);
-    const mJson = /** @type {import('vitest').Mock} */ (runBdJson);
-    mRun.mockResolvedValueOnce({ code: 0, stdout: '', stderr: '' });
-    mJson.mockResolvedValueOnce({
-      code: 0,
-      stdoutJson: { id: 'UI-7', description: 'New desc' }
-    });
-    const ws = makeStubSocket();
-    const req = {
-      id: 'r4b',
-      type: 'edit-text',
-      payload: { id: 'UI-7', field: 'description', value: 'New desc' }
-    };
-    await handleMessage(
-      /** @type {any} */ (ws),
-      Buffer.from(JSON.stringify(req))
-    );
-    // Verify bd call flag mapping
-    const call = mRun.mock.calls[mRun.mock.calls.length - 1][0];
-    expect(call).toEqual(['update', 'UI-7', '--description', 'New desc']);
-    const obj = JSON.parse(ws.sent[ws.sent.length - 1]);
-    expect(obj.ok).toBe(true);
-    expect(obj.payload.description).toBe('New desc');
-  });
-
-  test('edit-text design success and flag mapping', async () => {
-    const mRun = /** @type {import('vitest').Mock} */ (runBd);
-    const mJson = /** @type {import('vitest').Mock} */ (runBdJson);
-    mRun.mockResolvedValueOnce({ code: 0, stdout: '', stderr: '' });
-    mJson.mockResolvedValueOnce({
-      code: 0,
-      stdoutJson: { id: 'UI-8', design: 'New design' }
-    });
-    const ws = makeStubSocket();
-    const req = {
-      id: 'r4d',
-      type: 'edit-text',
-      payload: { id: 'UI-8', field: 'design', value: 'New design' }
-    };
-    await handleMessage(
-      /** @type {any} */ (ws),
-      Buffer.from(JSON.stringify(req))
-    );
-    const call = mRun.mock.calls[mRun.mock.calls.length - 1][0];
-    expect(call).toEqual(['update', 'UI-8', '--design', 'New design']);
-    const obj = JSON.parse(ws.sent[ws.sent.length - 1]);
-    expect(obj.ok).toBe(true);
-    expect(obj.payload.design).toBe('New design');
-  });
-
   test('dep-add returns updated issue (view_id)', async () => {
     const mRun = /** @type {import('vitest').Mock} */ (runBd);
     const mJson = /** @type {import('vitest').Mock} */ (runBdJson);
@@ -507,8 +400,8 @@ describe('ws mutation handlers', () => {
   });
 
   test('create-issue passes every field to one bd call', async () => {
-    const mJson = /** @type {import('vitest').Mock} */ (runBdJson);
-    mJson.mockResolvedValueOnce({ code: 0, stdoutJson: { id: 'UI-1.2' } });
+    const mRun = vi.mocked(runBd);
+    mRun.mockResolvedValueOnce(created('UI-1.2'));
 
     await createIssue({
       title: '-New',
@@ -521,24 +414,25 @@ describe('ws mutation handlers', () => {
       due: '2027-02-03'
     });
 
-    expect(mJson).toHaveBeenCalledTimes(1);
-    expect(mJson.mock.calls[0][0]).toEqual([
+    expect(mRun).toHaveBeenCalledTimes(1);
+    expect(mRun.mock.calls[0][0]).toEqual([
       'create',
       '--json',
       '--title=-New',
       '--type=task',
       '--priority=0',
       '--labels="ui","a,b","say ""hi""","-x"',
-      '--description=- first',
       '--assignee=mira',
       '--parent=UI-1',
-      '--due=2027-02-03T10:00:00Z'
+      '--due=2027-02-03T10:00:00Z',
+      '--body-file=-'
     ]);
+    expect(mRun.mock.calls[0][1]?.input).toBe('- first');
   });
 
   test('create-issue replies with the id bd gave the issue', async () => {
-    const mJson = /** @type {import('vitest').Mock} */ (runBdJson);
-    mJson.mockResolvedValueOnce({ code: 0, stdoutJson: { id: 'UI-99' } });
+    const mRun = vi.mocked(runBd);
+    mRun.mockResolvedValueOnce(created('UI-99'));
 
     const reply = await createIssue({ title: 'New item' });
 
@@ -546,8 +440,8 @@ describe('ws mutation handlers', () => {
   });
 
   test('create-issue leaves out empty fields', async () => {
-    const mJson = /** @type {import('vitest').Mock} */ (runBdJson);
-    mJson.mockResolvedValueOnce({ code: 0, stdoutJson: { id: 'UI-99' } });
+    const mRun = vi.mocked(runBd);
+    mRun.mockResolvedValueOnce(created('UI-99'));
 
     await createIssue({
       title: 'New item',
@@ -558,7 +452,7 @@ describe('ws mutation handlers', () => {
       due: ''
     });
 
-    expect(mJson.mock.calls[0][0]).toEqual([
+    expect(mRun.mock.calls[0][0]).toEqual([
       'create',
       '--json',
       '--title=New item'
@@ -577,12 +471,16 @@ describe('ws mutation handlers', () => {
     const reply = await createIssue({ title: 'New item', ...fields });
 
     expect(reply.error.code).toBe('bad_request');
-    expect(runBdJson).not.toHaveBeenCalled();
+    expect(runBd).not.toHaveBeenCalled();
   });
 
   test('create-issue passes the error of bd on', async () => {
-    const mJson = /** @type {import('vitest').Mock} */ (runBdJson);
-    mJson.mockResolvedValueOnce({ code: 1, stderr: 'parent not found' });
+    const mRun = vi.mocked(runBd);
+    mRun.mockResolvedValueOnce({
+      code: 1,
+      stdout: '',
+      stderr: 'parent not found'
+    });
 
     const reply = await createIssue({ title: 'New item', parent: 'UI-0' });
 
@@ -596,6 +494,14 @@ describe('ws mutation handlers', () => {
     ['update-status', { id: '--db=/other', status: 'open' }],
     ['add-comment', { id: '--db=/other', text: 'hi' }],
     ['delete-issue', { id: ' --db=/other' }],
+    ['delete-issue', { id: ['--db=/other'] }],
+    ['get-comments', { id: '--db=/other' }],
+    ['update-due', { id: '--db=/other', due: '' }],
+    ['create-issue', { title: 'New', parent: '--db=/other' }],
+    [
+      'subscribe-list',
+      { id: 's', type: 'issue-detail', params: { id: ['--db=/other'] } }
+    ],
     ['dep-add', { a: 'UI-1', b: '--db=/other' }],
     ['dep-add', { a: 'UI-1', b: 'UI-2', view_id: '--db=/other' }],
     ['subscribe-list', { id: 's', type: 'issue-detail', params: { id: '-x' } }],
@@ -698,7 +604,7 @@ describe('ws mutation handlers', () => {
       })
     );
     expect(mJson).toHaveBeenCalledWith(
-      ['show', 'UI-7', '--json'],
+      ['show', 'UI-7', '--json', '--include-dependents'],
       expect.objectContaining({
         cwd: path.resolve('/tmp/bdui-ws-test-fixture')
       })

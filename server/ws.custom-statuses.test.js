@@ -84,7 +84,7 @@ describe('ws custom statuses', () => {
     });
 
     expect(reply.ok).toBe(false);
-    expect(reply.error.message).toContain("'awaiting-owner'");
+    expect(reply.error.message).toContain('awaiting-owner');
     expect(runBd).not.toHaveBeenCalled();
   });
 });

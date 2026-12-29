@@ -233,24 +233,24 @@ the two.
 
 <br>
 
-| Variable             | Default                                                     | What it does                                                                                                                                                                     |
-| -------------------- | ----------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `HOST`               | `127.0.0.1`                                                 | Address to listen on, like `--host`                                                                                                                                              |
-| `PORT`               | `3000`                                                      | Port to listen on, like `--port`. If it is taken and you did not use `--port`, `bdui` tries the next nine.                                                                       |
-| `BDUI_ALLOWED_HOSTS` | none                                                        | Extra host names that may open the UI, separated by commas. IP addresses, `localhost`, `*.local` and `*.ts.net` always may. `*` allows every name and turns this protection off. |
-| `BD_BIN`             | `bd` on the `PATH`                                          | Path of the `bd` program                                                                                                                                                         |
-| `BDUI_BD_SANDBOX`    | on                                                          | The UI runs `bd` with `--sandbox`, which turns off the automatic push of Dolt. Set it to `0` to let `bd` push.                                                                   |
-| `BDUI_RUNTIME_DIR`   | `$XDG_RUNTIME_DIR/beads-ui`, or a folder in the temp folder | Where `bdui` keeps its process id and `daemon.log`                                                                                                                               |
-| `BEADS_DB`           | found from the current folder                               | Database to open. `bd` reads it too.                                                                                                                                             |
-| `BEADS_REGISTRY_DIR` | `~/.beads`, or `$XDG_DATA_HOME/beads`                       | Folder of the `registry.json` that lists your workspaces                                                                                                                         |
-| `DEBUG`              | none                                                        | Which parts write to the log, for example `beads-ui:*`                                                                                                                           |
+| Variable             | Default                                                            | What it does                                                                                                                                                                     |
+| -------------------- | ------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `HOST`               | `127.0.0.1`                                                        | Address to listen on, like `--host`                                                                                                                                              |
+| `PORT`               | `3000`                                                             | Port to listen on, like `--port`. If it is taken and you did not use `--port`, `bdui` tries the next nine.                                                                       |
+| `BDUI_ALLOWED_HOSTS` | none                                                               | Extra host names that may open the UI, separated by commas. IP addresses, `localhost`, `*.local` and `*.ts.net` always may. `*` allows every name and turns this protection off. |
+| `BD_BIN`             | `bd` on the `PATH`                                                 | Path of the `bd` program                                                                                                                                                         |
+| `BDUI_BD_SANDBOX`    | on                                                                 | The UI runs `bd` with `--sandbox`, which turns off the automatic push of Dolt. Set it to `0` to let `bd` push.                                                                   |
+| `BDUI_RUNTIME_DIR`   | `$XDG_RUNTIME_DIR/better-beads-ui`, or a folder in the temp folder | Where `bdui` keeps its process id and `daemon.log`                                                                                                                               |
+| `BEADS_DB`           | found from the current folder                                      | Database to open. `bd` reads it too.                                                                                                                                             |
+| `BEADS_REGISTRY_DIR` | `~/.beads`, or `$XDG_DATA_HOME/beads`                              | Folder of the `registry.json` that lists your workspaces                                                                                                                         |
+| `DEBUG`              | none                                                               | Which parts write to the log, for example `better-beads-ui:*`                                                                                                                    |
 
 `bd` gets the whole environment, so its own variables work as well, such as
 `BEADS_ACTOR` for the name on your changes. The
 [Docker page](docs/docker.md#settings) lists the variables of the compose file.
 
-To see the log of the browser, run `localStorage.debug = 'beads-ui:*'` in its
-console and reload the page.
+To see the log of the browser, run `localStorage.debug = 'better-beads-ui:*'` in
+its console and reload the page.
 
 </details>
 

@@ -9,7 +9,8 @@ import { createServer } from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import { afterAll, beforeAll, describe, expect, test, vi } from 'vitest';
-import { jiraPull, jiraPush, jiraStatus } from './jira.js';
+import { requestOnce } from '../test/ws-client.js';
+import { attachWsServer } from './ws.js';
 
 const bd_bin = process.env.BD_BIN || 'bd';
 
@@ -103,6 +104,7 @@ describe.skipIf(!hasBd())('jira with bd', { timeout: 60_000 }, () => {
     bd(['init', '--prefix', 'jr', '--non-interactive']);
     bd(['config', 'set', 'jira.url', url]);
     bd(['config', 'set', 'jira.project', 'PROJ']);
+    attachWsServer(createServer(), { root_dir: cwd });
   }, 60_000);
 
   afterAll(() => {
@@ -115,20 +117,20 @@ describe.skipIf(!hasBd())('jira with bd', { timeout: 60_000 }, () => {
   test('reports a configured workspace and what waits for a push', async () => {
     createIssue('Waiting');
 
-    const result = await jiraStatus({}, { cwd });
+    const reply = await requestOnce('jira-status');
 
-    expect(result).toEqual({
+    expect(reply).toMatchObject({
       ok: true,
-      value: { configured: true, last_sync: '', pending_push: 1 }
+      payload: { configured: true, last_sync: '', pending_push: 1 }
     });
   });
 
   test('pulls the issues of the Jira project', async () => {
-    const result = await jiraPull({}, { cwd });
+    const reply = await requestOnce('jira-pull');
 
-    expect(result).toMatchObject({
+    expect(reply).toMatchObject({
       ok: true,
-      value: { summary: expect.stringContaining('Pulled 1 issues') }
+      payload: { summary: expect.stringContaining('Pulled 1 issues') }
     });
     expect(bd(['list', '--json'])).toContain('Written in Jira');
   });
@@ -138,30 +140,29 @@ describe.skipIf(!hasBd())('jira with bd', { timeout: 60_000 }, () => {
     createIssue('Leave me');
     created_in_jira.length = 0;
 
-    const result = await jiraPush({ id }, { cwd });
+    const reply = await requestOnce('jira-push', { id });
 
-    expect(result).toMatchObject({
+    expect(reply).toMatchObject({
       ok: true,
-      value: { summary: expect.stringContaining('Pushed 1') }
+      payload: { summary: expect.stringContaining('Pushed 1') }
     });
     expect(created_in_jira).toEqual(['Push me']);
   });
 
   test('fails for an issue that does not exist', async () => {
-    const result = await jiraPush({ id: 'jr-nothing' }, { cwd });
+    const reply = await requestOnce('jira-push', { id: 'jr-nothing' });
 
-    expect(result).toMatchObject({ ok: false, code: 'bd_error' });
+    expect(reply.error.code).toBe('bd_error');
   });
 
   test('passes on why Jira rejected a push', async () => {
     const id = createIssue('Rejected');
     reject_with = 400;
 
-    const result = await jiraPush({ id }, { cwd });
+    const reply = await requestOnce('jira-push', { id });
     reject_with = 0;
 
-    expect(result).toMatchObject({
-      ok: false,
+    expect(reply.error).toMatchObject({
       message: expect.stringContaining('Fake Jira says no')
     });
   });
@@ -169,11 +170,10 @@ describe.skipIf(!hasBd())('jira with bd', { timeout: 60_000 }, () => {
   test('passes on why Jira rejected a pull', async () => {
     reject_with = 401;
 
-    const result = await jiraPull({}, { cwd });
+    const reply = await requestOnce('jira-pull');
     reject_with = 0;
 
-    expect(result).toMatchObject({
-      ok: false,
+    expect(reply.error).toMatchObject({
       message: expect.stringContaining('401')
     });
   });
