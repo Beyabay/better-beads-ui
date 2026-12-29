@@ -2,6 +2,7 @@
  * @import { Server } from 'node:http'
  * @import { RawData, WebSocket } from 'ws'
  * @import { MessageType, RequestEnvelope } from '../app/protocol.js'
+ * @import { HandlerResult } from './due.js'
  */
 import path from 'node:path';
 import { WebSocketServer } from 'ws';
@@ -16,6 +17,7 @@ import { ISSUE_TYPES } from '../app/utils/issue-type.js';
 import { refuseHost, refuseOrigin } from './access.js';
 import { getBdCapabilities, getGitUserName, runBd, runBdJson } from './bd.js';
 import { resolveWorkspaceDatabase } from './db.js';
+import { updateDue } from './due.js';
 import { fetchListForSubscription } from './list-adapters.js';
 import { debug } from './logging.js';
 import { getAvailableWorkspaces } from './registry-watcher.js';
@@ -24,6 +26,13 @@ import { keyOf, registry } from './subscriptions.js';
 import { validateSubscribeListPayload } from './validators.js';
 
 const log = debug('ws');
+
+/**
+ * Messages that change issues and are handled in a module of their own.
+ *
+ * @type {Map<string, (payload: unknown, options: { cwd?: string }) => Promise<HandlerResult>>}
+ */
+const WRITE_HANDLERS = new Map([['update-due', updateDue]]);
 
 /**
  * @typedef {{ id: string, updated_at: number, closed_at: number | null } & Record<string, unknown>} SubscriptionIssue
@@ -1014,6 +1023,19 @@ export async function handleMessage(ws, data) {
   // Removed: show-issue. Details flow is push-only via `subscribe-list { type: 'issue-detail' }`.
 
   // type updates are not exposed via UI; no handler
+
+  const write = WRITE_HANDLERS.get(req.type);
+  if (write) {
+    clearDetailCaches();
+    const result = await write(req.payload, bd_options);
+    if (!result.ok) {
+      ws.send(JSON.stringify(makeError(req, result.code, result.message)));
+      return;
+    }
+    ws.send(JSON.stringify(makeOk(req, result.value)));
+    triggerMutationRefreshOnce();
+    return;
+  }
 
   // update-assignee
   if (req.type === 'update-assignee') {

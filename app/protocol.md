@@ -50,6 +50,9 @@ a generated `id`.
   `{ title: string, type?: 'bug'|'feature'|'task'|'epic'|'chore', priority?: 0|1|2|3|4, description?: string, labels?: string[], assignee?: string, parent?: string, due?: string }`,
   where `parent` is the id of an epic and `due` a date (`YYYY-MM-DD`). Reply
   payload: `{ created: true, id: string }`
+- `update-due` payload: `{ id: string, due: string }`, where `due` is the picked
+  day (`YYYY-MM-DD`) or `''` to clear it. The server stores 10:00 UTC of that
+  day. Reply payload is the updated issue.
 - `list-ready` payload: `{}`
 - Removed in v2: `subscribe-updates` and the `issues-changed` event. All list
   and detail updates flow via per-subscription push envelopes
@@ -76,6 +79,7 @@ a generated `id`.
 - `update-priority` → `bd update <id> --priority <n>`
 - `create-issue` →
   `bd create --json --title=<t> --type=<type> --priority=<n> --description=<d> --labels=<csv> --assignee=<a> --parent=<id> --due=<date>`
+- `update-due` → `bd update <id> --due <day>T10:00:00Z`, or `--due ''`
 - `list-ready` → `bd ready --json`
 - `list-labels` → `bd label list-all --json`
 - `get-statuses` → `bd statuses --json`
