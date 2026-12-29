@@ -1,0 +1,10 @@
+*
+!package.json
+!package-lock.json
+!LICENSE
+!app
+!server
+!scripts/build-frontend.js
+**/*.test.js
+app/main.bundle.js
+app/main.bundle.js.map

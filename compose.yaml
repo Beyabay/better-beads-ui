@@ -1,0 +1,15 @@
+services:
+  better-beads-ui:
+    image: ghcr.io/beyabay/better-beads-ui:latest
+    build: .
+    restart: unless-stopped
+    ports:
+      # There is no login. Keep this on 127.0.0.1 or a trusted network.
+      - '127.0.0.1:${BDUI_PORT:-3000}:3000'
+    volumes:
+      - '${BEADS_WORKSPACE:?set BEADS_WORKSPACE to your project
+        folder}:/workspace'
+    environment:
+      BEADS_ACTOR: '${BEADS_ACTOR:-web}'
+      BDUI_ALLOWED_HOSTS: '${BDUI_ALLOWED_HOSTS:-}'
+      BD_DISABLE_METRICS: '${BD_DISABLE_METRICS:-}'
