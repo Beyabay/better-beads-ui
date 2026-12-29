@@ -3,6 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import {
+  getRuntimeDir,
   readPidFile,
   readServerAddress,
   removePidFile,
@@ -20,6 +21,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  vi.restoreAllMocks();
   vi.unstubAllEnvs();
   process.getuid = getuid;
   fs.rmSync(runtime_dir, { recursive: true, force: true });
@@ -44,6 +46,18 @@ test('ignores the files of another user in a shared folder', () => {
 
   expect(pid).toBeNull();
   expect(address).toBeNull();
+});
+
+test('refuses a shared folder that another user made first', () => {
+  vi.stubEnv('BDUI_RUNTIME_DIR', '');
+  vi.stubEnv('XDG_RUNTIME_DIR', '');
+  vi.spyOn(os, 'tmpdir').mockReturnValue(runtime_dir);
+  const { uid } = fs.statSync(runtime_dir);
+  process.getuid = () => uid + 1;
+
+  const read = () => getRuntimeDir();
+
+  expect(read).toThrow('BDUI_RUNTIME_DIR');
 });
 
 test('forgets the address together with the process id', () => {

@@ -13,7 +13,7 @@ import { resolveWorkspaceDatabase } from '../db.js';
 /**
  * Resolve the runtime directory used for PID and log files.
  * Prefers `BDUI_RUNTIME_DIR`, then `$XDG_RUNTIME_DIR/beads-ui`,
- * and finally `os.tmpdir()/beads-ui`.
+ * and finally a folder of this user in `os.tmpdir()`.
  *
  * @returns {string}
  */
@@ -28,7 +28,33 @@ export function getRuntimeDir() {
     return ensureDir(path.join(xdg_dir, 'beads-ui'));
   }
 
-  return ensureDir(path.join(os.tmpdir(), 'beads-ui'));
+  // On Linux every user shares `/tmp`.
+  const name = process.getuid ? `beads-ui-${process.getuid()}` : 'beads-ui';
+  const dir = ensureDir(path.join(os.tmpdir(), name));
+  assertPrivateDir(dir);
+  return dir;
+}
+
+/**
+ * Another user who made the folder first could place links in it that send our
+ * writes to other files.
+ *
+ * @param {string} dir_path
+ */
+function assertPrivateDir(dir_path) {
+  if (!process.getuid) {
+    return;
+  }
+  const stat = fs.lstatSync(dir_path);
+  if (
+    !stat.isDirectory() ||
+    stat.uid !== process.getuid() ||
+    (stat.mode & 0o022) !== 0
+  ) {
+    throw new Error(
+      `${dir_path} is not a private folder of this user. Set BDUI_RUNTIME_DIR to one that is.`
+    );
+  }
 }
 
 /**
@@ -63,16 +89,25 @@ export function getLogFilePath() {
 }
 
 /**
- * Read a file that this user wrote. On Linux the runtime folder may be in
- * `/tmp`, where another user could have created it first.
+ * Read a file that this user wrote. `BDUI_RUNTIME_DIR` may be a folder that
+ * other users can write to.
  *
  * @param {string} file
  */
 function readOwnFile(file) {
-  if (process.getuid && fs.statSync(file).uid !== process.getuid()) {
-    throw new Error(`${file} belongs to another user`);
+  const fd = fs.openSync(
+    file,
+    fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW ?? 0)
+  );
+  try {
+    const stat = fs.fstatSync(fd);
+    if (!stat.isFile() || (process.getuid && stat.uid !== process.getuid())) {
+      throw new Error(`${file} is not a file of this user`);
+    }
+    return fs.readFileSync(fd, 'utf8');
+  } finally {
+    fs.closeSync(fd);
   }
-  return fs.readFileSync(file, 'utf8');
 }
 
 /**
