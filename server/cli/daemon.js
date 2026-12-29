@@ -63,6 +63,19 @@ export function getLogFilePath() {
 }
 
 /**
+ * Read a file that this user wrote. On Linux the runtime folder may be in
+ * `/tmp`, where another user could have created it first.
+ *
+ * @param {string} file
+ */
+function readOwnFile(file) {
+  if (process.getuid && fs.statSync(file).uid !== process.getuid()) {
+    throw new Error(`${file} belongs to another user`);
+  }
+  return fs.readFileSync(file, 'utf8');
+}
+
+/**
  * @returns {string}
  */
 function getAddressFilePath() {
@@ -76,7 +89,9 @@ function getAddressFilePath() {
  */
 export function writeServerAddress({ host, port }) {
   try {
-    fs.writeFileSync(getAddressFilePath(), JSON.stringify({ host, port }));
+    fs.writeFileSync(getAddressFilePath(), JSON.stringify({ host, port }), {
+      mode: 0o600
+    });
   } catch {
     // Best effort, like the PID file.
   }
@@ -87,10 +102,12 @@ export function writeServerAddress({ host, port }) {
  */
 export function readServerAddress() {
   try {
-    const { host, port } = JSON.parse(
-      fs.readFileSync(getAddressFilePath(), 'utf8')
-    );
-    return typeof host === 'string' && typeof port === 'number'
+    const { host, port } = JSON.parse(readOwnFile(getAddressFilePath()));
+    return typeof host === 'string' &&
+      /^[\w.:-]+$/.test(host) &&
+      Number.isInteger(port) &&
+      port > 0 &&
+      port < 65536
       ? { host, port }
       : null;
   } catch {
@@ -106,7 +123,7 @@ export function readServerAddress() {
 export function readPidFile() {
   const pid_file = getPidFilePath();
   try {
-    const text = fs.readFileSync(pid_file, 'utf8');
+    const text = readOwnFile(pid_file);
     const pid_value = Number.parseInt(text.trim(), 10);
     if (Number.isFinite(pid_value) && pid_value > 0) {
       return pid_value;
