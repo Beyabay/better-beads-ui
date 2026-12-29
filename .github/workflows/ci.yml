@@ -63,7 +63,10 @@ jobs:
           node-version: 24
           cache: npm
       - run: npm ci
+      # The install script of bd downloads nothing when CI is set.
       - run: npm install --global --allow-scripts=@beads/bd @beads/bd@1.4.2
+        env:
+          CI: ''
       - run: bd --version
       - run: npx vitest run --project node server/due.bd server/jira.bd
       - run: npm run test:beads

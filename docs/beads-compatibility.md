@@ -21,7 +21,7 @@ CLI's default type. Omitting the type retains the CLI default.
 
 ```sh
 npm ci
-npm install --global @beads/bd@1.4.2
+npm install --global --allow-scripts=@beads/bd @beads/bd@1.4.2
 npm run test:beads
 ```
 
