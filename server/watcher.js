@@ -3,6 +3,9 @@ import path from 'node:path';
 import { findEmbeddedDoltManifest, resolveWorkspaceDatabase } from './db.js';
 import { debug } from './logging.js';
 
+/** Files that a Dolt server run by `bd` also writes when no issue changes. */
+const NOISE = /^dolt-server\.|\.lock$/;
+
 /**
  * Watch the resolved workspace database target and invoke a callback after a
  * debounce window.
@@ -36,16 +39,18 @@ export function watchDb(root_dir, onChange, options = {}) {
   let current_file = '';
 
   /**
-   * Schedule the debounced onChange callback.
+   * Report a change after the debounce window and not before the cooldown ends.
    */
   const schedule = () => {
-    if (timer) {
-      clearTimeout(timer);
-    }
-    timer = setTimeout(() => {
-      onChange();
-      cooldown_until = Date.now() + cooldown_ms;
-    }, debounce_ms);
+    clearTimeout(timer);
+    const cooldown_left = cooldown_until - Date.now();
+    timer = setTimeout(
+      () => {
+        onChange();
+        cooldown_until = Date.now() + cooldown_ms;
+      },
+      Math.max(debounce_ms, cooldown_left)
+    );
     timer.unref();
   };
 
@@ -111,13 +116,14 @@ export function watchDb(root_dir, onChange, options = {}) {
         current_dir,
         { persistent: true },
         (event_type, filename) => {
-          if (current_file && filename && String(filename) !== current_file) {
+          const name = String(filename ?? '');
+          if (
+            (current_file && name && name !== current_file) ||
+            NOISE.test(name)
+          ) {
             return;
           }
           if (event_type === 'change' || event_type === 'rename') {
-            if (Date.now() < cooldown_until) {
-              return;
-            }
             log('fs %s %s', event_type, filename || '');
             schedule();
           }
