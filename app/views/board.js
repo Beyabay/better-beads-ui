@@ -30,7 +30,12 @@ import { openCustomStatuses, statusLabel } from '../utils/status.js';
 import { showToast } from '../utils/toast.js';
 import { hasLiveLease, workgraphMeta } from '../utils/workgraph-badge.js';
 import { emptyState, missingList } from './empty-state.js';
-import { NO_FILTERS, activeFilters, filterBar } from './filters.js';
+import {
+  NO_FILTERS,
+  activeFilters,
+  filterBar,
+  onWideChange
+} from './filters.js';
 
 /**
  * @typedef {{
@@ -878,6 +883,7 @@ export function createBoardView(
     }
   });
   issue_stores?.subscribeFor(BOARD_CLIENT_IDS, doRender);
+  onWideChange(doRender);
 
   return {
     async load() {

@@ -356,10 +356,6 @@ textarea:focus-visible {
   appearance: none;
 }
 
-input[list]::-webkit-calendar-picker-indicator {
-  display: none !important;
-}
-
 input[type='search'] {
   appearance: none;
 }
@@ -425,6 +421,89 @@ input[type='radio'] {
   background: var(--surface);
 }
 
+.select-pill__button {
+  height: 100%;
+  padding: 0 32px 0 14px;
+  background: none;
+  border: 0;
+  border-radius: inherit;
+}
+
+.select-pill:has(> :focus-visible) {
+  outline: 2px solid var(--accent);
+}
+
+.select-pill > :focus-visible {
+  outline: 0;
+}
+
+.select-pill.is-active {
+  color: var(--accent);
+  background: var(--accent-soft);
+  font-weight: 600;
+}
+
+/* Under its button. */
+.menu {
+  position-area: block-end span-inline-end;
+  position-try-fallbacks: flip-inline;
+  min-width: 230px;
+  max-height: 70dvh;
+  padding: 8px 18px 12px;
+  margin: 6px 0;
+  overflow-y: auto;
+  color: var(--ink);
+  background: var(--surface);
+  border: 0;
+  border-radius: var(--radius-large);
+  box-shadow: var(--shadow-pop);
+  font-size: 16px;
+  font-weight: 500;
+}
+
+.suggestions {
+  position-anchor: --suggest;
+  position-try-fallbacks: flip-block;
+  min-width: max(200px, anchor-size(width));
+  max-width: 440px;
+  padding: 8px;
+}
+
+.suggestions__option {
+  display: flex;
+  gap: 16px;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 40px;
+  padding: 4px 12px;
+  border-radius: var(--radius);
+  cursor: pointer;
+}
+
+.suggestions__option:is(:hover, [aria-selected='true']) {
+  background: var(--hover);
+}
+
+.suggestions__id {
+  flex: none;
+  color: var(--ink-faint);
+  font-size: var(--small);
+}
+
+.menu .filters__show {
+  grid-template-columns: 1fr;
+}
+
+/* The button says it. */
+.menu .filters__show legend {
+  position: absolute;
+  clip-path: inset(50%);
+}
+
+.menu:popover-open {
+  animation: rise 0.14s var(--ease);
+}
+
 .select-pill--quiet {
   height: 32px;
   color: var(--ink-faint);
@@ -436,18 +515,27 @@ input[type='radio'] {
    phone keeps its own. */
 @media (hover: hover) {
   @supports (appearance: base-select) {
-    dialog :is(.badge-select, .field select),
-    dialog :is(.badge-select, .field select)::picker(select) {
-      appearance: base-select;
+    select,
+    select::picker(select) {
+      /* Over the rules that take the arrow of the system away. */
+      appearance: base-select !important;
     }
 
-    dialog select::picker-icon {
+    select {
+      align-items: center;
+      min-height: 0;
+    }
+
+    select::picker-icon {
       display: none;
     }
 
-    dialog select::picker(select) {
-      min-width: 200px;
+    select::picker(select) {
+      min-width: max(200px, anchor-size(width));
+      max-width: 440px;
+      max-height: min(420px, 70dvh);
       padding: 8px;
+      color: var(--ink);
       margin-block: 6px;
       background: var(--surface);
       border: 0;
@@ -455,33 +543,36 @@ input[type='radio'] {
       box-shadow: var(--shadow-pop);
     }
 
-    dialog select:open::picker(select) {
+    select:open::picker(select) {
       animation: rise 0.14s var(--ease);
     }
 
-    dialog select option {
+    select option {
       min-height: 40px;
-      padding: 4px 12px;
+      padding: 8px 12px;
       border-radius: var(--radius);
       font-size: 16px;
       font-weight: 500;
+      line-height: 22px;
+      white-space: normal;
     }
 
-    dialog select option:is(:hover, :focus-visible) {
+    select option:is(:hover, :focus-visible) {
       background: var(--hover);
       outline: 0;
     }
 
-    dialog select option:checked {
+    select option:checked {
       font-weight: 700;
     }
 
-    dialog select option:disabled {
+    select option:disabled {
       color: var(--ink-faint);
     }
 
-    dialog select option::checkmark {
+    select option::checkmark {
       order: 1;
+      color: var(--accent);
       margin-left: auto;
     }
   }
@@ -804,6 +895,27 @@ input[type='radio'] {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+/* The filters of a wide window, next to the name of the view. */
+.filter-row {
+  display: flex;
+  flex: 1;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  min-width: 0;
+}
+
+.filter-row > input {
+  width: 220px;
+  background: var(--surface);
+  border-color: transparent;
+  border-radius: var(--radius-pill);
+}
+
+.filter-row .link-button {
+  margin-left: 6px;
 }
 
 /* The panel hangs under the Filter button. */
@@ -1225,6 +1337,7 @@ input[type='radio'] {
   padding: 0;
   color: transparent;
   border-radius: 50%;
+  font-size: 0;
   field-sizing: fixed;
 }
 
@@ -1663,16 +1776,19 @@ input[type='radio'] {
   transform: rotate(180deg);
 }
 
-/* One bead for each issue. */
-.epic-beads {
+.epic-count {
   display: inline-flex;
-  gap: 3px;
-  margin-left: -2px;
+  gap: 4px;
+  align-items: center;
+  font-size: 16px;
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
 }
 
-.epic-beads .bead {
+.epic-count .bead {
   width: 20px;
   height: 20px;
+  margin-left: -2px;
 }
 
 .epic-children {
@@ -2943,6 +3059,18 @@ textarea.new-issue__title {
   }
 }
 
+/* The filters are in the view. */
+@media (min-width: 961px) {
+  #filter-btn {
+    display: none;
+  }
+
+  .board .panel__header,
+  #board-root .panel__header {
+    padding-bottom: 14px;
+  }
+}
+
 /* One sentence: critical, 1 day late */
 @media (min-width: 961px) {
   .table
@@ -3346,10 +3474,6 @@ textarea.new-issue__title {
     gap: 4px;
     align-items: start;
     padding: 18px 8px 18px 18px;
-  }
-
-  .epic-beads {
-    width: 100%;
   }
 
   .epic-header > .id-copy {

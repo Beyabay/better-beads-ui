@@ -1,5 +1,5 @@
 import { render } from 'lit-html';
-import { describe, expect, test } from 'vitest';
+import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { createSubscriptionIssueStores } from '../data/subscription-issue-stores.js';
 import { createStore } from '../state.js';
 import { UNASSIGNED } from '../utils/issue-filters.js';
@@ -255,5 +255,41 @@ describe('views/filters', () => {
     setup({ filters: { status: ['all'] } });
 
     expect(note()).toBe('Closed ones too');
+  });
+
+  describe('in a wide window', () => {
+    beforeEach(() => {
+      vi.stubGlobal('matchMedia', () => ({ matches: true }));
+    });
+
+    afterEach(() => {
+      vi.unstubAllGlobals();
+    });
+
+    test('has the filters in the view, without a panel to open', () => {
+      const { store } = setup();
+
+      expect(panel()).toBeNull();
+      pick('Filter by label', 'web');
+
+      expect(store.getState().filters.label).toBe('web');
+    });
+
+    test('Clear shows only while a filter is on, and takes them all off', () => {
+      const { mount, store } = setup();
+      const clear = () =>
+        /** @type {HTMLButtonElement | null} */ (
+          mount.querySelector('[aria-label="Clear the filters"]')
+        );
+      expect(clear()).toBeNull();
+      store.setState({ filters: { label: 'web', search: 'form' } });
+
+      clear()?.click();
+
+      expect(store.getState().filters).toMatchObject({ label: '', search: '' });
+      expect(document.activeElement).toBe(
+        mount.querySelector('input[type="search"]')
+      );
+    });
   });
 });
