@@ -45,7 +45,7 @@ const db_watcher = watchDb(config.root_dir, () => {
   // v2: all updates flow via subscription push envelopes only
 });
 
-const { scheduleListRefresh } = attachWsServer(server, {
+const { wss, scheduleListRefresh } = attachWsServer(server, {
   path: '/ws',
   heartbeat_ms: 30000,
   // Coalesce DB change bursts into one refresh run
@@ -57,7 +57,7 @@ const { scheduleListRefresh } = attachWsServer(server, {
 
 // Watch the global registry for workspace changes (e.g., when user starts
 // bd daemon in a different project). This enables automatic workspace switching.
-watchRegistry(
+const registry_watcher = watchRegistry(
   (entries) => {
     log('registry changed: %d entries', entries.length);
     // Find if there's a newer workspace that matches our initial root
@@ -75,3 +75,21 @@ server.on('error', (err) => {
   log('server error %o', err);
   process.exitCode = 1;
 });
+
+// A second signal ends the process at once.
+process.once('SIGINT', stop);
+process.once('SIGTERM', stop);
+
+/**
+ * Close everything that keeps the process alive.
+ */
+function stop() {
+  db_watcher.close();
+  registry_watcher.close();
+  for (const client of wss.clients) {
+    client.terminate();
+  }
+  wss.close();
+  server.close();
+  server.closeAllConnections();
+}
