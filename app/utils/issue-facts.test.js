@@ -43,7 +43,7 @@ describe('utils/issue-facts', () => {
 
   test.each([
     [['my-app-a1'], 'waits for a1'],
-    [['my-app-a1', 'other-b2'], 'waits for a1, other-b2'],
+    [['my-app-a1', 'other-b2'], 'waits for a1 and other-b2'],
     [
       ['my-app-1', 'my-app-2', 'my-app-3', 'my-app-4'],
       'waits for 1, 2 and 2 more'

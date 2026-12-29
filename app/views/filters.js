@@ -148,8 +148,7 @@ function onPanelKeydown(ev) {
 const FILTER_NAMES = {
   label: 'Label',
   assignee: 'Assignee',
-  epic: 'Epic',
-  sort: 'Sort'
+  epic: 'Epic'
 };
 
 /**

@@ -1,10 +1,7 @@
-import { daysAgo, describeDue } from './dates.js';
+import { waitsForWords } from './badges.js';
+import { describeDue, dueWords } from './dates.js';
 import { isDoneStatus } from './status.js';
 import { hasLiveLease, workgraphMeta } from './workgraph-badge.js';
-
-const DAY_MS = 24 * 60 * 60 * 1000;
-
-const MAX_BLOCKERS = 2;
 
 /**
  * @typedef {{ id: string, status?: string, priority?: number, due_at?: string, assignee?: string, labels?: string[], metadata?: Record<string, unknown> | null }} FactIssue
@@ -33,21 +30,6 @@ export function isUrgent(issue) {
 }
 
 /**
- * The issues another one waits for, without the project name they share.
- *
- * @param {string} id
- * @param {string[]} blockers
- */
-function waitsFor(id, blockers) {
-  const project = id.slice(0, id.lastIndexOf('-') + 1);
-  const names = blockers
-    .slice(0, MAX_BLOCKERS)
-    .map((it) => (it.startsWith(project) ? it.slice(project.length) : it));
-  const others = blockers.length - names.length;
-  return `waits for ${names.join(', ')}${others > 0 ? ` and ${others} more` : ''}`;
-}
-
-/**
  * What somebody has to know about an issue before they open it, in words.
  *
  * @param {FactIssue} issue
@@ -60,12 +42,11 @@ export function issueFacts(issue, blockers = []) {
     facts.push('critical');
   }
   if (isLate(issue)) {
-    const due = new Date(issue.due_at || '');
-    const days = Math.round((daysAgo(0) - daysAgo(0, due)) / DAY_MS);
-    facts.push(`${days} ${days === 1 ? 'day' : 'days'} late`);
+    facts.push(dueWords(issue.due_at, false));
   }
-  if (blockers.length > 0) {
-    facts.push(waitsFor(issue.id, blockers));
+  const waits = waitsForWords(issue.id, blockers);
+  if (waits) {
+    facts.push(waits);
   }
   const { phase, lease_holder } = workgraphMeta(issue);
   if (phase) {
@@ -83,10 +64,11 @@ export function issueFacts(issue, blockers = []) {
  * @param {FactIssue} issue
  */
 export function issueDetails(issue) {
-  const due = describeDue(issue.due_at, false);
-  // Yesterday, Today and Tomorrow are lower case after a word, months are not.
-  const day = due?.text.replace(/^(Y|To)/, (start) => start.toLowerCase());
-  return [issue.assignee?.trim(), day && `due ${day}`, ...(issue.labels || [])]
+  return [
+    issue.assignee?.trim(),
+    dueWords(issue.due_at, false),
+    ...(issue.labels || [])
+  ]
     .filter(Boolean)
     .join(', ');
 }

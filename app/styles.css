@@ -1052,8 +1052,9 @@ input[type='radio'] {
 
 .id-copy {
   position: relative;
+  min-height: 24px;
   padding: 2px 4px;
-  margin: -2px -4px;
+  margin: -4px;
   overflow: hidden;
   color: var(--ink-faint);
   background: none;
