@@ -169,8 +169,17 @@ export function normalizeStatusFilters(value) {
     }
   }
 
-  const stored = selected.filter((s) => s !== 'ready' && s !== 'all');
+  const stored = storedStatuses(selected);
   return stored.length > 0 ? stored : selected.slice(0, 1);
+}
+
+/**
+ * The picked statuses of a filter, without the scopes `ready` and `all`.
+ *
+ * @param {readonly StatusFilter[]} selected
+ */
+export function storedStatuses(selected) {
+  return selected.filter((s) => s !== 'ready' && s !== 'all');
 }
 
 /**

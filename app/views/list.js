@@ -19,7 +19,8 @@ import { listenForRowKeys } from '../utils/row-keys.js';
 import {
   filterableStatuses,
   isDoneStatus,
-  statusLabel
+  statusLabel,
+  storedStatuses
 } from '../utils/status.js';
 import { emptyState, skeletonRows } from './empty-state.js';
 import { NO_FILTERS, filterBar, filterSelect, hasFilters } from './filters.js';
@@ -116,17 +117,8 @@ export function createListView(
    * @param {string} status - A built-in or custom status.
    */
   function toggleStatus(status) {
-    setFilters({ status: toggled(storedStatuses(), status) });
-  }
-
-  /**
-   * The picked statuses, without the scopes `ready` and `all`.
-   *
-   * @returns {StatusFilter[]}
-   */
-  function storedStatuses() {
-    const { status } = store.getState().filters;
-    return status.filter((s) => s !== 'ready' && s !== 'all');
+    const picked = storedStatuses(store.getState().filters.status);
+    setFilters({ status: toggled(picked, status) });
   }
 
   /**
@@ -176,7 +168,7 @@ export function createListView(
     let rows = issue_stores?.snapshotFor('tab:issues') || [];
     const { filters } = store.getState();
     // Scopes are whole lists from the server, never a test of a single row.
-    const statuses = storedStatuses();
+    const statuses = storedStatuses(filters.status);
     if (statuses.length > 0) {
       rows = rows.filter((it) => statuses.includes(String(it.status || '')));
     }
