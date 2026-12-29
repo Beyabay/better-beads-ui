@@ -166,6 +166,37 @@ describe('watchDb', () => {
     expect(onChange).toHaveBeenCalledTimes(2);
     handle.close();
   });
+
+  /**
+   * Windows sends this event again and again until the watcher is closed.
+   */
+  test('closes the watcher when its folder is deleted', () => {
+    const handle = watchDb('/repo', () => {}, {
+      explicit_db: '/repo/.beads/ui.db'
+    });
+    const [{ cb, close }] = watchers;
+
+    fake_files.clear();
+    cb('rename', '\\\\?\\C:\\repo\\.beads');
+
+    expect(close).toHaveBeenCalledTimes(1);
+    handle.close();
+  });
+
+  test('watches again after the watcher failed', () => {
+    const onChange = vi.fn();
+    const handle = watchDb('/repo', onChange, {
+      explicit_db: '/repo/.beads/ui.db'
+    });
+
+    watchers[0].fail(new Error('EPERM'));
+    vi.advanceTimersByTime(3000);
+
+    expect(watchers[0].close).toHaveBeenCalledTimes(1);
+    expect(watchers).toHaveLength(2);
+    expect(onChange).toHaveBeenCalledTimes(1);
+    handle.close();
+  });
 });
 
 describe('watchDb with a Dolt server', () => {
