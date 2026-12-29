@@ -2,6 +2,7 @@
  * @import { DateValue } from '../utils/dates.js'
  */
 import { html, render } from 'lit-html';
+import { guard } from 'lit-html/directives/guard.js';
 import { parseView } from '../router.js';
 import {
   avatar,
@@ -424,7 +425,7 @@ export function createDetailView(
         class="md editable"
         @click=${(/** @type {MouseEvent} */ ev) => onTextClick(ev, edit)}
       >
-        ${renderMarkdown(text)}
+        ${guard([text], () => renderMarkdown(text))}
       </div>
     </section>`;
   }
@@ -1023,7 +1024,9 @@ export function createDetailView(
                     >${timeAgo(c.created_at)}</time
                   >
                 </div>
-                <div class="comment-text md">${renderMarkdown(c.text)}</div>
+                <div class="comment-text md">
+                  ${guard([c.text], () => renderMarkdown(c.text))}
+                </div>
               </article>`
           )}
       <div class="comment-input">
