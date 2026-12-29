@@ -1,7 +1,7 @@
 /**
  * @import { CustomStatus } from '../app/protocol.js'
  */
-import { STATUSES } from '../app/protocol.js';
+import { parseCustomStatusList } from '../app/protocol.js';
 import { runBdJson } from './bd.js';
 import { debug } from './logging.js';
 
@@ -16,45 +16,6 @@ const CUSTOM_STATUSES_TTL_MS = 10_000;
 
 /** @type {Map<string, { expires_at: number, value: Promise<CustomStatus[]> }>} */
 const CACHE = new Map();
-
-/**
- * Parse `bd statuses --json` output into the custom statuses it reports.
- *
- * Entries without a name, duplicates and names that shadow a built-in status
- * are dropped. A status configured without a category (bd's legacy format)
- * keeps an empty category.
- *
- * @param {unknown} value
- * @returns {CustomStatus[]}
- */
-export function parseCustomStatuses(value) {
-  if (!value || typeof value !== 'object') {
-    return [];
-  }
-  const raw = /** @type {{ custom_statuses?: unknown }} */ (value)
-    .custom_statuses;
-  if (!Array.isArray(raw)) {
-    return [];
-  }
-  /** @type {CustomStatus[]} */
-  const out = [];
-  /** @type {Set<string>} */
-  const seen = new Set(STATUSES);
-  for (const entry of raw) {
-    if (!entry || typeof entry !== 'object') {
-      continue;
-    }
-    const any = /** @type {{ name?: unknown, category?: unknown }} */ (entry);
-    const name = typeof any.name === 'string' ? any.name.trim() : '';
-    if (name.length === 0 || seen.has(name)) {
-      continue;
-    }
-    seen.add(name);
-    const category = typeof any.category === 'string' ? any.category : '';
-    out.push({ name, category });
-  }
-  return out;
-}
 
 /**
  * The custom statuses configured for a workspace (`status.custom`), as `bd
@@ -95,7 +56,10 @@ async function loadCustomStatuses(cwd) {
       log('bd statuses failed code=%s', res?.code);
       return [];
     }
-    return parseCustomStatuses(res.stdoutJson);
+    const { custom_statuses } = /** @type {{ custom_statuses?: unknown }} */ (
+      res.stdoutJson ?? {}
+    );
+    return parseCustomStatusList(custom_statuses);
   } catch (err) {
     log('bd statuses threw: %o', err);
     return [];

@@ -78,6 +78,31 @@ export function isSettableStatus(status) {
  */
 
 /**
+ * Read a list of custom statuses. Entries without a name, duplicates and names
+ * of built-in statuses are dropped.
+ *
+ * @param {unknown} value - The `custom_statuses` of `bd statuses --json` or of
+ *   a `get-statuses` reply.
+ * @returns {CustomStatus[]}
+ */
+export function parseCustomStatusList(value) {
+  /** @type {CustomStatus[]} */
+  const statuses = [];
+  /** @type {Set<string>} */
+  const seen = new Set(STATUSES);
+  for (const entry of Array.isArray(value) ? value : []) {
+    const name = typeof entry?.name === 'string' ? entry.name.trim() : '';
+    if (name.length === 0 || seen.has(name)) {
+      continue;
+    }
+    seen.add(name);
+    const category = typeof entry.category === 'string' ? entry.category : '';
+    statuses.push({ name, category });
+  }
+  return statuses;
+}
+
+/**
  * @typedef {Object} RequestEnvelope
  * @property {string} id - Unique id to correlate request/response.
  * @property {MessageType} type - Message type.
