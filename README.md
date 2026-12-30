@@ -6,7 +6,7 @@
 
 <br>
 
-<div id="install" align="center"><picture><source media="(prefers-color-scheme: dark) and (max-width: 600px)" srcset="media/readme/heading-install-phone-dark.svg"><source media="(max-width: 600px)" srcset="media/readme/heading-install-phone-light.svg"><source media="(prefers-color-scheme: dark)" srcset="media/readme/heading-install-dark.svg"><img src="media/readme/heading-install-light.svg" width="822" alt="Set it up"></picture></div>
+<div id="install"><picture><source media="(prefers-color-scheme: dark) and (max-width: 600px)" srcset="media/readme/heading-install-phone-dark.svg"><source media="(max-width: 600px)" srcset="media/readme/heading-install-phone-light.svg"><source media="(prefers-color-scheme: dark)" srcset="media/readme/heading-install-dark.svg"><img src="media/readme/heading-install-light.svg" width="822" alt="Set it up"></picture></div>
 
 ```sh
 npm install -g better-beads-ui
