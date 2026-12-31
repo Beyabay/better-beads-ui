@@ -2,6 +2,8 @@
 
 <p align="center">A local web board for <a href="https://github.com/gastownhall/beads">Beads</a>, on your desktop and on your phone.</p>
 
+https://github.com/user-attachments/assets/f20a4ca6-7fc9-4a49-8c75-92bf2b38e2b2
+
 <p align="center"><picture><source media="(prefers-color-scheme: dark) and (max-width: 600px)" srcset="media/readme/hero-phone-dark.webp"><source media="(max-width: 600px)" srcset="media/readme/hero-phone-light.webp"><source media="(prefers-color-scheme: dark)" srcset="media/readme/hero-dark.webp"><img src="media/readme/hero-light.webp" width="822" alt="See what your agents are working on. The board on a desktop and on a phone. Froggor sits on top."></picture></p>
 
 <br>
